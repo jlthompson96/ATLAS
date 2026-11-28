@@ -33,25 +33,15 @@ INDEX_PROXIES: Final[tuple[tuple[str, str], ...]] = (("SPY", "S&P 500"), ("QQQ",
 #: D22: large-cap decoys requested every round with everything else, never displayed.
 DECOYS: Final[tuple[str, ...]] = (
     "AAPL",
+    "CRWD",
+    "LLY",
+    "GEV",
     "MSFT",
     "NVDA",
-    "AMZN",
-    "GOOGL",
-    "META",
-    "TSLA",
-    "AVGO",
-    "JPM",
-    "V",
-    "WMT",
-    "XOM",
-    "UNH",
-    "MA",
-    "JNJ",
-    "PG",
-    "HD",
-    "COST",
-    "KO",
-    "PEP",
+    "PLTR",
+    "RKLB",
+    "SPCX",
+    "TSLA"
 )
 
 
