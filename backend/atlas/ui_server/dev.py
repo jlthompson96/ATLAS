@@ -14,6 +14,11 @@ are the mock scenarios' baseline samples (weather labelled "Demo data"). With a 
 status (it would say the desktop is asleep while it answers), and sample panels only with ``--demo-panels``. The orb,
 transcript, pending actions and approvals are real atlas-core.
 
+Real weather (Open-Meteo, atlas-panels' code): ``--weather LAT,LON [--weather-label "Town"]``. The location is saved
+in ``--dir`` (``weather.json``, gitignored: the repository is public) and reused on the next start; ``--weather off``
+forgets it. The poller runs in this process and publishes through ``check_panel_update("atlas-panels", ...)``, the
+check behind the control socket's ``panel.publish`` (the same-user socket can't tell atlas-panels from atlas-ui).
+
 Not for deployment: "sending" an approved email only logs, and the control-socket peer check is the
 same-user fallback (``SameUserPeers``).
 """
@@ -22,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import os
 import shutil
@@ -38,12 +44,21 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from atlas.core.approvals import ApprovalService, DeviceDirectory, ExecutorLink, StepUpRegistry
 from atlas.core.auditing import RecordingAuditSink
-from atlas.core.control import ControlServer, EventHub, PeerAuthenticator, SameUserPeers, TextHooks
+from atlas.core.control import (
+    ControlServer,
+    EventHub,
+    PeerAuthenticator,
+    SameUserPeers,
+    TextHooks,
+    check_panel_update,
+)
 from atlas.core.fake_llm import ScriptedBackend, Turn, call_turn, demo_responder, text_turn
 from atlas.core.link import Link, LinkTextHooks, add_link_arguments, build_link
 from atlas.core.runtime import CoreRuntime, build_runtime
 from atlas.core.taint import Source, SourceKind, UntrustedContent
 from atlas.executor.approval_record import ApprovalSigner
+from atlas.integrations.panels.poller import WeatherPoller
+from atlas.integrations.panels.weather import Location
 from atlas.llm.interface import LLMBackend, Message, Role, ToolSpec
 from atlas.policy.engine import Allowlists
 from atlas.power.controller import HostPowerController
@@ -206,6 +221,32 @@ def demo_frames(*, real_model: bool, demo_panels: bool | None) -> list[tuple[str
     return frames
 
 
+WEATHER_FILE = "weather.json"
+
+
+def weather_location(directory: Path, at: str | None, label: str | None) -> Location | None:
+    """``--weather`` (saved for next time), else the saved location, else none. ``off`` forgets it."""
+    path = directory / WEATHER_FILE
+    if at == "off":
+        path.unlink(missing_ok=True)
+        return None
+    if at is not None:
+        location = Location.parse(at, label or "")
+        directory.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"lat": location.lat, "lon": location.lon, "label": location.label}, f)
+        return location
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        return Location(float(saved["lat"]), float(saved["lon"]), str(saved.get("label", "")))
+    except FileNotFoundError:
+        return None
+    except (ValueError, KeyError, TypeError):
+        print(f"Ignoring an unreadable {path}; pass --weather LAT,LON again.")
+        return None
+
+
 async def run(args: argparse.Namespace) -> int:
     directory = Path(args.dir)
     cert, tls_key, device_key, pin_hash = ensure_dev_files(directory)
@@ -236,9 +277,17 @@ async def run(args: argparse.Namespace) -> int:
         else None
     )
     await control.start(sock)
+    location = weather_location(directory, args.weather, args.weather_label)
     frames = demo_frames(real_model=link is not None, demo_panels=args.demo_panels)
     for type_, payload in frames:
+        if location is not None and type_ == "panel.update" and payload.get("panel_id") == "weather":
+            continue  # real weather replaces the sample
         await hub.emit(type_, payload)
+
+    async def publish_weather(payload: dict[str, Any]) -> None:
+        await hub.emit("panel.update", check_panel_update("atlas-panels", payload))
+
+    weather = asyncio.ensure_future(WeatherPoller(location, publish_weather).run()) if location is not None else None
 
     # --- atlas-ui ---
     cfg = UiConfig(
@@ -268,6 +317,9 @@ async def run(args: argparse.Namespace) -> int:
         print("Panels: sample data (--demo-panels). System status: none yet (needs atlas-hostd and the Pi).")
     else:
         print("Panels and system status: none yet; they need real sources. --demo-panels shows samples.")
+    if location is not None:
+        lat, lon = location.rounded
+        print(f"Weather: Open-Meteo for {location.label or 'your location'} ({lat:.1f}, {lon:.1f}), every 30 min.")
     print(
         "Try: 'what time is it', 'check my email', 'send an email to Dana', 'research solar panels'. Ctrl-C to stop.\n"
     )
@@ -277,8 +329,9 @@ async def run(args: argparse.Namespace) -> int:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
     await stop.wait()
-    if sleeper is not None:
-        sleeper.cancel()
+    for task in (sleeper, weather):
+        if task is not None:
+            task.cancel()
     await server.stop()
     await control.stop()
     shutil.rmtree(sock_dir, ignore_errors=True)
@@ -298,6 +351,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="show the mock's sample panels (default: only with the scripted model; never sample host status "
         "with a real model)",
     )
+    parser.add_argument(
+        "--weather",
+        metavar="LAT,LON",
+        help="real weather from Open-Meteo for this location (rounded to 0.1°; saved in --dir); 'off' forgets it",
+    )
+    parser.add_argument("--weather-label", help="place name shown on the weather panel (at most 40 characters)")
     add_link_arguments(parser)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")

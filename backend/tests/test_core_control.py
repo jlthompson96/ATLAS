@@ -126,7 +126,46 @@ def test_peer_table_matches_services_md() -> None:
     listed = {part.strip(" `") for part in row.split("|")[3].split(",")}
     assert listed == set(PEER_OPS)
     assert PEER_OPS["atlas-ui"] == UI_OPS
-    assert all(ops == {"ping"} for name, ops in PEER_OPS.items() if name != "atlas-ui")
+    assert PEER_OPS["atlas-panels"] == {"ping", "panel.publish"}
+    assert all(ops == {"ping"} for name, ops in PEER_OPS.items() if name not in ("atlas-ui", "atlas-panels"))
+
+
+def _weather() -> Json:
+    data = {"temp_c": 1.0, "condition_code": 0, "condition": "Clear", "high_c": 2.0, "low_c": 0.0}
+    data["attribution"] = "Weather data by Open-Meteo.com (CC BY 4.0)"
+    return {"panel_id": "weather", "sensitivity": "public", "redacted": False, "updated_at": 5, "data": data}
+
+
+def test_atlas_panels_publishes_weather_to_subscribers() -> None:
+    async def body(core: CoreStack, sock: Path, events: list[tuple[str, Json]]) -> None:
+        sub_events: list[tuple[str, Json]] = []
+        subscriber = await connect(sock, sub_events)  # FixedPeer names it atlas-panels too; subscribe is an op
+        publisher = await connect(sock, events)
+        assert (await publisher.call("panel.publish", payload=_weather()))["ok"] is True
+        assert core.hub.model.panels["weather"] == _weather()
+        reply = await publisher.call("panel.publish", payload={**_weather(), "panel_id": "email"})
+        assert (reply["ok"], reply["code"]) == (False, "FORBIDDEN_PEER")
+        reply = await publisher.call("panel.publish", payload={**_weather(), "sensitivity": "secret"})
+        assert (reply["ok"], reply["code"]) == (False, "INVALID_MESSAGE")
+        reply = await publisher.call("subscribe")
+        assert (reply["ok"], reply["code"]) == (False, "FORBIDDEN_PEER")
+        await subscriber.close()
+        await publisher.close()
+
+    with_core(FixedPeer("atlas-panels"), body)
+
+
+def test_atlas_ui_cannot_publish_panels() -> None:
+    async def body(core: CoreStack, sock: Path, events: list[tuple[str, Json]]) -> None:
+        client = await connect(sock, events)
+        snapshot = (await client.call("subscribe"))["snapshot"]
+        assert snapshot["panels"] == []
+        reply = await client.call("panel.publish", payload=_weather())
+        assert (reply["ok"], reply["code"]) == (False, "FORBIDDEN_PEER")
+        assert core.hub.model.panels == {}
+        await client.close()
+
+    with_core(SameUserPeers(), body)
 
 
 def test_malformed_requests_get_errors_not_crashes() -> None:
