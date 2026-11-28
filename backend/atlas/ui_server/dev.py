@@ -11,8 +11,16 @@ One process, but the two halves talk over a real Unix socket (the control socket
 Pi. Everything it creates (throwaway TLS CA, device key, PIN hash for ``0000``, paired-device registry) lives
 under ``--dir`` (default ``backend/.atlas-dev``, gitignored). With the scripted model, the panels and host status
 are the mock scenarios' baseline samples (weather labelled "Demo data"). With a real model there is no sample host
-status (it would say the desktop is asleep while it answers), and sample panels only with ``--demo-panels``. The orb,
-transcript, pending actions and approvals are real atlas-core.
+status (it would say the desktop is asleep while it answers), and sample panels only with ``--demo-panels``. Instead,
+on a Mac, ``host.status`` is real: this Mac's own CPU, RAM, temperature and disk writes in the ``pi`` fields
+(``atlas.core.macmetrics``, owner's decision 2026-11-28) and the model server's health in ``llm`` (``link`` stays
+"down": there is no WireGuard tunnel on the Mac). The orb, transcript, pending actions and approvals are real
+atlas-core.
+
+Real weather (Open-Meteo, atlas-panels' code): ``--weather LAT,LON [--weather-label "Town"]``. The location is saved
+in ``--dir`` (``weather.json``, gitignored: the repository is public) and reused on the next start; ``--weather off``
+forgets it. The poller runs in this process and publishes through ``check_panel_update("atlas-panels", ...)``, the
+check behind the control socket's ``panel.publish`` (the same-user socket can't tell atlas-panels from atlas-ui).
 
 Not for deployment: "sending" an approved email only logs, and the control-socket peer check is the
 same-user fallback (``SameUserPeers``).
@@ -22,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import os
 import shutil
@@ -38,12 +47,25 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from atlas.core.approvals import ApprovalService, DeviceDirectory, ExecutorLink, StepUpRegistry
 from atlas.core.auditing import RecordingAuditSink
-from atlas.core.control import ControlServer, EventHub, PeerAuthenticator, SameUserPeers, TextHooks
+from atlas.core.control import (
+    ControlServer,
+    EventHub,
+    PeerAuthenticator,
+    SameUserPeers,
+    TextHooks,
+    check_panel_update,
+)
 from atlas.core.fake_llm import ScriptedBackend, Turn, call_turn, demo_responder, text_turn
+from atlas.core.hoststatus import HostStatusPublisher
 from atlas.core.link import Link, LinkTextHooks, add_link_arguments, build_link
+from atlas.core.macmetrics import MacMetrics
 from atlas.core.runtime import CoreRuntime, build_runtime
 from atlas.core.taint import Source, SourceKind, UntrustedContent
 from atlas.executor.approval_record import ApprovalSigner
+from atlas.integrations.market.poller import MarketPoller
+from atlas.integrations.market.twelvedata import Watchlist, fetch_quotes, read_key_file
+from atlas.integrations.panels.poller import WeatherPoller
+from atlas.integrations.panels.weather import Location
 from atlas.llm.interface import LLMBackend, Message, Role, ToolSpec
 from atlas.policy.engine import Allowlists
 from atlas.power.controller import HostPowerController
@@ -206,6 +228,104 @@ def demo_frames(*, real_model: bool, demo_panels: bool | None) -> list[tuple[str
     return frames
 
 
+WEATHER_FILE = "weather.json"
+
+
+def weather_location(directory: Path, at: str | None, label: str | None) -> Location | None:
+    """``--weather`` (saved for next time), else the saved location, else none. ``off`` forgets it."""
+    path = directory / WEATHER_FILE
+    if at == "off":
+        path.unlink(missing_ok=True)
+        return None
+    if at is not None:
+        location = Location.parse(at, label or "")
+        directory.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"lat": location.lat, "lon": location.lon, "label": location.label}, f)
+        return location
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        return Location(float(saved["lat"]), float(saved["lon"]), str(saved.get("label", "")))
+    except FileNotFoundError:
+        return None
+    except (ValueError, KeyError, TypeError):
+        print(f"Ignoring an unreadable {path}; pass --weather LAT,LON again.")
+        return None
+
+
+HOST_PROFILE_FILE = "host-profile.json"
+
+
+MARKET_FILE = "market.json"
+DEFAULT_MARKET_KEY = Path.home() / ".atlas-dev" / "twelvedata-key"
+
+
+def market_watchlist(directory: Path, watch: str | None) -> Watchlist:
+    """The index proxies plus ``--market-watch`` (saved for next time), else plus the saved symbols."""
+    path = directory / MARKET_FILE
+    if watch is not None:
+        symbols = [s for s in watch.split(",") if s.strip()]
+        watchlist = Watchlist.with_indices(symbols)  # validates before anything is saved
+        directory.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"symbols": [e.symbol for e in watchlist.display]}, f)
+        return watchlist
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        return Watchlist.with_indices([str(s) for s in saved["symbols"]])
+    except FileNotFoundError:
+        return Watchlist.with_indices([])
+    except (ValueError, KeyError, TypeError):
+        print(f"Ignoring an unreadable {path}; pass --market-watch again.")
+        return Watchlist.with_indices([])
+
+
+def market_key(path: Path) -> tuple[str | None, str]:
+    """(key, note for the console). The note never contains the key."""
+    if not path.exists():
+        return None, (
+            f"Markets: off (no Twelve Data key at {path}). Create one: umask 077 && mkdir -p {path.parent} && "
+            f"cat > {path}  (paste the key, Enter, Ctrl-D)"
+        )
+    if path.stat().st_mode & 0o077:
+        return None, f"Markets: off ({path} is readable by others: chmod 600 {path})"
+    try:
+        return read_key_file(path), ""
+    except ValueError as exc:
+        return None, f"Markets: off ({exc})"
+
+
+def with_host_profile(static_dir: Path, dest: Path) -> Path:
+    """A copy of the built HUD plus ``host-profile.json`` saying the System panel shows this Mac's figures.
+
+    atlas-ui serves only regular files inside its static directory (no symlinks out of it), so the dev server
+    serves a copy from its temporary directory. On the Pi the file never exists and the HUD says "Pi".
+    """
+    if not (static_dir / "index.html").is_file():
+        return static_dir  # nothing to serve either way; the "not built" message was already printed
+    shutil.copytree(static_dir, dest)
+    (dest / HOST_PROFILE_FILE).write_text('{"machine": "mac"}\n', encoding="utf-8")
+    return dest
+
+
+def mac_host_status(hub: EventHub, link: Link, stop: asyncio.Event) -> asyncio.Task[None] | None:
+    """``host.status`` with this Mac's own figures in the ``pi`` fields (owner's decision 2026-11-28), or None."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        metrics = MacMetrics()
+    except OSError:
+        return None
+    if not metrics.available():
+        return None
+    publisher = HostStatusPublisher(
+        hub.emit, metrics, backend=link.backend, controller=link.controller, hostd=link.hostd
+    )
+    return asyncio.ensure_future(publisher.run(stop))
+
+
 async def run(args: argparse.Namespace) -> int:
     directory = Path(args.dir)
     cert, tls_key, device_key, pin_hash = ensure_dev_files(directory)
@@ -236,9 +356,44 @@ async def run(args: argparse.Namespace) -> int:
         else None
     )
     await control.start(sock)
+    location = weather_location(directory, args.weather, args.weather_label)
+    key, market_note = (
+        (None, "Markets: off (--no-markets).") if args.no_markets else market_key(Path(args.market_key_file))
+    )
     frames = demo_frames(real_model=link is not None, demo_panels=args.demo_panels)
     for type_, payload in frames:
+        if location is not None and type_ == "panel.update" and payload.get("panel_id") == "weather":
+            continue  # real weather replaces the sample
+        if key is not None and type_ == "panel.update" and payload.get("panel_id") == "markets":
+            continue  # so do real markets
         await hub.emit(type_, payload)
+
+    async def publish_weather(payload: dict[str, Any]) -> None:
+        await hub.emit("panel.update", check_panel_update("atlas-panels", payload))
+
+    weather = asyncio.ensure_future(WeatherPoller(location, publish_weather).run()) if location is not None else None
+
+    async def publish_market(payload: dict[str, Any]) -> None:
+        await hub.emit("panel.update", check_panel_update("atlas-market", payload))
+
+    watchlist = market_watchlist(directory, args.market_watch) if key is not None else None
+    markets = None
+    if key is not None and watchlist is not None:
+        api_key = key
+
+        async def fetch(symbols: tuple[str, ...]) -> bytes:
+            return await fetch_quotes(symbols, api_key)
+
+        markets = asyncio.ensure_future(MarketPoller(watchlist, fetch, publish_market).run())
+        shown = ", ".join(e.symbol for e in watchlist.display)
+        market_note = (
+            f"Markets: Twelve Data for {shown} (+{len(watchlist.requested) - len(watchlist.display)} decoys, never shown), "
+            "every 30 min while open."
+        )
+    stop = asyncio.Event()
+    host_status = mac_host_status(hub, link, stop) if link is not None else None
+    if host_status is not None:
+        static_dir = with_host_profile(static_dir, sock_dir / "hud")
 
     # --- atlas-ui ---
     cfg = UiConfig(
@@ -265,20 +420,30 @@ async def run(args: argparse.Namespace) -> int:
     if link is None:
         print("Panels and system status: sample data (scripted model).")
     elif any(type_ == "panel.update" for type_, _ in frames):
-        print("Panels: sample data (--demo-panels). System status: none yet (needs atlas-hostd and the Pi).")
+        print("Panels: sample data (--demo-panels).")
     else:
-        print("Panels and system status: none yet; they need real sources. --demo-panels shows samples.")
+        print("Panels: none yet except weather; they need real sources. --demo-panels shows samples.")
+    if link is not None:
+        print(
+            "System status: this Mac's own CPU, RAM, temperature and disk writes (in the panel's Pi fields)."
+            if host_status is not None
+            else "System status: none (this Mac's counters can't be read)."
+        )
+    if location is not None:
+        lat, lon = location.rounded
+        print(f"Weather: Open-Meteo for {location.label or 'your location'} ({lat:.1f}, {lon:.1f}), every 30 min.")
+    print(market_note)
     print(
         "Try: 'what time is it', 'check my email', 'send an email to Dana', 'research solar panels'. Ctrl-C to stop.\n"
     )
 
-    stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
     await stop.wait()
-    if sleeper is not None:
-        sleeper.cancel()
+    for task in (sleeper, weather, host_status, markets):
+        if task is not None:
+            task.cancel()
     await server.stop()
     await control.stop()
     shutil.rmtree(sock_dir, ignore_errors=True)
@@ -298,6 +463,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="show the mock's sample panels (default: only with the scripted model; never sample host status "
         "with a real model)",
     )
+    parser.add_argument(
+        "--weather",
+        metavar="LAT,LON",
+        help="real weather from Open-Meteo for this location (rounded to 0.1°; saved in --dir); 'off' forgets it",
+    )
+    parser.add_argument("--weather-label", help="place name shown on the weather panel (at most 40 characters)")
+    parser.add_argument(
+        "--market-watch",
+        metavar="SYMS",
+        help="tickers to show after the index ETFs, comma-separated (saved in --dir); decoys are added automatically",
+    )
+    parser.add_argument(
+        "--market-key-file",
+        default=str(DEFAULT_MARKET_KEY),
+        help="file holding the Twelve Data API key (mode 600, outside the repository)",
+    )
+    parser.add_argument("--no-markets", action="store_true", help="don't fetch market data this run")
     add_link_arguments(parser)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")

@@ -2,6 +2,29 @@ import type { HostStatus } from '../generated/events';
 import { known } from './data';
 
 export type Tone = 'ok' | 'warn' | 'danger' | 'muted';
+
+/**
+ * Whose figures fill `host.status.pi`. The Pi's, except on the development Mac, where the dev server says so in
+ * `/host-profile.json` (owner's decision 2026-11-28). Anything else, including no file, means the Pi.
+ */
+export type HostMachine = 'pi' | 'mac';
+
+/** Daily microSD write budget (PLAN.md §3.5). It is the Pi's card's; a Mac SSD has no such budget here. */
+export const PI_WRITE_BUDGET_MB = 100;
+
+export interface SystemLabels {
+  heading: string;
+  /** The write budget to measure against, or null when there is none to show. */
+  budgetMb: number | null;
+}
+
+export function systemLabels(machine: HostMachine): SystemLabels {
+  return machine === 'mac' ? { heading: 'This Mac', budgetMb: null } : { heading: 'Pi', budgetMb: PI_WRITE_BUDGET_MB };
+}
+
+export function parseHostProfile(value: unknown): HostMachine {
+  return typeof value === 'object' && value !== null && (value as { machine?: unknown }).machine === 'mac' ? 'mac' : 'pi';
+}
 export interface Badge {
   /** Shape glyph: status never relies on colour alone. */
   glyph: string;

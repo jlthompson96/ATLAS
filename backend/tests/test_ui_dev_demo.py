@@ -3,11 +3,13 @@ answered through LM Studio)."""
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from atlas.ui_server.dev import DEMO_LABEL, demo_frames, main
+from atlas.ui_server.dev import DEMO_LABEL, HOST_PROFILE_FILE, demo_frames, main, with_host_profile
 
 
 def kinds(frames: list[tuple[str, dict[str, Any]]]) -> set[str]:
@@ -50,3 +52,20 @@ def test_cli_flag(monkeypatch: pytest.MonkeyPatch, argv: list[str], expected: bo
     monkeypatch.setattr("atlas.ui_server.dev.run", fake_run)
     assert main(argv) == 0
     assert seen["demo_panels"] is expected
+
+
+def test_the_mac_host_profile_is_served_from_a_copy_never_the_build(tmp_path: Path) -> None:
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html>")
+    (dist / "assets" / "app.js").write_text("x")
+    served = with_host_profile(dist, tmp_path / "run" / "hud")
+    assert served == tmp_path / "run" / "hud"
+    assert json.loads((served / HOST_PROFILE_FILE).read_text()) == {"machine": "mac"}
+    assert (served / "assets" / "app.js").read_text() == "x"
+    assert not (dist / HOST_PROFILE_FILE).exists()  # the build that ships to the Pi never gets it
+
+
+def test_no_host_profile_without_a_built_hud(tmp_path: Path) -> None:
+    assert with_host_profile(tmp_path, tmp_path / "copy") == tmp_path
+    assert not (tmp_path / "copy").exists()

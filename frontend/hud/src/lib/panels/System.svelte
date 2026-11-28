@@ -2,8 +2,10 @@
   import Panel from '../ui/Panel.svelte';
   import { useHud } from '../ctx';
   import { safeText } from '../format/text';
+  import { onMount } from 'svelte';
   import { known } from './data';
-  import { voiceBadge } from './hostview';
+  import { systemLabels, voiceBadge, type HostMachine } from './hostview';
+  import { hostMachine } from '../state/hostprofile';
 
   let { collapsible = false }: { collapsible?: boolean } = $props();
   const { store } = useHud();
@@ -11,13 +13,16 @@
   const gpu = $derived(host?.llm.gpu);
   const asleep = $derived(known(host?.llm.power, ['asleep', 'waking', 'up', 'unknown'] as const, 'unknown') === 'asleep');
   const voice = $derived(voiceBadge(host));
-  /** Daily microSD write budget (PLAN.md §3.5). */
-  const BUDGET_MB = 100;
+  let machine = $state<HostMachine>('pi');
+  const labels = $derived(systemLabels(machine));
+  onMount(() => {
+    void hostMachine().then((m) => (machine = m));
+  });
 </script>
 
 <Panel id="system" title="System" {collapsible} collapsed={collapsible} status={host?.pi.throttled ? '▲ THROTTLED' : ''} statusTone="warn">
   {#if host}
-    <h3 class="sub">Pi</h3>
+    <h3 class="sub">{labels.heading}</h3>
     <dl class="kv">
       <dt><label for="m-cpu">CPU</label></dt>
       <dd>{Math.round(host.pi.cpu_pct)}%</dd>
@@ -31,10 +36,17 @@
     <dl class="kv">
       <dt>Temp</dt>
       <dd class:neg={host.pi.temp_c > 75}>{host.pi.temp_c.toFixed(0)}°C{host.pi.temp_c > 75 ? ' ▲' : ''}</dd>
-      <dt><label for="m-disk">Writes 24 h</label></dt>
-      <dd>{host.pi.disk_write_mb_24h.toFixed(0)} / {BUDGET_MB} MB</dd>
+      {#if labels.budgetMb !== null}
+        <dt><label for="m-disk">Writes 24 h</label></dt>
+        <dd>{host.pi.disk_write_mb_24h.toFixed(0)} / {labels.budgetMb} MB</dd>
+      {:else}
+        <dt>Writes 24 h</dt>
+        <dd>{host.pi.disk_write_mb_24h.toFixed(0)} MB</dd>
+      {/if}
     </dl>
-    <meter id="m-disk" min="0" max={BUDGET_MB} low={BUDGET_MB * 0.7} high={BUDGET_MB * 0.9} optimum="10" value={Math.min(host.pi.disk_write_mb_24h, BUDGET_MB)}>{host.pi.disk_write_mb_24h} MB</meter>
+    {#if labels.budgetMb !== null}
+      <meter id="m-disk" min="0" max={labels.budgetMb} low={labels.budgetMb * 0.7} high={labels.budgetMb * 0.9} optimum="10" value={Math.min(host.pi.disk_write_mb_24h, labels.budgetMb)}>{host.pi.disk_write_mb_24h} MB</meter>
+    {/if}
 
     <h3 class="sub">GPU (core host)</h3>
     {#if gpu}

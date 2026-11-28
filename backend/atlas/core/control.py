@@ -20,6 +20,14 @@ Operations for atlas-ui::
     killswitch.all
     ping
 
+Operations for atlas-panels::
+
+    panel.publish    {payload}   a ``panel.update`` payload for a panel in ``PEER_PANELS`` (weather)
+
+Operations for atlas-market::
+
+    panel.publish    {payload}   the same, for ``markets`` (personal)
+
 ``decide`` is forwarded to ``ApprovalService``, which enforces the approval rules itself (device policy,
 step-up token, hash, expiry, replay), so a confused or compromised atlas-ui cannot widen what a kiosk or
 an unverified request can do beyond what step-up tokens it registered.
@@ -77,11 +85,22 @@ PEER_OPS: Final[dict[str, frozenset[str]]] = {
     "atlas-voice": frozenset({"ping"}),
     "atlas-google": frozenset({"ping"}),
     "atlas-discord": frozenset({"ping"}),
-    "atlas-panels": frozenset({"ping"}),
-    "atlas-market": frozenset({"ping"}),
+    "atlas-panels": frozenset({"ping", "panel.publish"}),
+    "atlas-market": frozenset({"ping", "panel.publish"}),
     "atlas-research": frozenset({"ping"}),
     "atlas-fallback": frozenset({"ping"}),
 }
+
+#: ``panel.publish``: the panels each peer may feed, and the sensitivity events.v1 fixes for each. Never redacted:
+#: these panels have no redacted form. Secret panels (email, calendar, ...) are not published through this op.
+PEER_PANELS: Final[dict[str, frozenset[str]]] = {
+    "atlas-panels": frozenset({"weather"}),
+    "atlas-market": frozenset({"markets"}),
+}
+PANEL_SENSITIVITY: Final[dict[str, str]] = {"weather": "public", "markets": "personal"}
+PANEL_KEYS: Final = frozenset({"panel_id", "sensitivity", "redacted", "updated_at", "stale_since", "data"})
+PANEL_REQUIRED: Final = frozenset({"panel_id", "sensitivity", "redacted", "updated_at", "data"})
+MAX_PANEL_BYTES: Final = 64 * 1024
 
 _DROP_ON: Final = frozenset({"denied", "expired", "executed", "failed", "withdrawn"})
 
@@ -405,8 +424,11 @@ class ControlServer:
         try:
             if op == "subscribe":
                 return {"id": rid, "ok": True, "snapshot": self._hub.subscribe(deliver)}, True
+            if op == "panel.publish":  # the only op whose rules depend on which peer calls it
+                result: Json = await self._op_panel_publish(peer, req)
+                return {"id": rid, **result}, False
             handler = getattr(self, "_op_" + op.replace(".", "_"))
-            result: Json = await handler(req)
+            result = await handler(req)
         except _Refuse as refusal:
             return {"id": rid, "ok": False, "code": refusal.code}, False
         except Exception as exc:
@@ -418,6 +440,10 @@ class ControlServer:
 
     async def _op_ping(self, req: Json) -> Json:
         return {"ok": True, "t": self._clock()}
+
+    async def _op_panel_publish(self, peer: str, req: Json) -> Json:
+        await self._hub.emit("panel.update", check_panel_update(peer, req.get("payload")))
+        return {"ok": True}
 
     async def _op_device_announce(self, req: Json) -> Json:
         device_id = _id(req, "device_id")
@@ -577,6 +603,33 @@ class _Refuse(Exception):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+class PanelRefused(_Refuse):
+    """``check_panel_update`` refused a payload; ``code`` is the control-socket code."""
+
+
+def check_panel_update(peer: str, payload: Any) -> Json:
+    """The ``panel.update`` payload a peer may publish, or raise ``PanelRefused``.
+
+    Structural only: the panel must be one this peer feeds, at its fixed sensitivity and unredacted, with exactly the
+    events.v1 ``PanelUpdate`` keys and bounded size. atlas-ui validates every frame against events.v1 before a
+    browser sees it, so a well-formed-but-wrong ``data`` is dropped there, never shown.
+    """
+    if not isinstance(payload, dict) or not PANEL_REQUIRED <= payload.keys() <= PANEL_KEYS:
+        raise PanelRefused("INVALID_MESSAGE")
+    if payload["panel_id"] not in PEER_PANELS.get(peer, frozenset()):
+        log.warning("peer %s may not publish panel %r", peer, payload["panel_id"])
+        raise PanelRefused("FORBIDDEN_PEER")
+    if payload["sensitivity"] != PANEL_SENSITIVITY[payload["panel_id"]] or payload["redacted"] is not False:
+        raise PanelRefused("INVALID_MESSAGE")
+    for key in ("updated_at", "stale_since"):
+        value = payload.get(key, 0)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise PanelRefused("INVALID_MESSAGE")
+    if not isinstance(payload["data"], dict) or len(json.dumps(payload)) > MAX_PANEL_BYTES:
+        raise PanelRefused("INVALID_MESSAGE")
+    return payload
 
 
 def _id(req: Json, key: str) -> str:
