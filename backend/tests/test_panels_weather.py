@@ -255,7 +255,7 @@ def weather_payload() -> Json:
 
 
 def test_only_atlas_panels_may_publish_and_only_weather() -> None:
-    assert {"atlas-panels": frozenset({"weather"})} == PEER_PANELS
+    assert PEER_PANELS["atlas-panels"] == {"weather"}
     payload = weather_payload()
     for peer in ("atlas-ui", "atlas-google", "atlas-market", "nobody"):
         with pytest.raises(PanelRefused) as info:

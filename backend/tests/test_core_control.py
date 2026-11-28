@@ -126,8 +126,9 @@ def test_peer_table_matches_services_md() -> None:
     listed = {part.strip(" `") for part in row.split("|")[3].split(",")}
     assert listed == set(PEER_OPS)
     assert PEER_OPS["atlas-ui"] == UI_OPS
-    assert PEER_OPS["atlas-panels"] == {"ping", "panel.publish"}
-    assert all(ops == {"ping"} for name, ops in PEER_OPS.items() if name not in ("atlas-ui", "atlas-panels"))
+    publishers = ("atlas-panels", "atlas-market")
+    assert all(PEER_OPS[name] == {"ping", "panel.publish"} for name in publishers)
+    assert all(ops == {"ping"} for name, ops in PEER_OPS.items() if name not in ("atlas-ui", *publishers))
 
 
 def _weather() -> Json:

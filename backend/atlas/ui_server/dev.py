@@ -62,6 +62,8 @@ from atlas.core.macmetrics import MacMetrics
 from atlas.core.runtime import CoreRuntime, build_runtime
 from atlas.core.taint import Source, SourceKind, UntrustedContent
 from atlas.executor.approval_record import ApprovalSigner
+from atlas.integrations.market.poller import MarketPoller
+from atlas.integrations.market.twelvedata import Watchlist, fetch_quotes, read_key_file
 from atlas.integrations.panels.poller import WeatherPoller
 from atlas.integrations.panels.weather import Location
 from atlas.llm.interface import LLMBackend, Message, Role, ToolSpec
@@ -255,6 +257,46 @@ def weather_location(directory: Path, at: str | None, label: str | None) -> Loca
 HOST_PROFILE_FILE = "host-profile.json"
 
 
+MARKET_FILE = "market.json"
+DEFAULT_MARKET_KEY = Path.home() / ".atlas-dev" / "twelvedata-key"
+
+
+def market_watchlist(directory: Path, watch: str | None) -> Watchlist:
+    """The index proxies plus ``--market-watch`` (saved for next time), else plus the saved symbols."""
+    path = directory / MARKET_FILE
+    if watch is not None:
+        symbols = [s for s in watch.split(",") if s.strip()]
+        watchlist = Watchlist.with_indices(symbols)  # validates before anything is saved
+        directory.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"symbols": [e.symbol for e in watchlist.display]}, f)
+        return watchlist
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        return Watchlist.with_indices([str(s) for s in saved["symbols"]])
+    except FileNotFoundError:
+        return Watchlist.with_indices([])
+    except (ValueError, KeyError, TypeError):
+        print(f"Ignoring an unreadable {path}; pass --market-watch again.")
+        return Watchlist.with_indices([])
+
+
+def market_key(path: Path) -> tuple[str | None, str]:
+    """(key, note for the console). The note never contains the key."""
+    if not path.exists():
+        return None, (
+            f"Markets: off (no Twelve Data key at {path}). Create one: umask 077 && mkdir -p {path.parent} && "
+            f"cat > {path}  (paste the key, Enter, Ctrl-D)"
+        )
+    if path.stat().st_mode & 0o077:
+        return None, f"Markets: off ({path} is readable by others: chmod 600 {path})"
+    try:
+        return read_key_file(path), ""
+    except ValueError as exc:
+        return None, f"Markets: off ({exc})"
+
+
 def with_host_profile(static_dir: Path, dest: Path) -> Path:
     """A copy of the built HUD plus ``host-profile.json`` saying the System panel shows this Mac's figures.
 
@@ -315,16 +357,39 @@ async def run(args: argparse.Namespace) -> int:
     )
     await control.start(sock)
     location = weather_location(directory, args.weather, args.weather_label)
+    key, market_note = (
+        (None, "Markets: off (--no-markets).") if args.no_markets else market_key(Path(args.market_key_file))
+    )
     frames = demo_frames(real_model=link is not None, demo_panels=args.demo_panels)
     for type_, payload in frames:
         if location is not None and type_ == "panel.update" and payload.get("panel_id") == "weather":
             continue  # real weather replaces the sample
+        if key is not None and type_ == "panel.update" and payload.get("panel_id") == "markets":
+            continue  # so do real markets
         await hub.emit(type_, payload)
 
     async def publish_weather(payload: dict[str, Any]) -> None:
         await hub.emit("panel.update", check_panel_update("atlas-panels", payload))
 
     weather = asyncio.ensure_future(WeatherPoller(location, publish_weather).run()) if location is not None else None
+
+    async def publish_market(payload: dict[str, Any]) -> None:
+        await hub.emit("panel.update", check_panel_update("atlas-market", payload))
+
+    watchlist = market_watchlist(directory, args.market_watch) if key is not None else None
+    markets = None
+    if key is not None and watchlist is not None:
+        api_key = key
+
+        async def fetch(symbols: tuple[str, ...]) -> bytes:
+            return await fetch_quotes(symbols, api_key)
+
+        markets = asyncio.ensure_future(MarketPoller(watchlist, fetch, publish_market).run())
+        shown = ", ".join(e.symbol for e in watchlist.display)
+        market_note = (
+            f"Markets: Twelve Data for {shown} (+{len(watchlist.requested) - len(watchlist.display)} decoys, never shown), "
+            "every 30 min while open."
+        )
     stop = asyncio.Event()
     host_status = mac_host_status(hub, link, stop) if link is not None else None
     if host_status is not None:
@@ -367,6 +432,7 @@ async def run(args: argparse.Namespace) -> int:
     if location is not None:
         lat, lon = location.rounded
         print(f"Weather: Open-Meteo for {location.label or 'your location'} ({lat:.1f}, {lon:.1f}), every 30 min.")
+    print(market_note)
     print(
         "Try: 'what time is it', 'check my email', 'send an email to Dana', 'research solar panels'. Ctrl-C to stop.\n"
     )
@@ -375,7 +441,7 @@ async def run(args: argparse.Namespace) -> int:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
     await stop.wait()
-    for task in (sleeper, weather, host_status):
+    for task in (sleeper, weather, host_status, markets):
         if task is not None:
             task.cancel()
     await server.stop()
@@ -403,6 +469,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="real weather from Open-Meteo for this location (rounded to 0.1°; saved in --dir); 'off' forgets it",
     )
     parser.add_argument("--weather-label", help="place name shown on the weather panel (at most 40 characters)")
+    parser.add_argument(
+        "--market-watch",
+        metavar="SYMS",
+        help="tickers to show after the index ETFs, comma-separated (saved in --dir); decoys are added automatically",
+    )
+    parser.add_argument(
+        "--market-key-file",
+        default=str(DEFAULT_MARKET_KEY),
+        help="file holding the Twelve Data API key (mode 600, outside the repository)",
+    )
+    parser.add_argument("--no-markets", action="store_true", help="don't fetch market data this run")
     add_link_arguments(parser)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")

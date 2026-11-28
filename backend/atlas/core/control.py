@@ -22,7 +22,11 @@ Operations for atlas-ui::
 
 Operations for atlas-panels::
 
-    panel.publish    {payload}   a ``panel.update`` payload for a panel in ``PEER_PANELS`` (weather), public only
+    panel.publish    {payload}   a ``panel.update`` payload for a panel in ``PEER_PANELS`` (weather)
+
+Operations for atlas-market::
+
+    panel.publish    {payload}   the same, for ``markets`` (personal)
 
 ``decide`` is forwarded to ``ApprovalService``, which enforces the approval rules itself (device policy,
 step-up token, hash, expiry, replay), so a confused or compromised atlas-ui cannot widen what a kiosk or
@@ -82,14 +86,18 @@ PEER_OPS: Final[dict[str, frozenset[str]]] = {
     "atlas-google": frozenset({"ping"}),
     "atlas-discord": frozenset({"ping"}),
     "atlas-panels": frozenset({"ping", "panel.publish"}),
-    "atlas-market": frozenset({"ping"}),
+    "atlas-market": frozenset({"ping", "panel.publish"}),
     "atlas-research": frozenset({"ping"}),
     "atlas-fallback": frozenset({"ping"}),
 }
 
-#: ``panel.publish``: the panels each peer may feed. All of them are public and never redacted (events.v1 fixes
-#: weather as ``public``); personal and secret panels come from atlas-core's own sources, not from this op.
-PEER_PANELS: Final[dict[str, frozenset[str]]] = {"atlas-panels": frozenset({"weather"})}
+#: ``panel.publish``: the panels each peer may feed, and the sensitivity events.v1 fixes for each. Never redacted:
+#: these panels have no redacted form. Secret panels (email, calendar, ...) are not published through this op.
+PEER_PANELS: Final[dict[str, frozenset[str]]] = {
+    "atlas-panels": frozenset({"weather"}),
+    "atlas-market": frozenset({"markets"}),
+}
+PANEL_SENSITIVITY: Final[dict[str, str]] = {"weather": "public", "markets": "personal"}
 PANEL_KEYS: Final = frozenset({"panel_id", "sensitivity", "redacted", "updated_at", "stale_since", "data"})
 PANEL_REQUIRED: Final = frozenset({"panel_id", "sensitivity", "redacted", "updated_at", "data"})
 MAX_PANEL_BYTES: Final = 64 * 1024
@@ -604,7 +612,7 @@ class PanelRefused(_Refuse):
 def check_panel_update(peer: str, payload: Any) -> Json:
     """The ``panel.update`` payload a peer may publish, or raise ``PanelRefused``.
 
-    Structural only: the panel must be one this peer feeds, public and unredacted, with exactly the
+    Structural only: the panel must be one this peer feeds, at its fixed sensitivity and unredacted, with exactly the
     events.v1 ``PanelUpdate`` keys and bounded size. atlas-ui validates every frame against events.v1 before a
     browser sees it, so a well-formed-but-wrong ``data`` is dropped there, never shown.
     """
@@ -613,7 +621,7 @@ def check_panel_update(peer: str, payload: Any) -> Json:
     if payload["panel_id"] not in PEER_PANELS.get(peer, frozenset()):
         log.warning("peer %s may not publish panel %r", peer, payload["panel_id"])
         raise PanelRefused("FORBIDDEN_PEER")
-    if payload["sensitivity"] != "public" or payload["redacted"] is not False:
+    if payload["sensitivity"] != PANEL_SENSITIVITY[payload["panel_id"]] or payload["redacted"] is not False:
         raise PanelRefused("INVALID_MESSAGE")
     for key in ("updated_at", "stale_since"):
         value = payload.get(key, 0)
