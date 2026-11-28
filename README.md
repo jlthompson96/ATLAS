@@ -404,7 +404,12 @@ cd ../../backend && .venv/bin/python -m atlas.ui_server.dev          # prints ht
 
 Open the URL and accept the throwaway local certificate. Enter the pairing code, type a request, and approve a proposed email with PIN `0000`. The "send" only writes to the log.
 
-With the scripted model the panels and system status are samples (the weather says "Demo data"). With a real model they stay empty until real sources exist; `--demo-panels` brings the sample panels back. ATLAS's own replies are formatted (bold, lists, code); anything from an untrusted source stays plain text. Settings has a °F/°C choice.
+With the scripted model the panels and system status are samples (the weather says "Demo data"). With a real model, panels without a real source stay empty; `--demo-panels` brings the sample panels back. The System panel shows this Mac's own CPU, memory, temperature and disk writes, headed "This Mac".
+
+Real sources on the dev server (both settings are saved in the gitignored `--dir`, so later runs don't need the flags again):
+
+- **Weather:** `--weather LAT,LON` (rounded to 0.1°, about 11 km) and optionally `--weather-label "Home"`. `--weather off` forgets the location.
+- **Markets:** put a Twelve Data API key in `~/.atlas-dev/twelvedata-key` (mode 600, outside the repository; or pass `--market-key-file`). `--market-watch AAPL,MSFT` sets the tickers shown after the index ETFs; decoy tickers are added to every request and never shown. `--no-markets` skips market data for one run. ATLAS's own replies are formatted (bold, lists, code); anything from an untrusted source stays plain text. Settings has a °F/°C choice.
 
 The Phase 2 acceptance checks run the same pieces in headless Chrome (needs Google Chrome, or `CHROME_BIN`):
 
