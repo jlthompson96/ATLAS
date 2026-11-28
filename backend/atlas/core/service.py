@@ -43,7 +43,7 @@ from atlas.core.auditing import AuditSink
 from atlas.core.control import ControlServer, EventHub, KernelPeers, PeerAuthenticator, Readiness, TextHooks
 from atlas.core.executor_link import SocketExecutorLink
 from atlas.core.fallback import LocalResponder, parse_intent
-from atlas.core.hoststatus import HostStatusPublisher, PiMetrics
+from atlas.core.hoststatus import HostMetrics, HostStatusPublisher, PiMetrics
 from atlas.core.link import Link, LinkTextHooks, add_link_arguments, build_link
 from atlas.core.runtime import build_runtime
 from atlas.executor.approval_record import ApprovalKeyError, ApprovalSigner, load_signing_key
@@ -214,7 +214,7 @@ def credentials_dir() -> Path:
 
 
 def start_host_status(
-    hub: EventHub, link: Link | None, stop: asyncio.Event, pi: PiMetrics | None = None
+    hub: EventHub, link: Link | None, stop: asyncio.Event, pi: HostMetrics | None = None
 ) -> asyncio.Task[None] | None:
     """Publish ``host.status`` while the Pi's counters can be read; on any other machine, nothing (no samples)."""
     pi = pi if pi is not None else PiMetrics()

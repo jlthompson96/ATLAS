@@ -11,8 +11,11 @@ One process, but the two halves talk over a real Unix socket (the control socket
 Pi. Everything it creates (throwaway TLS CA, device key, PIN hash for ``0000``, paired-device registry) lives
 under ``--dir`` (default ``backend/.atlas-dev``, gitignored). With the scripted model, the panels and host status
 are the mock scenarios' baseline samples (weather labelled "Demo data"). With a real model there is no sample host
-status (it would say the desktop is asleep while it answers), and sample panels only with ``--demo-panels``. The orb,
-transcript, pending actions and approvals are real atlas-core.
+status (it would say the desktop is asleep while it answers), and sample panels only with ``--demo-panels``. Instead,
+on a Mac, ``host.status`` is real: this Mac's own CPU, RAM, temperature and disk writes in the ``pi`` fields
+(``atlas.core.macmetrics``, owner's decision 2026-11-28) and the model server's health in ``llm`` (``link`` stays
+"down": there is no WireGuard tunnel on the Mac). The orb, transcript, pending actions and approvals are real
+atlas-core.
 
 Real weather (Open-Meteo, atlas-panels' code): ``--weather LAT,LON [--weather-label "Town"]``. The location is saved
 in ``--dir`` (``weather.json``, gitignored: the repository is public) and reused on the next start; ``--weather off``
@@ -53,7 +56,9 @@ from atlas.core.control import (
     check_panel_update,
 )
 from atlas.core.fake_llm import ScriptedBackend, Turn, call_turn, demo_responder, text_turn
+from atlas.core.hoststatus import HostStatusPublisher
 from atlas.core.link import Link, LinkTextHooks, add_link_arguments, build_link
+from atlas.core.macmetrics import MacMetrics
 from atlas.core.runtime import CoreRuntime, build_runtime
 from atlas.core.taint import Source, SourceKind, UntrustedContent
 from atlas.executor.approval_record import ApprovalSigner
@@ -247,6 +252,38 @@ def weather_location(directory: Path, at: str | None, label: str | None) -> Loca
         return None
 
 
+HOST_PROFILE_FILE = "host-profile.json"
+
+
+def with_host_profile(static_dir: Path, dest: Path) -> Path:
+    """A copy of the built HUD plus ``host-profile.json`` saying the System panel shows this Mac's figures.
+
+    atlas-ui serves only regular files inside its static directory (no symlinks out of it), so the dev server
+    serves a copy from its temporary directory. On the Pi the file never exists and the HUD says "Pi".
+    """
+    if not (static_dir / "index.html").is_file():
+        return static_dir  # nothing to serve either way; the "not built" message was already printed
+    shutil.copytree(static_dir, dest)
+    (dest / HOST_PROFILE_FILE).write_text('{"machine": "mac"}\n', encoding="utf-8")
+    return dest
+
+
+def mac_host_status(hub: EventHub, link: Link, stop: asyncio.Event) -> asyncio.Task[None] | None:
+    """``host.status`` with this Mac's own figures in the ``pi`` fields (owner's decision 2026-11-28), or None."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        metrics = MacMetrics()
+    except OSError:
+        return None
+    if not metrics.available():
+        return None
+    publisher = HostStatusPublisher(
+        hub.emit, metrics, backend=link.backend, controller=link.controller, hostd=link.hostd
+    )
+    return asyncio.ensure_future(publisher.run(stop))
+
+
 async def run(args: argparse.Namespace) -> int:
     directory = Path(args.dir)
     cert, tls_key, device_key, pin_hash = ensure_dev_files(directory)
@@ -288,6 +325,10 @@ async def run(args: argparse.Namespace) -> int:
         await hub.emit("panel.update", check_panel_update("atlas-panels", payload))
 
     weather = asyncio.ensure_future(WeatherPoller(location, publish_weather).run()) if location is not None else None
+    stop = asyncio.Event()
+    host_status = mac_host_status(hub, link, stop) if link is not None else None
+    if host_status is not None:
+        static_dir = with_host_profile(static_dir, sock_dir / "hud")
 
     # --- atlas-ui ---
     cfg = UiConfig(
@@ -314,9 +355,15 @@ async def run(args: argparse.Namespace) -> int:
     if link is None:
         print("Panels and system status: sample data (scripted model).")
     elif any(type_ == "panel.update" for type_, _ in frames):
-        print("Panels: sample data (--demo-panels). System status: none yet (needs atlas-hostd and the Pi).")
+        print("Panels: sample data (--demo-panels).")
     else:
-        print("Panels and system status: none yet; they need real sources. --demo-panels shows samples.")
+        print("Panels: none yet except weather; they need real sources. --demo-panels shows samples.")
+    if link is not None:
+        print(
+            "System status: this Mac's own CPU, RAM, temperature and disk writes (in the panel's Pi fields)."
+            if host_status is not None
+            else "System status: none (this Mac's counters can't be read)."
+        )
     if location is not None:
         lat, lon = location.rounded
         print(f"Weather: Open-Meteo for {location.label or 'your location'} ({lat:.1f}, {lon:.1f}), every 30 min.")
@@ -324,12 +371,11 @@ async def run(args: argparse.Namespace) -> int:
         "Try: 'what time is it', 'check my email', 'send an email to Dana', 'research solar panels'. Ctrl-C to stop.\n"
     )
 
-    stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
     await stop.wait()
-    for task in (sleeper, weather):
+    for task in (sleeper, weather, host_status):
         if task is not None:
             task.cancel()
     await server.stop()

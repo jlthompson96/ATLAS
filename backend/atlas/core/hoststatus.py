@@ -4,8 +4,10 @@ Before this module nothing produced the event: the HUD only ever saw the mock's 
 measured or reported, never assumed:
 
 - ``pi``: this machine's own counters (``/proc``, ``/sys``). The contract requires them in every update, so the
-  publisher only runs where they can be read: the Pi, not the development Mac (owner's decision, 2026-11-25).
-  ``atlas-core.service`` drops ``ProcSubset=pid`` for this (RELAXED there); other processes stay hidden.
+  publisher only runs where they can be read. ``atlas-core.service`` drops ``ProcSubset=pid`` for this (RELAXED
+  there); other processes stay hidden. The development Mac fills the same fields with its own figures
+  (``atlas.core.macmetrics``, dev server only: owner's decision 2026-11-28 for the Mac proof of concept, replacing
+  the Pi-only decision of 2026-11-25 for development). Never on the Pi.
 - ``llm``: what the desktop link reports. ``power`` from the power controller (hostd) when there is one; without
   hostd only "up" when the LLM server answers, otherwise "unknown". ``service`` "ready" only when the server answers
   an authenticated request; an unanswered server is "down" only when the host is known to be up (asleep is not an
@@ -28,7 +30,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from atlas.llm.interface import Health, LLMBackend
 from atlas.power.hostd import GpuReport, HostdApi, HostdError
@@ -41,6 +43,38 @@ DAY_S = 86_400.0
 SAMPLE_EVERY_S = 600.0  # one disk sample per 10 minutes is enough for a 24 h window (144 kept)
 SECTOR_BYTES = 512  # /proc/diskstats counts 512-byte sectors whatever the device's sector size
 VOICE = {"status": "unavailable", "wake_word": "off"}
+
+
+class HostMetrics(Protocol):
+    """The ``host.status`` ``pi`` object's source: :class:`PiMetrics`, or ``MacMetrics`` on the development Mac."""
+
+    def available(self) -> bool: ...
+
+    def read(self) -> Json: ...
+
+
+class WriteWindow:
+    """Writes over the last 24 h from a cumulative counter that starts at boot (any unit).
+
+    Since boot while the machine has been up less than a day, else the delta to a sample about 24 h old, else
+    (the process restarted within the last day) the average daily rate since boot.
+    """
+
+    def __init__(self) -> None:
+        self._samples: deque[tuple[float, int]] = deque()
+
+    def observe(self, total: int, uptime: float, now: float) -> int:
+        if not self._samples or now - self._samples[-1][0] >= SAMPLE_EVERY_S:
+            self._samples.append((now, total))
+        # Keep exactly one sample at least a day old, so the window always has its start.
+        while len(self._samples) > 1 and now - self._samples[1][0] >= DAY_S:
+            self._samples.popleft()
+        if uptime <= DAY_S:
+            return total  # the counters start at boot: this is the whole window
+        start_t, start_total = self._samples[0]
+        if now - start_t >= DAY_S:
+            return total - start_total
+        return round(total * DAY_S / uptime)
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,7 +92,7 @@ class PiMetrics:
         self._disk = disk
         self._clock = clock
         self._last_cpu: _Cpu | None = None
-        self._disk_samples: deque[tuple[float, int]] = deque()
+        self._writes = WriteWindow()
 
     def available(self) -> bool:
         """True when every required counter can be read (False on a Mac, or inside a ``ProcSubset=pid`` sandbox)."""
@@ -116,27 +150,16 @@ class PiMetrics:
         return float((self._proc / "uptime").read_text().split()[0])
 
     def _writes_24h(self) -> int:
-        sectors, uptime, now = self._sectors(), self._uptime(), self._clock()
-        if not self._disk_samples or now - self._disk_samples[-1][0] >= SAMPLE_EVERY_S:
-            self._disk_samples.append((now, sectors))
-        # Keep exactly one sample at least a day old, so the window always has its start.
-        while len(self._disk_samples) > 1 and now - self._disk_samples[1][0] >= DAY_S:
-            self._disk_samples.popleft()
-        if uptime <= DAY_S:
-            return sectors  # the counters start at boot: this is the whole window
-        start_t, start_sectors = self._disk_samples[0]
-        if now - start_t >= DAY_S:
-            return sectors - start_sectors
-        return round(sectors * DAY_S / uptime)  # restarted within the day: average rate since boot
+        return self._writes.observe(self._sectors(), self._uptime(), self._clock())
 
 
 class HostStatusPublisher:
-    """Builds ``host.status`` from :class:`PiMetrics` and the desktop link, and emits it every ``interval_s``."""
+    """Builds ``host.status`` from a :class:`HostMetrics` and the desktop link, and emits it every ``interval_s``."""
 
     def __init__(
         self,
         emit: Callable[[str, Json], Awaitable[None]],
-        pi: PiMetrics,
+        pi: HostMetrics,
         *,
         backend: LLMBackend | None = None,
         controller: PowerController | None = None,
