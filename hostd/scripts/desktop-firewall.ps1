@@ -41,8 +41,8 @@ $PiTunnel = "10.77.0.1"
 $DesktopTunnel = "10.77.0.2"
 $WgPort = "51820"
 $TunnelPorts = @("1234", "8770")
-# Every IPv4 address except the Pi's tunnel address, plus all of IPv6.
-$EveryoneElse = @("0.0.0.0-10.77.0.0", "10.77.0.2-255.255.255.255", "::/0")
+# Every IPv4 address except the Pi's tunnel address, plus all of IPv6 (Windows rejects "::/0", so a range).
+$EveryoneElse = @("0.0.0.0-10.77.0.0", "10.77.0.2-255.255.255.255", "::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")
 
 function Test-Admin {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -54,6 +54,33 @@ function Show-Existing {
     if (-not $rules) { Write-Output "No ATLAS rules exist yet."; return }
     Write-Output "ATLAS rules now:"
     foreach ($r in $rules) { Write-Output ("  {0} ({1}, {2}, enabled {3})" -f $r.DisplayName, $r.Direction, $r.Action, $r.Enabled) }
+}
+
+# Reads the group back and returns every difference from the plan (empty when they match).
+function Get-PlanDifferences($plan) {
+    $problems = @()
+    $rules = @(Get-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue)
+    if ($rules.Count -ne $plan.Count) { $problems += "expected $($plan.Count) ATLAS rules, found $($rules.Count)" }
+    foreach ($p in $plan) {
+        $r = @($rules | Where-Object { $_.DisplayName -eq $p.DisplayName })
+        if ($r.Count -ne 1) { $problems += "$($p.DisplayName): found $($r.Count) rules"; continue }
+        $ports = $r[0] | Get-NetFirewallPortFilter
+        $addrs = $r[0] | Get-NetFirewallAddressFilter
+        $local = if ($p.LocalAddress) { $p.LocalAddress } else { "Any" }
+        $checks = @(
+            @("enabled", "$($r[0].Enabled)", "True"),
+            @("direction", "$($r[0].Direction)", $p.Direction),
+            @("action", "$($r[0].Action)", $p.Action),
+            @("protocol", "$($ports.Protocol)", $p.Protocol),
+            @("local port", (@($ports.LocalPort) -join ","), ($p.LocalPort -join ",")),
+            @("remote address", (@($addrs.RemoteAddress) -join ","), ($p.RemoteAddress -join ",")),
+            @("local address", (@($addrs.LocalAddress) -join ","), $local)
+        )
+        foreach ($c in $checks) {
+            if ($c[1] -ne $c[2]) { $problems += "$($p.DisplayName): $($c[0]) is '$($c[1])', expected '$($c[2])'" }
+        }
+    }
+    return $problems
 }
 
 if ($Apply -and $Remove) { throw "Use -Apply or -Remove, not both." }
@@ -88,6 +115,9 @@ foreach ($p in $plan) {
 if (-not $Apply) {
     Write-Output ""
     Show-Existing
+    $diff = @(Get-PlanDifferences $plan)
+    if ($diff.Count -eq 0) { Write-Output "The ATLAS rules match this plan." }
+    else { Write-Output "The ATLAS rules differ from this plan:"; $diff | ForEach-Object { Write-Output "  $_" } }
     Write-Output ""
     Write-Output "Nothing changed. Run again with -Apply (administrator) to create these rules."
     return
@@ -96,8 +126,13 @@ if (-not $Apply) {
 if (-not (Test-Admin)) { throw "Run this in an administrator PowerShell." }
 Remove-NetFirewallRule -Group $Group -ErrorAction SilentlyContinue
 foreach ($p in $plan) {
-    New-NetFirewallRule -Group $Group -Profile Any -Enabled True @p | Out-Null
+    New-NetFirewallRule -Group $Group -Profile Any -Enabled True -ErrorAction Stop @p | Out-Null
+}
+$diff = @(Get-PlanDifferences $plan)
+if ($diff.Count -ne 0) {
+    Show-Existing
+    throw ("NOT applied: the ATLAS rules differ from the plan:`n  " + ($diff -join "`n  "))
 }
 Write-Output ""
-Write-Output "Applied."
+Write-Output "Applied (read back and checked)."
 Show-Existing

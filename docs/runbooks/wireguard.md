@@ -51,14 +51,14 @@ sudo ATLAS_ADMIN_USER=... ./provision-pi.sh --dry-run    # then without --dry-ru
 
 ## 4. Desktop: firewall rules
 
-In an **administrator** PowerShell, from the folder with the script:
+In an **administrator** PowerShell, from `hostd\scripts` in the repository:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop-firewall.ps1 -PiLanAddress <Pi LAN IP>          # shows the plan, changes nothing
 powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop-firewall.ps1 -PiLanAddress <Pi LAN IP> -Apply   # creates the ATLAS rules
 ```
 
-It only creates or removes rules in its own `ATLAS` group. `-Remove` takes them away again.
+It only creates or removes rules in its own `ATLAS` group. `-Remove` takes them away again. After `-Apply` it reads the rules back and prints `Applied (read back and checked).` only if they match the plan; otherwise it stops with `NOT applied` and lists the differences. Without `-Apply` (no administrator needed) it ends with `The ATLAS rules match this plan.` or the differences, so you can check the rules at any time.
 
 ## 5. Check it
 
@@ -101,4 +101,4 @@ A disposable VM played the Pi, and a network namespace with its own WireGuard in
 - **D1 reproduced:** with `FirewallMark=0x1`, the tunnel is silently blocked. Rerunning provisioning restores it.
 - NetworkManager installed alongside: without the drop-in it adopts `wg0` ("connected (externally)"); with it, `wg0` is `unmanaged`. The tunnel survives NetworkManager and networkd restarts.
 
-**Not tested:** the Windows side (WireGuard for Windows and `desktop-firewall.ps1`). PowerShell isn't on the Mac; its first run is yours.
+On the desktop (2026-11-28): the `atlas` tunnel and the ATLAS rules were created. The first `-Apply` failed on the IPv6 block address (`::/0`, which Windows rejects) and still printed "Applied."; the block rule was made by hand. The script now uses the range `::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff` and reads its rules back; its plan mode reports the hand-made rules as matching. **Not tested yet:** a handshake with the Pi, and a fresh `-Apply` of the fixed script.

@@ -94,7 +94,7 @@ Read `inventory.md` before sharing it (wake timers can name scheduled tasks), th
 - LM Studio (1234) and `atlas-hostd` (8770) only from `10.77.0.1` to `10.77.0.2` inside the tunnel
 - a block rule on 1234 and 8770 for every other address, which overrides any broad "allow LM Studio" rule
 
-Without `-Apply` it only shows the plan; `-Remove` takes the group away. Steps in [docs/runbooks/wireguard.md](../docs/runbooks/wireguard.md); checked statically only (`tests/test_firewall_script.py`).
+Without `-Apply` it only shows the plan and whether the live rules match it; with `-Apply` it reads the rules back and fails unless they match. `-Remove` takes the group away. Steps in [docs/runbooks/wireguard.md](../docs/runbooks/wireguard.md); checked statically (`tests/test_firewall_script.py`). On the desktop (2026-11-28): Windows rejects `::/0` as a remote address, so IPv6 is the range `::-ffff:...:ffff`; plan mode reported the live rules as matching and caught a wrong Pi address.
 
 ## Wake-on-LAN test tool
 
