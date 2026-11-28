@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from pathlib import Path
 
@@ -45,7 +46,10 @@ def test_rules_match_the_contract() -> None:
     assert "Pi `10.77.0.1`, desktop `10.77.0.2`" in SERVICES_MD
     assert '$PiTunnel = "10.77.0.1"' in CODE and '$DesktopTunnel = "10.77.0.2"' in CODE
     assert '$WgPort = "51820"' in CODE and '$TunnelPorts = @("1234", "8770")' in CODE
-    assert '$EveryoneElse = @("0.0.0.0-10.77.0.0", "10.77.0.2-255.255.255.255", "::/0")' in CODE
+    assert (
+        '$EveryoneElse = @("0.0.0.0-10.77.0.0", "10.77.0.2-255.255.255.255", '
+        '"::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff")'
+    ) in CODE
     assert "LocalAddress = $DesktopTunnel; RemoteAddress = $PiTunnel" in CODE
     assert 'Action = "Block";' in CODE and "RemoteAddress = $EveryoneElse" in CODE
     assert "RemoteAddress = $PiLanAddress" in CODE
@@ -60,6 +64,26 @@ def test_block_range_leaves_exactly_the_pi_tunnel_address() -> None:
     covered = sum(hi - lo + 1 for lo, hi in ranges)
     assert covered == 2**32 - 1
     assert not any(lo <= ip("10.77.0.1") <= hi for lo, hi in ranges)
+
+
+def test_ipv6_block_is_a_range_windows_accepts() -> None:
+    # New-NetFirewallRule rejects "::/0" (found on the desktop 2026-11-28).
+    assert "::/0" not in CODE.split("$EveryoneElse = ", 1)[1].split("\n", 1)[0]
+    lo, hi = "::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff".split("-")
+    assert int(ipaddress.IPv6Address(lo)) == 0
+    assert int(ipaddress.IPv6Address(hi)) == 2**128 - 1
+
+
+def test_applied_only_after_the_rules_are_read_back() -> None:
+    applying = CODE.split('if (-not (Test-Admin)) { throw "Run this in an administrator PowerShell." }\nRemove', 1)[1]
+    assert "New-NetFirewallRule -Group $Group -Profile Any -Enabled True -ErrorAction Stop @p" in applying
+    check, after = applying.split("$diff = @(Get-PlanDifferences $plan)", 1)
+    assert "Applied" not in check
+    assert after.index("throw") < after.index('"Applied')
+    # The read-back compares every field the plan sets.
+    differences = CODE.split("function Get-PlanDifferences", 1)[1].split("\n}\n", 1)[0]
+    for field in ("Enabled", "Direction", "Action", "Protocol", "LocalPort", "RemoteAddress", "LocalAddress"):
+        assert field in differences, field
 
 
 def test_runs_on_windows_powershell_51() -> None:
