@@ -43,6 +43,10 @@ class Backend(Protocol):
     boot_id: str
     voice: VoiceDesk | None  # None: no voice service configured
 
+    async def portfolio_unlock(self, passphrase: str) -> str | None:
+        """Hand the passphrase to atlas-market (market.sock). None on success, else the contract code."""
+        ...
+
     def device_can_talk(self, device_id: str) -> bool:
         """The device's current voice permission (read live, so ``voice DEVICE off`` applies at once)."""
         ...
@@ -286,8 +290,17 @@ class Session:
     async def _on_portfolio_unlock(self, seq: int, p: Json) -> None:
         if not self.device.can_unlock_portfolio:
             await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't unlock the portfolio")
+            return
+        # The passphrase goes straight to atlas-market and nowhere else (never core, never a log; D21).
+        code = await self._backend.portfolio_unlock(p["passphrase"])
+        if code is None:
+            await self._result(seq, True)
+        elif code == "NOT_AVAILABLE":
+            await self._result(seq, False, code, "No portfolio yet: import a Fidelity export first")
+        elif code == "RATE_LIMITED":
+            await self._result(seq, False, code, "Too many attempts; try again in a few minutes")
         else:
-            await self._result(seq, False, "NOT_AVAILABLE", "The portfolio isn't available yet")
+            await self._result(seq, False, code if code == "BAD_PASSPHRASE" else "NOT_AVAILABLE")
 
     async def _on_action_decide(self, seq: int, p: Json) -> None:
         if not self.device.can_approve:

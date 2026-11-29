@@ -31,6 +31,7 @@ DELAYED_AFTER_MS: Final = 20 * 60 * 1000  # an "open" price older than this is l
 
 Publish = Callable[[dict[str, Any]], Awaitable[None]]
 Fetch = Callable[[tuple[str, ...]], Awaitable[bytes]]
+OnQuotes = Callable[[dict[str, RawQuote], int], Awaitable[None]]  # every quote of a good round (the portfolio)
 
 
 def _now_ms() -> int:
@@ -71,8 +72,10 @@ class MarketPoller:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         per_minute: int = PER_MINUTE,
         per_day: int = PER_DAY,
+        on_quotes: OnQuotes | None = None,
     ) -> None:
         self._watchlist = watchlist
+        self._on_quotes = on_quotes
         self._fetch = fetch
         self._publish = publish
         self._clock = clock
@@ -82,6 +85,14 @@ class MarketPoller:
         self._last_round_ms: int | None = None
         self._last_good: tuple[list[dict[str, Any]], int] | None = None  # (quotes, updated_at)
         self._failing_since: int | None = None
+
+    @property
+    def watchlist(self) -> Watchlist:
+        return self._watchlist
+
+    def set_watchlist(self, watchlist: Watchlist) -> None:
+        """Takes effect at the next round (the portfolio adds its holdings as hidden symbols)."""
+        self._watchlist = watchlist
 
     def due(self, now_ms: int) -> bool:
         if self._last_round_ms is None:
@@ -119,6 +130,8 @@ class MarketPoller:
         self._failing_since = None
         self._last_good = (quotes, now)
         await self._publish(self._payload(quotes, updated_at=now, now=now))
+        if self._on_quotes is not None:
+            await self._on_quotes(raw, now)
         return True
 
     async def run(self) -> None:

@@ -46,6 +46,7 @@ the Pi is provisioned and runs the audit log and the egress proxy.**
 - **On the Pi so far:** Pi OS installed and updated, with the final card layout (16 GiB root, 103 GiB data partition). Base setup done and checked: key-only SSH, wired only, swap in RAM, logs kept 30 days on the data partition. Provisioned: firewall loaded, first release deployed, `atlas-audit` and `atlas-egress` running, PT-1 and PT-13 pass, the root filesystem is read-only, and the boot partition (which held a copy of the admin's password hash) is readable by root only. B10: 36.1 MB/day of card writes over 24 h, within the 100 MB/day budget ([result](bench/results/B10-2026-11-24.md)). Backup units and WireGuard key installed 2026-11-25.
 - **Not yet run on real hardware:** `atlas-hostd` (only tested against a simulated Windows layer), WireGuard, and the rest of ATLAS on the Pi (core, voice, UI and the integrations).
 - **Voice: proof of concept on the Mac** (Phase 3 started 2026-11-29). Hold Space or press Talk in the HUD, speak, and ATLAS answers out loud: Moonshine speech-to-text and Piper text-to-speech run locally, audio never leaves the machine ([docs/runbooks/voice-dev.md](docs/runbooks/voice-dev.md)). About 1.3 s from letting go to the first word of the answer, with Gemma on the same Mac. Not on the Pi yet.
+- **Portfolio on the Mac** (Phase 4 started 2026-11-29): import a Fidelity Positions CSV in your terminal; holdings live in one AES-256-GCM file unlocked with a passphrase in the HUD, valued with live quotes, shown in the Portfolio panel (amounts hidden in privacy mode), and "how's my portfolio?" is answered in percentages without the model ([docs/runbooks/portfolio-dev.md](docs/runbooks/portfolio-dev.md)).
 
 Open problems are tracked in [docs/known-issues.md](docs/known-issues.md).
 
@@ -407,6 +408,8 @@ Open the URL and accept the throwaway local certificate. Enter the pairing code,
 With the scripted model the panels and system status are samples (the weather says "Demo data"). With a real model, panels without a real source stay empty; `--demo-panels` brings the sample panels back. The System panel shows this Mac's own CPU, memory, temperature and disk writes, headed "This Mac".
 
 **Talk to it:** add `--voice` after the one-time setup in [docs/runbooks/voice-dev.md](docs/runbooks/voice-dev.md) (a Python 3.13 venv for onnxruntime and Piper, and ~310 MB of models checked against pinned SHA-256s). The model can run on this Mac too: LM Studio with `google/gemma-4-e4b` loaded and `--base-url http://127.0.0.1:1234`.
+
+**Your portfolio:** `python -m atlas.integrations.market.portfolio init`, then `import` a Fidelity Positions CSV, in your own terminal ([docs/runbooks/portfolio-dev.md](docs/runbooks/portfolio-dev.md)); unlock it in the HUD's Portfolio panel.
 
 Real sources on the dev server (both settings are saved in the gitignored `--dir`, so later runs don't need the flags again):
 

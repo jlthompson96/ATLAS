@@ -19,6 +19,7 @@ client_secret*.json
 *.csv
 !**/fixtures/**/*.redacted.csv
 portfolio*.enc
+portfolio*.atlas
 inventory-private/
 
 # --- Python ---

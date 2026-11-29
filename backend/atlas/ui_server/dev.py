@@ -68,6 +68,9 @@ from atlas.core.runtime import CoreRuntime, build_runtime
 from atlas.core.taint import Source, SourceKind, UntrustedContent
 from atlas.executor.approval_record import ApprovalSigner
 from atlas.integrations.market.poller import MarketPoller
+from atlas.integrations.market.portfolio.__main__ import vault_path
+from atlas.integrations.market.portfolio.service import MarketServer, PortfolioService
+from atlas.integrations.market.portfolio.vault import Vault
 from atlas.integrations.market.twelvedata import Watchlist, fetch_quotes, read_key_file
 from atlas.integrations.panels.poller import WeatherPoller
 from atlas.integrations.panels.weather import Location
@@ -79,7 +82,13 @@ from atlas.ui_server.config import UiConfig
 from atlas.ui_server.devtls import make_dev_tls
 from atlas.ui_server.mock import scenario as sc
 from atlas.ui_server.pin import hash_pin
+from atlas.uipeer import SameUserPeer
 from atlas.voice.link import VoiceClient
+
+
+def portfolio_vault_exists(directory: Path) -> bool:
+    return vault_path(directory).is_file()
+
 
 log = logging.getLogger("atlas.dev")
 REPO = Path(__file__).resolve().parents[3]
@@ -270,21 +279,29 @@ DEFAULT_MARKET_KEY = Path.home() / ".atlas-dev" / "twelvedata-key"
 def market_watchlist(directory: Path, watch: str | None) -> Watchlist:
     """The index proxies plus ``--market-watch`` (saved for next time), else plus the saved symbols."""
     path = directory / MARKET_FILE
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(saved, dict):
+            raise TypeError
+    except FileNotFoundError:
+        saved = {}
+    except (ValueError, TypeError):
+        print(f"Ignoring an unreadable {path}; pass --market-watch again.")
+        saved = {}
+    # ``hidden``: the portfolio's stocks and ETFs, added by the portfolio import (D22). Requested, never shown.
+    hidden = tuple(str(s) for s in saved.get("hidden", []) if isinstance(s, str))
     if watch is not None:
         symbols = [s for s in watch.split(",") if s.strip()]
-        watchlist = Watchlist.with_indices(symbols)  # validates before anything is saved
+        watchlist = Watchlist.with_indices(symbols).with_hidden(hidden)  # validates before anything is saved
         directory.mkdir(parents=True, exist_ok=True)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"symbols": [e.symbol for e in watchlist.display]}, f)
+            json.dump({**saved, "symbols": [e.symbol for e in watchlist.display]}, f)
         return watchlist
     try:
-        saved = json.loads(path.read_text(encoding="utf-8"))
-        return Watchlist.with_indices([str(s) for s in saved["symbols"]])
-    except FileNotFoundError:
-        return Watchlist.with_indices([])
-    except (ValueError, KeyError, TypeError):
-        print(f"Ignoring an unreadable {path}; pass --market-watch again.")
+        return Watchlist.with_indices([str(s) for s in saved.get("symbols", [])]).with_hidden(hidden)
+    except (ValueError, TypeError):
+        print(f"Ignoring unusable symbols in {path}; pass --market-watch again.")
         return Watchlist.with_indices([])
 
 
@@ -422,6 +439,23 @@ async def run(args: argparse.Namespace) -> int:
     async def publish_market(payload: dict[str, Any]) -> None:
         await hub.emit("panel.update", check_panel_update("atlas-market", payload))
 
+    # --- atlas-market's portfolio half: the vault, market.sock (atlas-ui only), valuation on every round ---
+    pollers: list[MarketPoller] = []
+
+    def on_holdings(symbols: tuple[str, ...]) -> None:
+        for p in pollers:  # holdings join the request set as hidden symbols from the next round on (D22)
+            p.set_watchlist(p.watchlist.with_hidden(tuple(set(p.watchlist.hidden) | set(symbols))))
+
+    portfolio = PortfolioService(Vault(vault_path(directory)), publish_market, on_holdings=on_holdings)
+    await portfolio.start()
+    market_server = MarketServer(portfolio, SameUserPeer())
+    await market_server.start(sock_dir / "market.sock")
+    portfolio_note = (
+        "Portfolio: locked; unlock it in the HUD's Portfolio panel."
+        if portfolio_vault_exists(directory)
+        else f"Portfolio: none yet (python -m atlas.integrations.market.portfolio init --dir {directory}, then import)."
+    )
+
     watchlist = market_watchlist(directory, args.market_watch) if key is not None else None
     markets = None
     if key is not None and watchlist is not None:
@@ -430,11 +464,13 @@ async def run(args: argparse.Namespace) -> int:
         async def fetch(symbols: tuple[str, ...]) -> bytes:
             return await fetch_quotes(symbols, api_key)
 
-        markets = asyncio.ensure_future(MarketPoller(watchlist, fetch, publish_market).run())
+        poller = MarketPoller(watchlist, fetch, publish_market, on_quotes=portfolio.on_quotes)
+        pollers.append(poller)
+        markets = asyncio.ensure_future(poller.run())
         shown = ", ".join(e.symbol for e in watchlist.display)
+        extra = len(watchlist.requested) - len(watchlist.display)
         market_note = (
-            f"Markets: Twelve Data for {shown} (+{len(watchlist.requested) - len(watchlist.display)} decoys, never shown), "
-            "every 30 min while open."
+            f"Markets: Twelve Data for {shown} (+{extra} decoys and holdings, never shown), every 30 min while open."
         )
     stop = asyncio.Event()
     host_status = (
@@ -454,6 +490,7 @@ async def run(args: argparse.Namespace) -> int:
         static_dir=static_dir,
         core_socket=sock,
         voice_socket=voice_sock if voice is not None else None,
+        market_socket=sock_dir / "market.sock",
     )
     server = build_server(cfg)
     await server.start()
@@ -482,6 +519,7 @@ async def run(args: argparse.Namespace) -> int:
         lat, lon = location.rounded
         print(f"Weather: Open-Meteo for {location.label or 'your location'} ({lat:.1f}, {lon:.1f}), every 30 min.")
     print(market_note)
+    print(portfolio_note)
     if voice is not None:
         print("Voice: on. Press the mic button (or hold Space) and speak; ATLAS answers out loud.")
     print(
@@ -496,6 +534,7 @@ async def run(args: argparse.Namespace) -> int:
         if task is not None:
             task.cancel()
     await server.stop()
+    await market_server.stop()
     await control.stop()
     if voice is not None and voice.returncode is None:
         voice.terminate()

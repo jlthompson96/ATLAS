@@ -352,7 +352,7 @@ def markets_payload() -> Json:
 
 
 def test_only_atlas_market_publishes_markets_and_only_as_personal() -> None:
-    assert PEER_PANELS["atlas-market"] == {"markets"}
+    assert PEER_PANELS["atlas-market"] == {"markets", "portfolio"}  # portfolio: secret, see test_portfolio.py
     assert check_panel_update("atlas-market", markets_payload())
     for peer in ("atlas-panels", "atlas-ui", "atlas-google"):
         with pytest.raises(PanelRefused):
@@ -393,3 +393,14 @@ def test_dev_key_file_rules(tmp_path: Path) -> None:
 def test_a_displayed_symbol_that_is_also_a_decoy_is_requested_once() -> None:
     wl = Watchlist.with_indices([DECOYS[0]])
     assert wl.requested.count(DECOYS[0]) == 1 and len(wl.requested) == 23
+
+
+def test_dev_watchlist_keeps_the_hidden_holdings(tmp_path: Path) -> None:
+    (tmp_path / "market.json").write_text('{"symbols": ["AMD"], "hidden": ["EXMPL"]}')
+    wl = market_watchlist(tmp_path, None)
+    assert "EXMPL" in wl.requested and "EXMPL" not in [e.symbol for e in wl.display]
+    market_watchlist(tmp_path, "nvda")  # changing the shown symbols keeps the hidden ones
+    assert json.loads((tmp_path / "market.json").read_text()) == {
+        "symbols": ["SPY", "QQQ", "DIA", "NVDA"],
+        "hidden": ["EXMPL"],
+    }

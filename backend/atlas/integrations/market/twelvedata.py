@@ -80,10 +80,13 @@ class Entry:
 
 @dataclass(frozen=True)
 class Watchlist:
-    """What the HUD shows (``display``, in order) and what is requested (``requested``: display plus decoys)."""
+    """What the HUD shows (``display``, in order) and what is requested (``requested``: display, decoys and
+    ``hidden``). ``hidden`` is the portfolio's stocks and ETFs: requested every poll like the rest, so the provider
+    can't tell them from the cover (D22), and never shown in the Markets panel."""
 
     display: tuple[Entry, ...]
     decoys: tuple[str, ...] = DECOYS
+    hidden: tuple[str, ...] = ()
     requested: tuple[str, ...] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -94,10 +97,13 @@ class Watchlist:
         symbols = [e.symbol for e in self.display]
         if len(set(symbols)) != len(symbols):
             raise ValueError("a symbol is listed twice")
-        for decoy in self.decoys:
-            if not SYMBOL_RE.fullmatch(decoy):
-                raise ValueError(f"not a ticker symbol: {decoy!r}")
-        object.__setattr__(self, "requested", tuple(sorted(set(symbols) | set(self.decoys))))
+        for extra in (*self.decoys, *self.hidden):
+            if not SYMBOL_RE.fullmatch(extra):
+                raise ValueError(f"not a ticker symbol: {extra!r}")
+        object.__setattr__(self, "requested", tuple(sorted(set(symbols) | set(self.decoys) | set(self.hidden))))
+
+    def with_hidden(self, symbols: tuple[str, ...]) -> Watchlist:
+        return Watchlist(self.display, self.decoys, tuple(sorted(set(symbols))))
 
     @classmethod
     def with_indices(cls, symbols: list[str], decoys: tuple[str, ...] = DECOYS) -> Watchlist:
@@ -129,6 +135,7 @@ class RawQuote:
     price: Decimal
     change_pct: float
     as_of_ms: int
+    previous_close: Decimal | None = None  # exact day change for the portfolio; absent -> derived from change_pct
 
 
 def _decimal(value: Any, what: str) -> Decimal:
@@ -169,7 +176,15 @@ def _one(doc: Any) -> RawQuote:
         price=_decimal(doc.get("close"), "close"),
         change_pct=_pct(doc.get("percent_change"), "percent_change"),
         as_of_ms=_epoch_s(when, "last_quote_at") * 1000,
+        previous_close=_optional_decimal(doc.get("previous_close"), "previous_close"),
     )
+
+
+def _optional_decimal(value: Any, what: str) -> Decimal | None:
+    try:
+        return _decimal(value, what) if value is not None else None
+    except QuoteError:
+        return None
 
 
 def parse_quotes(body: bytes, requested: tuple[str, ...]) -> dict[str, RawQuote]:

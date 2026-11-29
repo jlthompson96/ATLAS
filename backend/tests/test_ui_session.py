@@ -35,6 +35,10 @@ class FakeBackend:
     def device_can_talk(self, device_id: str) -> bool:
         return self.talk
 
+    async def portfolio_unlock(self, passphrase: str) -> str | None:
+        self.calls.append(("portfolio.unlock", {"passphrase_len": len(passphrase)}))
+        return "NOT_AVAILABLE"
+
     async def core_call(self, op: str, **fields: Any) -> Json | None:
         self.calls.append((op, fields))
         return {"ok": True} if self.online else None
