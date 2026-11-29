@@ -391,5 +391,5 @@ def test_dev_key_file_rules(tmp_path: Path) -> None:
 
 
 def test_a_displayed_symbol_that_is_also_a_decoy_is_requested_once() -> None:
-    wl = Watchlist.with_indices(["NVDA"])
-    assert wl.requested.count("NVDA") == 1 and len(wl.requested) == 23
+    wl = Watchlist.with_indices([DECOYS[0]])
+    assert wl.requested.count(DECOYS[0]) == 1 and len(wl.requested) == 23

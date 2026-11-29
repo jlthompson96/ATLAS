@@ -31,17 +31,30 @@ MAX_DISPLAY: Final = 40  # events.v1 allows 60 quotes; this leaves room in the c
 #: ETFs standing in for the indices (the free tier's index coverage is unverified, §2.16). Labelled as proxies.
 INDEX_PROXIES: Final[tuple[tuple[str, str], ...]] = (("SPY", "S&P 500"), ("QQQ", "Nasdaq 100"), ("DIA", "Dow Jones"))
 #: D22: large-cap decoys requested every round with everything else, never displayed.
+#: About 20 broad, well-known names (D22), so the provider can't tell your symbols from the cover. Keep it that way:
+#: never a symbol you hold or follow (a decoy you care about reveals instead of hides), and preferably not one on
+#: your watchlist either (an overlap is requested once and adds no cover).
 DECOYS: Final[tuple[str, ...]] = (
-    "AAPL",
-    "CRWD",
-    "LLY",
-    "GEV",
-    "MSFT",
-    "NVDA",
-    "PLTR",
-    "RKLB",
-    "SPCX",
-    "TSLA"
+    "AMZN",
+    "GOOGL",
+    "META",
+    "TSLA",
+    "AVGO",
+    "ORCL",
+    "NFLX",
+    "JPM",
+    "BAC",
+    "V",
+    "MA",
+    "WMT",
+    "COST",
+    "HD",
+    "XOM",
+    "UNH",
+    "JNJ",
+    "PG",
+    "KO",
+    "PEP",
 )
 
 
