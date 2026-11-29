@@ -52,6 +52,13 @@ Producers validate strictly against the schema, which is closed (`additionalProp
 - **Untrusted text.** Fields typed `UntrustedText` (`x-atlas-untrusted`) come from third parties. Render them as plain text only: never as HTML or Markdown, and never as a link or image source.
 - **Sensitive fields** (`x-atlas-sensitive`: `passphrase`, `pin`, `step_up_token`, `token`, `text`) are never logged. Use `redact_for_log()`, which redacts a sensitive field's name wherever it appears in a frame.
 - **Every free-text string a client sends is sensitive.** Free text means a `string` with no `pattern`, `enum` or `const`, such as what the user typed (`text.input`). A contract test checks every `ClientMessage` payload (since events.v1 1.2.0).
+- **Voice (tap-to-talk, ADR 0003; since events.v1 1.3.0).**
+  - Audio is content: `ptt.audio.pcm` and `tts.audio.pcm` are never logged and never written to disk. Only the transcript is kept, under the 7-day transcript rule.
+  - `ptt.audio` is 16 kHz mono s16le, sent only between an accepted `ptt.start` and its `ptt.stop`, `chunk` counting 0, 1, 2, … An accepted chunk gets no reply; a refused one gets one `request.result` and ends the recording.
+  - One recording at a time across all devices. `ptt.start` while another device records or while ATLAS is thinking: `BUSY`. While ATLAS is speaking it is allowed and interrupts the speech (barge-in). A device with `can_talk: false`: `FORBIDDEN_DEVICE`.
+  - atlas-ui limits a recording to 30 s of audio, arriving no faster than 1.5 × real time plus 1 s of slack; over either: `RATE_LIMITED`, recording dropped.
+  - `tts.audio` goes only to the device that spoke, never while it is in privacy mode. `audio.level` (`stream: "tts"`) carries the same `t_play` clock to every device.
+  - Voice can never approve (unchanged).
 - **Money** is a decimal string, never a JSON number.
 - **Decoy tickers** (D22) never appear in `panel.update`.
 
@@ -74,7 +81,7 @@ Producers validate strictly against the schema, which is closed (`additionalProp
 | `state.changed` (`error`) | `WAKE_FAILED`, `LLM_AUTH_FAILED`, `LLM_ERROR`, `STT_FAILED`, `TTS_FAILED`, `TIMEOUT` |
 | `state.changed` (`llm_unreachable`) | `CORE_UNREACHABLE`, `LINK_DOWN`, `SIGNED_OUT`, `WAKE_FAILED` (closed enum in the schema) |
 | `alert` | `WAKE_FAILED`, `CORE_UNREACHABLE`, `CORE_RECOVERED`, `LLM_AUTH_FAILED`, `HOST_DEGRADED`, `HOST_BUSY`, `VOICE_UNAVAILABLE`, `PI_THERMAL`, `WRITE_BUDGET_EXCEEDED`, `GOOGLE_REAUTH_DUE`, `MARKET_STALE`, `EGRESS_DOWN`, `AUDIT_CHAIN_BROKEN`, `PORTFOLIO_LOCKED`, `TASK_KILLED`, `KILLSWITCH`, `UNEXPECTED_WAKE`, `RESEARCH_NOT_RUN` |
-| `request.result` | `INVALID_JSON`, `INVALID_MESSAGE`, `SEQ_NOT_INCREASING`, `BAD_PIN`, `BAD_PASSPHRASE`, `RATE_LIMITED`, `STEP_UP_REQUIRED`, `FORBIDDEN_DEVICE`, `UNKNOWN_ACTION`, `UNKNOWN_TASK`, `HASH_MISMATCH`, `EXPIRED`, `BUSY`, `NOT_LISTENING`; mock only: `MOCK_SCENARIO_PLAYING` |
+| `request.result` | `INVALID_JSON`, `INVALID_MESSAGE`, `SEQ_NOT_INCREASING`, `BAD_PIN`, `BAD_PASSPHRASE`, `RATE_LIMITED`, `STEP_UP_REQUIRED`, `FORBIDDEN_DEVICE`, `UNKNOWN_ACTION`, `UNKNOWN_TASK`, `HASH_MISMATCH`, `EXPIRED`, `BUSY`, `NOT_LISTENING`, `VOICE_UNAVAILABLE`, `STT_FAILED`, `NOT_HEARD`; mock only: `MOCK_SCENARIO_PLAYING` |
 | `action.resolved` | `EXECUTOR_REJECTED`, `SEND_FAILED`, `GRANT_EXPIRED` |
 | hostd `Error` | `FORBIDDEN_SOURCE`, `INVALID_BODY`, `BODY_TOO_LARGE`, `INVALID_LEASE_ID`, `LEASE_LIMIT`, `NVML_UNAVAILABLE`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `INTERNAL_ERROR` |
 

@@ -29,7 +29,7 @@ describe('generated event types', () => {
   });
 
   it('list the sensitive fields from the schema (never logged)', () => {
-    expect([...SENSITIVE_KEYS].sort()).toEqual(['passphrase', 'pin', 'step_up_token', 'text', 'token']);
+    expect([...SENSITIVE_KEYS].sort()).toEqual(['passphrase', 'pcm', 'pin', 'step_up_token', 'text', 'token']);
   });
 
   it('keeps what the user typed out of the console log (events.v1 1.2.0)', () => {
