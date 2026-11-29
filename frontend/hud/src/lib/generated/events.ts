@@ -2,15 +2,15 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.2.0" as const;
+export const SCHEMA_REVISION = "1.3.0" as const;
 
-export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result"] as const;
+export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
-export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping"] as const;
+export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio"] as const;
 export type ClientType = (typeof CLIENT_TYPES)[number];
 
 /** Fields that must never be logged (x-atlas-sensitive). */
-export const SENSITIVE_KEYS: readonly string[] = ["passphrase","pin","step_up_token","text","token"];
+export const SENSITIVE_KEYS: readonly string[] = ["passphrase","pcm","pin","step_up_token","text","token"];
 
 export const STATE_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
   "idle": [
@@ -112,6 +112,21 @@ export type AudioLevel = {
   t_play: number;
   frame_ms: 16;
   levels: number[];
+};
+
+/** Spoken reply audio. Sent only to the device that started the voice turn, never while that device is in privacy mode (contracts/README.md, voice rules). */
+export type TtsAudio = {
+  /** The assistant utterance being spoken; matches its transcript.final. */
+  utterance_id: Id;
+  /** 0, 1, 2, ... within one utterance. */
+  chunk: number;
+  /** Server-clock epoch ms at which the first sample of this chunk becomes audible; the same clock as the audio.level tts batches (§4.4). */
+  t_play: number;
+  sample_rate: 16000 | 22050 | 24000;
+  /** Base64 of mono signed 16-bit little-endian PCM, at most 65536 bytes decoded. Content: never logged or written to disk. */
+  pcm: string;
+  /** True on the last chunk of the utterance. */
+  final: boolean;
 };
 
 export type SourceRef = {
@@ -425,6 +440,8 @@ export type Device = {
   can_approve: boolean;
   /** False for the kiosk unless allowed in settings (§4.5). */
   can_unlock_portfolio: boolean;
+  /** Whether this device may use push-to-talk (ADR 0003). Absent: the server didn't say (before 1.3.0). */
+  can_talk?: boolean;
 };
 
 export type LayoutSlots = {
@@ -476,6 +493,19 @@ export type RequestResult = {
 };
 
 export type Empty = Record<string, never>;
+
+export type PttStop = {
+  /** True: throw the recording away instead of transcribing it. Absent or false: transcribe it. */
+  cancel?: boolean;
+};
+
+/** Microphone audio, only between an accepted ptt.start and its ptt.stop. No reply when accepted; a refused chunk gets one request.result and ends the recording (contracts/README.md, voice rules). */
+export type PttAudio = {
+  /** 0, 1, 2, ... within one recording, increasing by 1. */
+  chunk: number;
+  /** Base64 of 16 kHz mono signed 16-bit little-endian PCM, at most 8192 bytes (256 ms) decoded. Content: never logged or written to disk. */
+  pcm: string;
+};
 
 export type TextInput = {
   /** What the user typed. Content: never logged (redact_for_log; contracts/README.md, free-text client strings). */
@@ -540,13 +570,15 @@ export interface ServerPayloads {
   "sync.snapshot": SyncSnapshot;
   "stepup.granted": StepupGranted;
   "request.result": RequestResult;
+  "tts.audio": TtsAudio;
 }
 
 /** Payload type of each client -> server message. */
 export interface ClientPayloads {
   "text.input": TextInput;
   "ptt.start": Empty;
-  "ptt.stop": Empty;
+  "ptt.stop": PttStop;
+  "ptt.audio": PttAudio;
   "action.decide": ActionDecide;
   "task.kill": TaskKill;
   "killswitch.all": Empty;
