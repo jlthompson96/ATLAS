@@ -35,7 +35,8 @@ Operations for atlas-panels::
 
 Operations for atlas-market::
 
-    panel.publish    {payload}   the same, for ``markets`` (personal)
+    panel.publish    {payload}   the same, for ``markets`` (personal) and ``portfolio`` (secret: atlas-ui redacts it
+                                 per device in privacy mode; the passphrase never comes this way, see market.sock)
 
 ``decide`` is forwarded to ``ApprovalService``, which enforces the approval rules itself (device policy,
 step-up token, hash, expiry, replay), so a confused or compromised atlas-ui cannot widen what a kiosk or
@@ -63,6 +64,7 @@ from atlas.audit.peercred import KernelPeerCredentials, PasswdDirectory, PeerCre
 from atlas.core.approvals import ApprovalService, DeviceDirectory, ExecutorLink, StepUpRegistry
 from atlas.core.orchestrator import Orchestrator, Phase
 from atlas.core.pending import PendingActionStore
+from atlas.core.portfolio_answer import portfolio_answer
 from atlas.core.prompt import PromptPart, TrustedText
 from atlas.core.taint import VariableStore
 from atlas.policy.types import DecisionChannel
@@ -108,12 +110,12 @@ PEER_OPS: Final[dict[str, frozenset[str]]] = {
 }
 
 #: ``panel.publish``: the panels each peer may feed, and the sensitivity events.v1 fixes for each. Never redacted:
-#: these panels have no redacted form. Secret panels (email, calendar, ...) are not published through this op.
+#: atlas-ui applies each panel's redacted form per device (privacy mode). Email and calendar don't come this way.
 PEER_PANELS: Final[dict[str, frozenset[str]]] = {
     "atlas-panels": frozenset({"weather"}),
-    "atlas-market": frozenset({"markets"}),
+    "atlas-market": frozenset({"markets", "portfolio"}),
 }
-PANEL_SENSITIVITY: Final[dict[str, str]] = {"weather": "public", "markets": "personal"}
+PANEL_SENSITIVITY: Final[dict[str, str]] = {"weather": "public", "markets": "personal", "portfolio": "secret"}
 PANEL_KEYS: Final = frozenset({"panel_id", "sensitivity", "redacted", "updated_at", "stale_since", "data"})
 PANEL_REQUIRED: Final = frozenset({"panel_id", "sensitivity", "redacted", "updated_at", "data"})
 MAX_PANEL_BYTES: Final = 64 * 1024
@@ -575,7 +577,9 @@ class ControlServer:
             if voice:  # listening -> thinking first: listening -> speaking is not a legal transition
                 await emit("state.changed", {"state": "thinking"})
             hooks = self._text_hooks
-            local = await hooks.local_answer(text) if hooks is not None else None
+            local = portfolio_answer(text, self._hub.model.panels.get("portfolio"))  # % only (D23); no model
+            if local is None and hooks is not None:
+                local = await hooks.local_answer(text)
             if local is not None:
                 spoken += await self._say(f"a{self._utterance}", local, source)
                 return

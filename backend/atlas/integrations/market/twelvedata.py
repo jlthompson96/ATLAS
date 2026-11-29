@@ -31,31 +31,7 @@ MAX_DISPLAY: Final = 40  # events.v1 allows 60 quotes; this leaves room in the c
 #: ETFs standing in for the indices (the free tier's index coverage is unverified, §2.16). Labelled as proxies.
 INDEX_PROXIES: Final[tuple[tuple[str, str], ...]] = (("SPY", "S&P 500"), ("QQQ", "Nasdaq 100"), ("DIA", "Dow Jones"))
 #: D22: large-cap decoys requested every round with everything else, never displayed.
-#: About 20 broad, well-known names (D22), so the provider can't tell your symbols from the cover. Keep it that way:
-#: never a symbol you hold or follow (a decoy you care about reveals instead of hides), and preferably not one on
-#: your watchlist either (an overlap is requested once and adds no cover).
-DECOYS: Final[tuple[str, ...]] = (
-    "AMZN",
-    "GOOGL",
-    "META",
-    "TSLA",
-    "AVGO",
-    "ORCL",
-    "NFLX",
-    "JPM",
-    "BAC",
-    "V",
-    "MA",
-    "WMT",
-    "COST",
-    "HD",
-    "XOM",
-    "UNH",
-    "JNJ",
-    "PG",
-    "KO",
-    "PEP",
-)
+# Decoys are per install (atlas.integrations.market.requestset, D22): no fixed list lives in this public repo.
 
 
 class QuoteError(ValueError):
@@ -80,10 +56,13 @@ class Entry:
 
 @dataclass(frozen=True)
 class Watchlist:
-    """What the HUD shows (``display``, in order) and what is requested (``requested``: display plus decoys)."""
+    """What the HUD shows (``display``, in order) and what is requested (``requested``: display plus ``extra``).
+
+    ``extra`` is this install's decoys and your holdings in one unlabelled list (``requestset``, D22): requested
+    every poll, never shown in the Markets panel."""
 
     display: tuple[Entry, ...]
-    decoys: tuple[str, ...] = DECOYS
+    extra: tuple[str, ...] = ()
     requested: tuple[str, ...] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -94,13 +73,17 @@ class Watchlist:
         symbols = [e.symbol for e in self.display]
         if len(set(symbols)) != len(symbols):
             raise ValueError("a symbol is listed twice")
-        for decoy in self.decoys:
-            if not SYMBOL_RE.fullmatch(decoy):
-                raise ValueError(f"not a ticker symbol: {decoy!r}")
-        object.__setattr__(self, "requested", tuple(sorted(set(symbols) | set(self.decoys))))
+        for sym in self.extra:
+            if not SYMBOL_RE.fullmatch(sym):
+                raise ValueError(f"not a ticker symbol: {sym!r}")
+        object.__setattr__(self, "requested", tuple(sorted(set(symbols) | set(self.extra))))
+
+    def with_extra(self, symbols: tuple[str, ...]) -> Watchlist:
+        """The same display, with ``symbols`` added to ``extra``."""
+        return Watchlist(self.display, tuple(sorted(set(self.extra) | set(symbols))))
 
     @classmethod
-    def with_indices(cls, symbols: list[str], decoys: tuple[str, ...] = DECOYS) -> Watchlist:
+    def with_indices(cls, symbols: list[str], extra: tuple[str, ...] = ()) -> Watchlist:
         """The index proxies first, then ``symbols`` (upper-cased; an index already listed isn't repeated)."""
         entries = [Entry(sym, proxy_for=name) for sym, name in INDEX_PROXIES]
         seen = {e.symbol for e in entries}
@@ -109,7 +92,7 @@ class Watchlist:
             if sym and sym not in seen:
                 entries.append(Entry(sym))
                 seen.add(sym)
-        return cls(tuple(entries), decoys)
+        return cls(tuple(entries), extra)
 
 
 def quote_url(symbols: tuple[str, ...]) -> str:
@@ -129,6 +112,7 @@ class RawQuote:
     price: Decimal
     change_pct: float
     as_of_ms: int
+    previous_close: Decimal | None = None  # exact day change for the portfolio; absent -> derived from change_pct
 
 
 def _decimal(value: Any, what: str) -> Decimal:
@@ -169,7 +153,15 @@ def _one(doc: Any) -> RawQuote:
         price=_decimal(doc.get("close"), "close"),
         change_pct=_pct(doc.get("percent_change"), "percent_change"),
         as_of_ms=_epoch_s(when, "last_quote_at") * 1000,
+        previous_close=_optional_decimal(doc.get("previous_close"), "previous_close"),
     )
+
+
+def _optional_decimal(value: Any, what: str) -> Decimal | None:
+    try:
+        return _decimal(value, what) if value is not None else None
+    except QuoteError:
+        return None
 
 
 def parse_quotes(body: bytes, requested: tuple[str, ...]) -> dict[str, RawQuote]:

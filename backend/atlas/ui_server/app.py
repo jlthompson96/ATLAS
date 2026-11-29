@@ -37,6 +37,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
 from atlas.core.control_client import ControlClient, ControlError
+from atlas.integrations.market.portfolio.link import MarketClient
 from atlas.ui_server.config import UiConfig
 from atlas.ui_server.devices import (
     DeviceRegistry,
@@ -386,6 +387,11 @@ class UiServer:
 
     def device_can_talk(self, device_id: str) -> bool:
         return self.registry.can_talk(device_id)
+
+    async def portfolio_unlock(self, passphrase: str) -> str | None:
+        if self.cfg.market_socket is None:
+            return "NOT_AVAILABLE"
+        return await MarketClient(self.cfg.market_socket).unlock(passphrase)
 
     async def _deliver_to_device(self, device_id: str, type_: str, payload: Json) -> None:
         for slot in list(self._slots.values()):

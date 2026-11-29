@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from typing import Any, Final
 
 from atlas.integrations.market.calendar import last_close_before, session_at
+from atlas.integrations.market.requestset import MIN_DECOYS
 from atlas.integrations.market.twelvedata import QuoteError, RawQuote, Watchlist, display_quotes, parse_quotes
 
 log = logging.getLogger("atlas.market")
@@ -31,10 +32,17 @@ DELAYED_AFTER_MS: Final = 20 * 60 * 1000  # an "open" price older than this is l
 
 Publish = Callable[[dict[str, Any]], Awaitable[None]]
 Fetch = Callable[[tuple[str, ...]], Awaitable[bytes]]
+OnQuotes = Callable[[dict[str, RawQuote], int], Awaitable[None]]  # every quote of a good round (the portfolio)
 
 
 def _now_ms() -> int:
     return time.time_ns() // 1_000_000
+
+
+def _require_cover(watchlist: Watchlist) -> None:
+    """D22 in code: never poll with the displayed symbols alone (a config mistake would otherwise go unnoticed)."""
+    if len(set(watchlist.extra) - {e.symbol for e in watchlist.display}) < MIN_DECOYS:
+        raise ValueError(f"the request set needs at least {MIN_DECOYS} decoys (requestset.load)")
 
 
 class CreditBudget:
@@ -71,8 +79,11 @@ class MarketPoller:
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         per_minute: int = PER_MINUTE,
         per_day: int = PER_DAY,
+        on_quotes: OnQuotes | None = None,
     ) -> None:
+        _require_cover(watchlist)
         self._watchlist = watchlist
+        self._on_quotes = on_quotes
         self._fetch = fetch
         self._publish = publish
         self._clock = clock
@@ -82,6 +93,15 @@ class MarketPoller:
         self._last_round_ms: int | None = None
         self._last_good: tuple[list[dict[str, Any]], int] | None = None  # (quotes, updated_at)
         self._failing_since: int | None = None
+
+    @property
+    def watchlist(self) -> Watchlist:
+        return self._watchlist
+
+    def set_watchlist(self, watchlist: Watchlist) -> None:
+        """Takes effect at the next round."""
+        _require_cover(watchlist)
+        self._watchlist = watchlist
 
     def due(self, now_ms: int) -> bool:
         if self._last_round_ms is None:
@@ -119,6 +139,11 @@ class MarketPoller:
         self._failing_since = None
         self._last_good = (quotes, now)
         await self._publish(self._payload(quotes, updated_at=now, now=now))
+        if self._on_quotes is not None:
+            try:
+                await self._on_quotes(raw, now)
+            except Exception as exc:  # the portfolio must never stop the market loop (review S2)
+                log.error("portfolio update failed: %s", type(exc).__name__)
         return True
 
     async def run(self) -> None:

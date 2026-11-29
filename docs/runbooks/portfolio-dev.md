@@ -1,0 +1,72 @@
+# Runbook: your portfolio in the HUD, on your Mac
+
+Source: PLAN §2.16 (D20 Fidelity CSV, D21 encryption, D22 decoys, D23 percentages), proposal [2026-11-29-market-socket](../../contracts/proposals/2026-11-29-market-socket.md) (services.md 1.7.0). Code: `backend/atlas/integrations/market/portfolio/`, `backend/atlas/core/portfolio_answer.py`.
+
+ATLAS reads your holdings from a Fidelity **Positions** export, keeps them in one encrypted file, values them with the market quotes it already fetches, and shows them in the Portfolio panel. It is read-only: no broker login, no trading.
+
+## Privacy rules (read once)
+
+- **Run these commands in your own terminal.** Never paste the CSV, its rows, or the commands' output into a chat, an issue or a Claude Code session. Column names are fine; account numbers, symbols and quantities are not.
+- The CSV is read where you saved it and never copied. Delete it from Downloads when you're done.
+- The encrypted file is `backend/.atlas-dev/portfolio.atlas` on the Mac (`/var/lib/atlas/market/` on the Pi). It's gitignored twice over (`.atlas-dev/` and `portfolio*.atlas`).
+- The passphrase can't be recovered. Losing it means a fresh `init` and a new import from Fidelity, nothing worse.
+
+## One-time setup
+
+```sh
+cd backend
+.venv/bin/python -m atlas.integrations.market.portfolio init --dir .atlas-dev      # choose a passphrase (12+ characters)
+```
+
+## Import (whenever your positions change)
+
+In Fidelity: Accounts & Trade → Portfolio → Positions → Download (CSV). Then:
+
+```sh
+.venv/bin/python -m atlas.integrations.market.portfolio import ~/Downloads/Portfolio_Positions_*.csv --dir .atlas-dev --dry-run
+.venv/bin/python -m atlas.integrations.market.portfolio import ~/Downloads/Portfolio_Positions_*.csv --dir .atlas-dev
+.venv/bin/python -m atlas.integrations.market.portfolio show --dir .atlas-dev
+```
+
+- `--dry-run` only parses and prints a summary. Use it first: the column names were written from Fidelity's usual export and haven't been checked against yours yet. If it says `missing column(s): …`, tell me **only the column names** it lists and the header line's names, never data.
+- The real import shows what changed (accounts masked as `…1234`) and asks before saving.
+- What's tracked: stocks and ETFs (live prices), mutual funds (at the NAV in the export, labelled "NAV as of"), and the money-market core position (`SPAXX**` etc., as cash). Options, bonds, CDs and anything else are listed as skipped.
+- The import also adds your stocks and ETFs to the market request set (`market.json`, `extra`). That one unlabelled list also holds this install's decoys: 25 to 40 symbols drawn at random, once, from a public pool of about 340 well-known names. Neither the card nor the public repository says which entries are decoys, so Twelve Data and anyone holding the card see one fixed set (D22). Your holdings are never shown in the Markets panel. Symbols only, never amounts. Nothing is removed when you sell, so the request set never changes in a way that reveals a sale.
+- Residual risk: a holding outside the pool (a small cap, say) can be singled out by subtracting the public pool. The pool is broad to keep that rare.
+
+## Use it
+
+Start the dev server as usual (with markets on, so prices are live):
+
+```sh
+.venv/bin/python -m atlas.ui_server.dev --voice --backend lmstudio --base-url http://127.0.0.1:1234 \
+  --model google/gemma-4-e4b --reasoning-effort none --no-hostd
+```
+
+It prints `Portfolio: locked; unlock it in the HUD's Portfolio panel.` In the HUD, type the passphrase into the Portfolio panel. It stays unlocked until the dev server stops.
+
+- **Panel:** total value, day change, total gain (where Fidelity gave a cost basis), top movers with weights. The figures refresh with every market round (every 30 min while the market is open).
+- **Privacy mode:** the panel shows only the day change in %, never amounts.
+- **Ask:** "how's my portfolio today?" (typed or spoken) is answered on the spot from the figures, in **percentages only** (D23), and never goes to the model.
+- **Wrong passphrase:** after 5 wrong tries, unlocking is refused for 5 minutes (enforced in atlas-market, which holds the key).
+- The kiosk can't unlock (§4.5).
+
+## How it's protected
+
+| What | How |
+|---|---|
+| The file on disk | AES-256-GCM; key from Argon2id (t=3, 64 MiB, p=4) over your passphrase; header authenticated, KDF parameters bounds-checked before use; fresh nonce per write; written atomically, 0600 |
+| The key | In atlas-market's memory only; overwritten on lock |
+| The passphrase | HUD → atlas-ui (TLS) → `market.sock` → atlas-market. Never through atlas-core, never to the model, never logged (`x-atlas-sensitive`) |
+| The figures | Computed in `Decimal` in atlas-market; published as a `secret` panel that atlas-ui redacts per device |
+| The provider | Holdings mixed into this install's random decoys in one unlabelled list, the same set every poll; the poller refuses to run without at least 25 (D22) |
+
+## Not done yet
+
+- Checking the importer against your real export (`--dry-run` on your Mac), then a redacted fixture from it (CLAUDE.md: no account numbers, no real quantities).
+- Activity/history import (dividends, trades) and the transaction ledger; positions are a snapshot per import for now.
+- Importing from the HUD (drag and drop) needs an events.v1 proposal; the terminal is the path for now.
+- Threshold alerts ("a holding moves ±5%").
+- On the Pi: atlas-market as a service with its runtime lock (a `market` extra: `cryptography`, `argon2-cffi`), unit and `market.sock`; `MemoryMax=` for the unit (Argon2id needs 64 MiB per unlock, more than §3.1's 100 MB budget allows with Python around it: settle the budget then).
+- On the Pi, run the CLI as the service user (`sudo -u atlas-market ...`; it refuses a state directory owned by someone else) and copy the CSV to tmpfs (`/run/user/...` or `/dev/shm`), never to the card (it warns otherwise).
+- Twelve Data's display terms for the free tier (D19) are still to confirm.

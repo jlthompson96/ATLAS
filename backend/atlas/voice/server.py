@@ -19,7 +19,8 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, Final, Protocol
 
-from atlas.audit.peercred import KernelPeerCredentials, PasswdDirectory, PeerCredentialError, SockLike
+from atlas.audit.peercred import PeerCredentialError
+from atlas.uipeer import KernelPeer, PeerAuthenticator, SameUserPeer
 from atlas.voice.link import MAX_LINE, MAX_STT_BYTES, MAX_TTS_PIECE, MAX_TTS_TEXT
 from atlas.voice.pcm import TTS_RATES, PcmError, b64decode, b64encode, split
 
@@ -27,40 +28,8 @@ log = logging.getLogger("atlas.voice")
 Json = dict[str, Any]
 
 PEER: Final = "atlas-ui"
+__all__ = ["KernelPeer", "PeerAuthenticator", "SameUserPeer", "VoiceServer"]
 MIN_STT_BYTES: Final = 3200  # 100 ms: Moonshine needs more than 0.1 s
-
-
-class PeerAuthenticator(Protocol):
-    def identify(self, sock: SockLike) -> str:
-        """The service name of the connecting process, or raise ``PeerCredentialError``."""
-        ...
-
-
-class KernelPeer:
-    """Production: the kernel-reported uid must belong to the ``atlas-ui`` Unix user."""
-
-    def __init__(self) -> None:
-        self._creds = KernelPeerCredentials()
-        self._users = PasswdDirectory()
-
-    def identify(self, sock: SockLike) -> str:
-        name = self._users.user_name(self._creds.peer_uid(sock))
-        if name != PEER:
-            raise PeerCredentialError("peer is not atlas-ui")
-        return name
-
-
-class SameUserPeer:
-    """DEVELOPMENT FALLBACK (a Mac has no ``atlas-ui`` user): the peer must run as this process's uid, and the
-    socket lives in a 0700 directory. Same reasoning as ``atlas.core.control.SameUserPeers``. Never on the Pi."""
-
-    def __init__(self) -> None:
-        self._creds = KernelPeerCredentials()
-
-    def identify(self, sock: SockLike) -> str:
-        if self._creds.peer_uid(sock) != os.getuid():
-            raise PeerCredentialError("peer uid differs (dev fallback)")
-        return PEER
 
 
 class SpeechToText(Protocol):

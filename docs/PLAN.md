@@ -134,7 +134,7 @@ Your choices after reviewing rev 1, and what each one changes:
 | D19 | Market-data provider | Twelve Data | Free tier. **Check its display terms before Phase 4** (§2.16). Mutual funds are valued from your Fidelity export. |
 | D20 | Holdings source | CSV import | A Fidelity importer for the Positions and Activity exports (§2.16). |
 | D21 | Portfolio protection | Encrypt | Portfolio file encrypted with a passphrase you enter in the HUD after each reboot. |
-| D22 | Decoy tickers | Yes | A fixed watchlist with ~20 decoy large-caps, requested identically every poll. |
+| D22 | Decoy tickers | Yes | A fixed watchlist with ~20 decoy large-caps, requested identically every poll. **Refined 2026-11-29 (owner, after the portfolio review):** the decoys are drawn per install, 25–40 at random from a public pool of well-known names, and stored with the holdings in one unlabelled list, so neither the card nor the public repo separates them (`requestset.py`). |
 | D23 | Spoken amounts | Percentages by default | Dollar amounts only when you ask and privacy mode is off. |
 | — | Broker and assets | Fidelity; stocks, ETFs and mutual funds | Importer scoped to Fidelity's CSV formats and these three asset types. The money-market core position is handled as cash. |
 
@@ -799,7 +799,7 @@ Both panels stay, so each needs a data source. Each adds an allowlisted endpoint
 
 **Ticker leakage (D22, decoys chosen in rev 2.3):** the provider learns which symbols you request, and your account ties them to you. ATLAS hides your holdings inside a fixed, broader watchlist:
 
-- The list holds your holdings plus market ETFs plus about 20 large-cap decoys.
+- The list holds your holdings plus market ETFs plus decoys: 25–40 drawn once per install from a public pool of well-known names, kept in one unlabelled list with the holdings (refined 2026-11-29; a holding outside the pool remains distinguishable).
 - It requests the same set at the same cadence every poll, so your holdings can't be told apart from the rest.
 
 The decoys cost credits, but they fit the free-tier budget above.

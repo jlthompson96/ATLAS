@@ -1,0 +1,11 @@
+﻿Account Number,Account Name,Symbol,Description,Quantity,Last Price,Last Price Change,Current Value,Today's Gain/Loss Dollar,Today's Gain/Loss Percent,Total Gain/Loss Dollar,Total Gain/Loss Percent,Percent Of Account,Cost Basis Total,Average Cost Basis,Type
+X00000001,FAKE INDIVIDUAL,SPAXX**,HELD IN MONEY MARKET,,,,$1000.00,,,,,10.00%,,,Cash,
+X00000001,FAKE INDIVIDUAL,EXMPL,EXAMPLE CORP COM,10,$100.00,+$1.00,"$1,000.00",+$10.00,+1.01%,+$200.00,+25.00%,10.00%,$800.00,$80.00,Cash,
+X00000001,FAKE INDIVIDUAL,FAKEX,FAKE INDEX FUND,20.5,$50.00,+$0.50,"$1,025.00",+$10.25,+1.01%,-$25.00,-2.38%,10.25%,"$1,050.00",$51.22,Cash,
+X00000001,FAKE INDIVIDUAL, -EXMPL261218C150,EXMPL DEC 18 2026 $150 CALL,1,$2.00,,$200.00,,,,,2.00%,$150.00,,Margin,
+X00000001,FAKE INDIVIDUAL,Pending Activity,,,,,$12.34,,,,,,,,,
+X00000002,FAKE ROTH IRA,TEST,TEST INDUSTRIES,5,$20.00,-$0.40,$100.00,-$2.00,-1.96%,($10.00),-9.09%,100.00%,$110.00,$22.00,Cash,
+,,,,,,,"$3,325.00",,,,,,,,,
+
+"The data and information in this spreadsheet is provided to you solely for your use and is not for distribution."
+"Date downloaded Nov-28-2026 4:05 p.m ET"
