@@ -29,6 +29,8 @@ class UiConfig:
     state_dir: Path = Path("/var/lib/atlas/ui")  # the unit's StateDirectory=atlas/ui
     static_dir: Path = Path("/var/lib/atlas/current/hud")
     core_socket: Path = Path("/run/atlas/core.sock")
+    #: atlas-voice (``/run/atlas/voice.sock``, services.md section 2). ``None``: no voice, ptt.start is refused.
+    voice_socket: Path | None = None
     #: Addresses to bind: the Pi's LAN IP and loopback (services.md section 2). Never 0.0.0.0 by default.
     hosts: tuple[str, ...] = ("127.0.0.1",)
     #: Extra Origins (``https://atlas.lan``) besides the loopback names.
@@ -68,6 +70,7 @@ def load_config(
     state_dir: Path | None = None,
     static_dir: Path | None = None,
     core_socket: Path | None = None,
+    voice_socket: Path | None = None,
     hosts: tuple[str, ...] = ("127.0.0.1",),
     extra_origins: tuple[str, ...] = (),
 ) -> UiConfig:
@@ -88,6 +91,7 @@ def load_config(
         state_dir=state_dir or defaults.state_dir,
         static_dir=static_dir or defaults.static_dir,
         core_socket=core_socket or defaults.core_socket,
+        voice_socket=voice_socket,
         hosts=hosts,
         extra_origins=extra_origins,
     )

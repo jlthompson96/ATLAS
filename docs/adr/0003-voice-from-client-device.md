@@ -50,6 +50,10 @@ The owner's Pi has no display and no microphone, and the HUD already runs in bro
 - Audio is never written to disk or logged. Only the transcript is kept, under the existing 7-day transcript rule.
 - One recording at a time: a second device that starts talking interrupts or is refused, never mixed in.
 
+## Settled at Phase 3 start (2026-11-29)
+
+Proposal [2026-11-29-voice-tap-to-talk](../../contracts/proposals/2026-11-29-voice-tap-to-talk.md), approved: 16 kHz mono s16le PCM as base64 in JSON `ptt.audio` frames (no codec), replies as `tts.audio` to the speaking device only, `voice.sock` between atlas-ui and atlas-voice, per-device `can_talk`. Hold-to-talk (Space) and press/press (Talk button) both work; VAD-ended turns are still open. Proof of concept on the Mac: [voice-dev.md](../runbooks/voice-dev.md).
+
 ## Not decided yet (Phase 3)
 
 - The codec and transport: Opus (WebCodecs or `MediaRecorder`) or 16 kHz PCM in binary WebSocket frames.

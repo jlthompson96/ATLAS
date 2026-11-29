@@ -13,7 +13,8 @@ import type {
   StateChanged,
   SyncSnapshot,
   TaskProgress,
-  Transcript
+  Transcript,
+  TtsAudio
 } from '../generated/events';
 import { REQUEST_RESULT_MESSAGES, resultMessage } from '../format/codes';
 import { safeText } from '../format/text';
@@ -34,6 +35,27 @@ export interface Transport {
     opts?: { until?: (m: ServerMessage) => boolean; timeoutMs?: number; onSent?: (seq: number) => void }
   ): Promise<ServerMessage | null>;
 }
+
+/** Microphone and speaker for tap-to-talk (src/lib/voice); tests supply a fake. */
+export interface VoiceIO {
+  /** Start capturing; `onChunk` gets 100 ms of 16 kHz s16le as base64 plus its levels. Resolves to an error name or null. */
+  startMic(onChunk: (c: { pcm: string; levels: number[] }) => void): Promise<'denied' | 'unsupported' | 'failed' | null>;
+  /** Stop capturing; the last partial chunk is delivered synchronously first. */
+  stopMic(): void;
+  /** Allow audio playback (call from a user gesture). */
+  unlock(): void;
+  play(p: TtsAudio): void;
+  stopPlayback(): void;
+}
+
+/** Recordings end on their own just before the server's 30 s limit. */
+export const MAX_TALK_MS = 29_000;
+
+const MIC_ERRORS: Record<'denied' | 'unsupported' | 'failed', string> = {
+  denied: 'Microphone blocked. Allow it for this site in the browser settings, or type instead.',
+  unsupported: "This browser can't record audio here. Type instead.",
+  failed: "Couldn't open the microphone. Type instead."
+};
 
 export type FullAction = Extract<ActionPending, { redacted: false }>;
 export type Layouts = Partial<Record<LayoutProfile, LayoutSlots>>;
@@ -94,6 +116,9 @@ export class HudStore {
   private lastOrbAnnouncement = '';
   private noticeSeq = 0;
   private transport: Transport | null = null;
+  private voiceIO: VoiceIO | null = null;
+  private talk: { chunk: number; accepted: boolean; queued: string[]; timer: ReturnType<typeof setTimeout> | null } | null = null;
+  private talkStarting: Promise<void> | null = null;
   private clientNow: () => number;
 
   constructor(clientNow: () => number = () => performance.timeOrigin + performance.now()) {
@@ -104,10 +129,18 @@ export class HudStore {
     this.transport = transport;
   }
 
+  attachVoice(io: VoiceIO): void {
+    this.voiceIO = io;
+  }
+
   // --- derived -----------------------------------------------------------------------------------------
 
   get canApprove(): boolean {
     return this.device?.can_approve === true;
+  }
+  /** The server says whether this device may talk (events.v1 1.3.0); older servers don't, so allow and let it refuse. */
+  get canTalk(): boolean {
+    return this.device?.can_talk !== false;
   }
   get canUnlock(): boolean {
     return this.device?.can_unlock_portfolio === true;
@@ -140,7 +173,7 @@ export class HudStore {
   /** The socket dropped or reopened: forget per-connection state (a snapshot will follow). */
   onConnection(open: boolean): void {
     this.synced = false;
-    this.pttActive = false;
+    this.endTalkLocally();
     this.silent.clear();
     this.audio.tts.clear();
     this.audio.mic.clear();
@@ -209,6 +242,9 @@ export class HudStore {
           expiresAt: this.transport ? this.transport.clock.toClient(msg.payload.expires_at) : msg.payload.expires_at
         };
         break;
+      case 'tts.audio':
+        if (!this.privacy.on) this.voiceIO?.play(msg.payload);
+        break;
       case 'request.result':
         if (!msg.payload.ok && !this.silent.has(msg.payload.ref_seq)) {
           this.notify('error', resultMessage(msg.payload.code, msg.payload.message));
@@ -221,7 +257,8 @@ export class HudStore {
   private setOrb(p: StateChanged): void {
     this.orb = p;
     this.orbAt = this.clientNow();
-    if (p.state !== 'listening') this.pttActive = false;
+    if (p.state === 'listening' || p.state === 'thinking') this.voiceIO?.stopPlayback(); // a new turn: stop talking
+    if (p.state !== 'listening' && this.pttActive) this.endTalkLocally();
     this.announceOrb(p);
   }
 
@@ -326,14 +363,75 @@ export class HudStore {
     return this.ask('text.input', { text: text.slice(0, 2000) }, { silent: false });
   }
 
+  // --- tap-to-talk (ADR 0003) -------------------------------------------------------------------------
+
   async togglePtt(): Promise<void> {
-    if (!this.pttActive) {
+    if (this.pttActive || this.talkStarting) await this.stopTalk();
+    else await this.startTalk();
+  }
+
+  /**
+   * Start a recording. The microphone opens at once (so the first word isn't lost while ptt.start travels);
+   * its chunks are held until the server accepts, then sent as ptt.audio, 100 ms each, with no reply expected.
+   */
+  async startTalk(): Promise<void> {
+    if (this.pttActive || this.talkStarting) return;
+    this.voiceIO?.unlock();
+    this.voiceIO?.stopPlayback();
+    const talk = { chunk: 0, accepted: false, queued: [] as string[], timer: null as ReturnType<typeof setTimeout> | null };
+    this.talk = talk;
+    let done!: () => void;
+    this.talkStarting = new Promise<void>((resolve) => (done = resolve));
+    try {
+      const mic = this.voiceIO?.startMic((c) => this.onMicChunk(talk, c));
       const r = await this.ask('ptt.start', {});
-      if (r.ok) this.pttActive = true;
-    } else {
-      this.pttActive = false;
-      await this.ask('ptt.stop', {});
+      const micError = mic ? await mic : null;
+      if (!r.ok || this.talk !== talk) {
+        if (this.talk === talk) this.endTalkLocally();
+        return;
+      }
+      if (micError) {
+        this.endTalkLocally();
+        this.notify('error', MIC_ERRORS[micError]);
+        await this.ask('ptt.stop', { cancel: true }, { silent: true });
+        return;
+      }
+      talk.accepted = true;
+      for (const pcm of talk.queued.splice(0)) this.sendAudio(talk, pcm);
+      talk.timer = setTimeout(() => void this.stopTalk(), MAX_TALK_MS);
+      this.pttActive = true;
+    } finally {
+      this.talkStarting = null;
+      done();
     }
+  }
+
+  /** Stop recording and have it transcribed, or throw it away (`cancel`). */
+  async stopTalk(cancel = false): Promise<void> {
+    if (this.talkStarting) await this.talkStarting;
+    const talk = this.talk;
+    if (!talk || !this.pttActive) return;
+    this.endTalkLocally(); // flushes the last partial chunk while talk.accepted is still true
+    await this.ask('ptt.stop', cancel ? { cancel: true } : {});
+  }
+
+  private onMicChunk(talk: NonNullable<HudStore['talk']>, c: { pcm: string; levels: number[] }): void {
+    this.audio.mic.push(this.serverNow(), 16, c.levels);
+    if (this.talk !== talk) return;
+    if (talk.accepted) this.sendAudio(talk, c.pcm);
+    else if (talk.queued.length < 40) talk.queued.push(c.pcm); // at most 4 s before the server answers
+  }
+
+  private sendAudio(talk: NonNullable<HudStore['talk']>, pcm: string): void {
+    this.transport?.send('ptt.audio', { chunk: talk.chunk++, pcm });
+  }
+
+  private endTalkLocally(): void {
+    const talk = this.talk;
+    if (talk?.timer) clearTimeout(talk.timer);
+    this.voiceIO?.stopMic();
+    this.talk = null;
+    this.pttActive = false;
   }
 
   async killTask(taskId: string): Promise<Outcome> {

@@ -1,0 +1,159 @@
+import { describe, expect, it } from 'vitest';
+import { HudStore, type VoiceIO } from '../src/lib/state/hud.svelte';
+import { voiceBadge } from '../src/lib/panels/hostview';
+import { Chunker, Downsampler, floatToS16le, fromBase64, levels, s16leToFloat, toBase64 } from '../src/lib/voice/pcm';
+import type { TtsAudio } from '../src/lib/generated/events';
+import { FakeTransport, frame, snapshot } from './helpers';
+
+describe('voice PCM helpers', () => {
+  it('downsamples 48 kHz to 16 kHz across blocks without drift', () => {
+    const d = new Downsampler(48_000);
+    let n = 0;
+    for (let i = 0; i < 10; i++) n += d.push(new Float32Array(441).fill(0.5)).length; // odd block sizes
+    expect(n).toBe(1470);
+    const out = d.push(new Float32Array(300).fill(0.5));
+    expect(Array.from(out).every((x) => Math.abs(x - 0.5) < 1e-6)).toBe(true);
+    expect(() => new Downsampler(8_000)).toThrow();
+  });
+
+  it('converts float <-> s16le little-endian and clips', () => {
+    const bytes = floatToS16le(Float32Array.from([0, 1, -1, 2, -2, 0.5]));
+    expect(Array.from(bytes.slice(0, 6))).toEqual([0, 0, 0xff, 0x7f, 0x00, 0x80]);
+    const back = s16leToFloat(bytes);
+    expect(back[3]).toBeCloseTo(1, 3);
+    expect(back[4]).toBe(-1);
+    expect(back[5]).toBeCloseTo(0.5, 3);
+  });
+
+  it('base64 round-trips binary', () => {
+    const data = Uint8Array.from({ length: 70_000 }, (_, i) => i % 256);
+    expect(Array.from(fromBase64(toBase64(data)))).toEqual(Array.from(data));
+  });
+
+  it('levels are one per 16 ms frame and within 0..1', () => {
+    expect(levels(new Float32Array(1600), 16_000)).toHaveLength(7);
+    expect(levels(new Float32Array(1600).fill(1), 16_000).every((x) => x > 0.9 && x <= 1)).toBe(true);
+  });
+
+  it('chunks into 100 ms pieces and flushes the rest', () => {
+    const c = new Chunker();
+    expect(c.push(new Float32Array(1000))).toHaveLength(0);
+    expect(c.push(new Float32Array(2500)).map((x) => x.length)).toEqual([1600, 1600]);
+    expect(c.flush()?.length).toBe(300);
+    expect(c.flush()).toBeNull();
+  });
+});
+
+class FakeVoice implements VoiceIO {
+  onChunk: ((c: { pcm: string; levels: number[] }) => void) | null = null;
+  micError: 'denied' | 'unsupported' | 'failed' | null = null;
+  played: TtsAudio[] = [];
+  log: string[] = [];
+
+  async startMic(onChunk: (c: { pcm: string; levels: number[] }) => void) {
+    this.log.push('mic on');
+    this.onChunk = onChunk;
+    return this.micError;
+  }
+  stopMic() {
+    this.onChunk?.({ pcm: 'TEFTVA==', levels: [0.1] }); // the last partial chunk
+    this.onChunk = null;
+    this.log.push('mic off');
+  }
+  unlock() {
+    this.log.push('unlock');
+  }
+  play(p: TtsAudio) {
+    this.played.push(p);
+  }
+  stopPlayback() {
+    this.log.push('silence');
+  }
+  speak(pcm = 'QUJD') {
+    this.onChunk?.({ pcm, levels: [0.4, 0.5] });
+  }
+}
+
+function rig(device = snapshot().device) {
+  const store = new HudStore(() => 1_000);
+  const t = new FakeTransport(store);
+  const voice = new FakeVoice();
+  store.attach(t);
+  store.attachVoice(voice);
+  store.apply(frame('sync.snapshot', snapshot({ device })));
+  return { store, t, voice };
+}
+
+describe('tap-to-talk in the store', () => {
+  it('holds early audio until ptt.start is accepted, then streams numbered chunks and stops cleanly', async () => {
+    const { store, t, voice } = rig();
+    t.reply = (type, _p, seq) => {
+      if (type === 'ptt.start') voice.speak('RUFSTFk='); // audio captured while the request is in flight
+      return [frame('request.result', { ref_seq: seq, ok: true })];
+    };
+    await store.startTalk();
+    expect(store.pttActive).toBe(true);
+    expect(voice.log.slice(0, 3)).toEqual(['unlock', 'silence', 'mic on']);
+    voice.speak();
+    voice.speak();
+    await store.stopTalk();
+    const audio = t.sent.filter((s) => s.type === 'ptt.audio').map((s) => s.payload as { chunk: number; pcm: string });
+    expect(audio.map((a) => a.chunk)).toEqual([0, 1, 2, 3]);
+    expect(audio[0]?.pcm).toBe('RUFSTFk=');
+    expect(audio.at(-1)?.pcm).toBe('TEFTVA=='); // flushed before ptt.stop
+    expect(t.sent.at(-1)).toMatchObject({ type: 'ptt.stop', payload: {} });
+    expect(store.pttActive).toBe(false);
+    expect(store.audio.mic.size).toBeGreaterThan(0);
+  });
+
+  it('a refused ptt.start closes the microphone and sends no audio', async () => {
+    const { store, t, voice } = rig();
+    t.reply = (_type, _p, seq) => [frame('request.result', { ref_seq: seq, ok: false, code: 'BUSY' })];
+    await store.startTalk();
+    voice.speak();
+    expect(store.pttActive).toBe(false);
+    expect(voice.log).toContain('mic off');
+    expect(t.sent.some((s) => s.type === 'ptt.audio')).toBe(false);
+  });
+
+  it('a blocked microphone cancels the recording and says how to fix it', async () => {
+    const { store, t, voice } = rig();
+    voice.micError = 'denied';
+    await store.startTalk();
+    expect(store.pttActive).toBe(false);
+    expect(t.last('ptt.stop')?.payload).toEqual({ cancel: true });
+    expect(store.notices.at(-1)?.text).toMatch(/Microphone blocked/);
+  });
+
+  it('Escape cancels instead of sending', async () => {
+    const { store, t } = rig();
+    await store.startTalk();
+    await store.stopTalk(true);
+    expect(t.last('ptt.stop')?.payload).toEqual({ cancel: true });
+  });
+
+  it('plays spoken replies unless privacy mode is on, and goes quiet when a new turn starts', () => {
+    const { store, voice } = rig();
+    const audio: TtsAudio = { utterance_id: 'a1', chunk: 0, t_play: 5, sample_rate: 22050, pcm: 'AAAA', final: false };
+    store.apply(frame('tts.audio', audio));
+    expect(voice.played).toHaveLength(1);
+    store.apply(frame('state.changed', { state: 'listening' }));
+    expect(voice.log).toContain('silence');
+    store.apply(frame('privacy.mode', { on: true, reason: 'user' }));
+    store.apply(frame('tts.audio', { ...audio, chunk: 1 }));
+    expect(voice.played).toHaveLength(1);
+  });
+
+  it('follows the server on whether this device may talk', () => {
+    expect(rig().store.canTalk).toBe(true); // an older server says nothing: allowed, the server decides
+    expect(rig({ ...snapshot().device, can_talk: false }).store.canTalk).toBe(false);
+  });
+});
+
+describe('voice badge', () => {
+  it('says tap to talk when voice is up without a wake word', () => {
+    const host = snapshot().host;
+    expect(voiceBadge({ ...host, voice: { status: 'ok', wake_word: 'off' } }).text).toBe('VOICE: TAP TO TALK');
+    expect(voiceBadge({ ...host, voice: { status: 'unavailable', wake_word: 'off' } }).text).toMatch(/UNAVAILABLE/);
+  });
+});

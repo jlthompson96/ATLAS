@@ -23,6 +23,7 @@ from atlas.ui_server.devices import Device
 from atlas.ui_server.model import Model
 from atlas.ui_server.pin import PinVerifier
 from atlas.ui_server.protocol import Contract, ContractViolation, Sequencer, StreamChecker, now_ms, redact_for_log
+from atlas.ui_server.voice import VoiceDesk
 
 log = logging.getLogger("atlas.ui")
 Json = dict[str, Any]
@@ -40,6 +41,11 @@ class Backend(Protocol):
     version: int  # bumped for every event applied to ``model``
     server_version: str
     boot_id: str
+    voice: VoiceDesk | None  # None: no voice service configured
+
+    def device_can_talk(self, device_id: str) -> bool:
+        """The device's current voice permission (read live, so ``voice DEVICE off`` applies at once)."""
+        ...
 
     async def core_call(self, op: str, **fields: Any) -> Json | None:
         """One control-socket call. ``None`` means atlas-core is unreachable."""
@@ -152,6 +158,7 @@ class Session:
                 "role": self.device.role,
                 "can_approve": self.device.can_approve,
                 "can_unlock_portfolio": self.device.can_unlock_portfolio,
+                "can_talk": self._backend.voice is not None and self._backend.device_can_talk(self.device.device_id),
             },
             "state": m.state,
             "host": m.host,
@@ -204,7 +211,7 @@ class Session:
             self._last_activity = self._mono()
         # DEBUG, not INFO: on the Pi, INFO lines are journal writes on the SD card (budget: 100 MB/day), and a frame per
         # heartbeat adds up. Redacted either way (events.v1 x-atlas-sensitive: what you type is never logged).
-        if frame["type"] != "clock.ping":
+        if frame["type"] not in ("clock.ping", "ptt.audio"):  # audio: up to 8 frames a second, and never content
             log.debug("client %s %s", self.device.device_id, redact_for_log(frame))
         await getattr(self, "_on_" + frame["type"].replace(".", "_"))(seq, frame["payload"])
 
@@ -305,8 +312,37 @@ class Session:
     async def _on_text_input(self, seq: int, p: Json) -> None:
         await self._forward(seq, "text.input", device_id=self.device.device_id, text=p["text"])
 
+    # --- voice (tap-to-talk, ADR 0003; rules in atlas.ui_server.voice) -----------------------------
+
     async def _on_ptt_start(self, seq: int, p: Json) -> None:
-        await self._result(seq, False, "VOICE_UNAVAILABLE", "Voice isn't running; type instead")
+        desk = self._backend.voice
+        if desk is None:
+            await self._result(seq, False, "VOICE_UNAVAILABLE", "Voice isn't running; type instead")
+            return
+        if not self._backend.device_can_talk(self.device.device_id):
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "Voice is turned off for this device")
+            return
+        out = await desk.start(self.device.device_id)
+        await self._result(seq, out.ok, out.code, out.message)
+
+    async def _on_ptt_audio(self, seq: int, p: Json) -> None:
+        desk = self._backend.voice
+        if desk is None:
+            await self._result(seq, False, "NOT_LISTENING")
+            return
+        out = await desk.audio(self.device.device_id, p["chunk"], p["pcm"])
+        if not out.ok:  # accepted chunks get no reply (contracts/README.md, voice rules)
+            await self._result(seq, False, out.code, out.message)
 
     async def _on_ptt_stop(self, seq: int, p: Json) -> None:
-        await self._result(seq, False, "NOT_LISTENING")
+        desk = self._backend.voice
+        if desk is None:
+            await self._result(seq, False, "NOT_LISTENING")
+            return
+        out = await desk.stop(self.device.device_id, cancel=bool(p.get("cancel")))
+        await self._result(seq, out.ok, out.code, out.message)
+
+    async def closed(self) -> None:
+        """The connection ended: a recording it held is dropped."""
+        if self._backend.voice is not None:
+            await self._backend.voice.drop(self.device.device_id)

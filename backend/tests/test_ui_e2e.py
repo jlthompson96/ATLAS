@@ -187,6 +187,7 @@ def test_ap_4_kiosk_cannot_approve_and_cannot_get_a_step_up() -> None:
                 "role": "kiosk",
                 "can_approve": False,
                 "can_unlock_portfolio": False,
+                "can_talk": False,  # no voice service in this rig
             }
             action = await propose_email(s, remote)
             await kiosk.wait_for(

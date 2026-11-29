@@ -60,3 +60,4 @@ bench/**/raw/
 
 # --- atlas-ui dev state (throwaway CA, keys, paired devices) ---
 .atlas-dev/
+.venv-voice/

@@ -4,9 +4,10 @@
     python -m atlas.ui_server pair --role kiosk|remote [--state-dir DIR]     # prints a one-time pairing code
     python -m atlas.ui_server devices [--state-dir DIR]                     # list paired devices
     python -m atlas.ui_server revoke DEVICE_ID [--state-dir DIR]
+    python -m atlas.ui_server voice DEVICE_ID on|off [--state-dir DIR]        # push-to-talk permission
     python -m atlas.ui_server.pin                                           # hash a PIN for the stepup-pin-hash credential
 
-``pair``, ``devices`` and ``revoke`` edit atlas-ui's state files directly (run them as ``atlas-ui`` or root); a
+``pair``, ``devices``, ``revoke`` and ``voice`` edit atlas-ui's state files directly (run them as ``atlas-ui`` or root); a
 running server notices within seconds. They need no credentials: ``pair`` stores only a code hash and
 ``revoke`` flips a flag.
 """
@@ -42,6 +43,7 @@ async def _serve(args: argparse.Namespace) -> int:
             state_dir=Path(args.state_dir) if args.state_dir else None,
             static_dir=Path(args.static_dir) if args.static_dir else None,
             core_socket=Path(args.core_socket) if args.core_socket else None,
+            voice_socket=Path(args.voice_socket) if args.voice_socket else None,
             hosts=tuple(args.host or ["127.0.0.1"]),
             extra_origins=tuple(args.origin or []),
         )
@@ -73,16 +75,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     serve.add_argument("--state-dir", default=None)
     serve.add_argument("--static-dir", default=None)
     serve.add_argument("--core-socket", default=None)
+    serve.add_argument("--voice-socket", default=None, help="atlas-voice socket; omit for no voice")
 
     pair = sub.add_parser("pair", help="print a one-time pairing code")
     pair.add_argument("--role", choices=["kiosk", "remote"], required=True)
     pair.add_argument("--state-dir", default=None)
 
-    for name in ("devices", "revoke"):
+    for name in ("devices", "revoke", "voice"):
         p = sub.add_parser(name)
         p.add_argument("--state-dir", default=None)
-        if name == "revoke":
+        if name in ("revoke", "voice"):
             p.add_argument("device_id")
+        if name == "voice":
+            p.add_argument("setting", choices=["on", "off"], help="allow push-to-talk from this device")
 
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -99,8 +104,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     registry = DeviceRegistry(_state_dir(args), os.urandom(32))
     if args.cmd == "devices":
         for device, revoked in registry.list():
-            print(f"{device.device_id}  {device.role:6}  {'REVOKED' if revoked else 'active'}")
+            talk = "voice on" if device.can_talk else "voice off"
+            print(f"{device.device_id}  {device.role:6}  {'REVOKED' if revoked else 'active':7}  {talk}")
         return 0
+    if args.cmd == "voice":
+        if registry.set_voice(args.device_id, args.setting == "on"):
+            print(f"voice {args.setting} for {args.device_id}")
+            return 0
+        print("no such active device", file=sys.stderr)
+        return 1
     if registry.revoke(args.device_id):
         print(f"revoked {args.device_id}")
         return 0

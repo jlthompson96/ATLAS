@@ -115,5 +115,5 @@ Each run fails on a CSP violation, an off-origin request, a console error, an un
 - **PIN verification is in atlas-ui** (current contract). Core trusts the step-up tokens atlas-ui registers, so a compromised atlas-ui could register a token for a device it controls. The pending proposal 2026-11-18-security-core-followups F3 moves the PIN check into core; not implemented here.
 - Core learns a device's role from atlas-ui's `device.announce`. Core still refuses approvals from kiosks and unknown devices itself (AP-4), but it does not have an independent device list yet.
 - **Pairing is a `GET /api/pair`** with the code in a header, because the websockets HTTP parser reads GET requests only. A custom header cannot be sent cross-site without a CORS preflight, which atlas-ui never answers, and the Origin must match as well.
-- No voice (`ptt.start` answers `VOICE_UNAVAILABLE`) and no portfolio (`portfolio.unlock` answers `NOT_AVAILABLE`) until those services exist.
+- Voice only with `--voice` ([voice-dev.md](voice-dev.md): tap-to-talk with Moonshine and Piper on this Mac); without it `ptt.start` answers `VOICE_UNAVAILABLE`. No portfolio (`portfolio.unlock` answers `NOT_AVAILABLE`) until that service exists.
 - UI-SEC-3/4 in a real browser are not in pytest: `npm run acceptance` (below) runs them in headless Chrome.

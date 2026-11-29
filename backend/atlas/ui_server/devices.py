@@ -46,6 +46,11 @@ class Device:
     role: Role
     created_at: int
     label: str = ""
+    voice: bool = True  # may use push-to-talk (ADR 0003); `python -m atlas.ui_server voice DEVICE off`
+
+    @property
+    def can_talk(self) -> bool:
+        return self.voice
 
     @property
     def can_approve(self) -> bool:
@@ -131,7 +136,7 @@ class DeviceRegistry:
             return None
         if not hmac.compare_digest(self._mac(device_id, entry["nonce"]), mac):
             return None
-        return Device(device_id, entry["role"], entry["created_at"], entry.get("label", ""))
+        return Device(device_id, entry["role"], entry["created_at"], entry.get("label", ""), entry.get("voice", True))
 
     def authenticate_cookie(self, cookie_header: str | None) -> Device | None:
         return self.authenticate(parse_cookie(cookie_header, COOKIE_NAME))
@@ -165,6 +170,18 @@ class DeviceRegistry:
         self._devices.write({"devices": {**data["devices"], device_id: {**entry, "revoked": True}}})
         return True
 
+    def set_voice(self, device_id: str, on: bool) -> bool:
+        data = self._devices.read()
+        entry = data["devices"].get(device_id)
+        if entry is None or entry.get("revoked"):
+            return False
+        self._devices.write({"devices": {**data["devices"], device_id: {**entry, "voice": on}}})
+        return True
+
+    def can_talk(self, device_id: str) -> bool:
+        entry = self._devices.read()["devices"].get(device_id)
+        return entry is not None and not entry.get("revoked") and bool(entry.get("voice", True))
+
     def is_live(self, device_id: str) -> bool:
         entry = self._devices.read()["devices"].get(device_id)
         return entry is not None and not entry.get("revoked")
@@ -172,7 +189,8 @@ class DeviceRegistry:
     def list(self) -> list[tuple[Device, bool]]:
         out = []
         for device_id, e in self._devices.read()["devices"].items():
-            out.append((Device(device_id, e["role"], e["created_at"], e.get("label", "")), bool(e.get("revoked"))))
+            device = Device(device_id, e["role"], e["created_at"], e.get("label", ""), e.get("voice", True))
+            out.append((device, bool(e.get("revoked"))))
         return out
 
 

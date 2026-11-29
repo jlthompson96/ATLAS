@@ -29,6 +29,11 @@ class FakeBackend:
         self.boot_id = "boot-test"
         self.calls: list[tuple[str, Json]] = []
         self.online = True
+        self.voice: Any = None
+        self.talk = True
+
+    def device_can_talk(self, device_id: str) -> bool:
+        return self.talk
 
     async def core_call(self, op: str, **fields: Any) -> Json | None:
         self.calls.append((op, fields))

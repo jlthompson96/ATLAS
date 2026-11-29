@@ -376,11 +376,20 @@ class Session:
             await self.clock.sleep_ms(32)
             n += 1
 
+    async def _on_ptt_audio(self, seq: int, p: Json) -> None:
+        # Accepted chunks get no reply (contracts/README.md, voice rules); the mock throws the audio away unread.
+        if self.model.state["state"] != "listening":
+            await self._result(seq, False, "NOT_LISTENING")
+
     async def _on_ptt_stop(self, seq: int, p: Json) -> None:
         if self.model.state["state"] != "listening":
             await self._result(seq, False, "NOT_LISTENING")
             return
         await self._result(seq, True)
+        if p.get("cancel"):
+            self._busy = False
+            await self.emit("state.changed", {"state": "idle"})
+            return
         uid = f"u{seq}"
         await self.emit(
             "transcript.final",

@@ -16,7 +16,12 @@
   const hidden = $derived(store.privacy.on);
   const live = $derived(store.connection === 'open');
   const listening = $derived(store.pttActive);
-  const voiceDown = $derived(known(store.host?.voice.status, ['ok', 'unavailable'] as const, 'ok') === 'unavailable');
+  // atlas-ui says per device whether it may talk (and whether voice runs at all); host status is the fallback.
+  const voiceDown = $derived(
+    store.device?.can_talk !== undefined
+      ? !store.device.can_talk
+      : known(store.host?.voice.status, ['ok', 'unavailable'] as const, 'ok') === 'unavailable'
+  );
 
   $effect(() => {
     // Keep the newest line in view as text streams in.
@@ -72,7 +77,7 @@
     <label class="sr-only" for={dock ? 'text-input-dock' : 'text-input'}>Type a message to ATLAS</label>
     <input id={dock ? 'text-input-dock' : 'text-input'} class="input grow" type="text" maxlength="2000" autocomplete="off" placeholder="type…" bind:value={text} disabled={!live} />
     <button class="btn" type="submit" disabled={!live || sending || !text.trim()}>Send ⏎</button>
-    <button class="btn" type="button" aria-pressed={listening} disabled={!live || voiceDown} onclick={() => store.togglePtt()} title={voiceDown ? 'Voice is unavailable; type instead' : 'Push to talk: press to start, press again to stop'}>
+    <button class="btn" type="button" aria-pressed={listening} disabled={!live || voiceDown} onclick={() => store.togglePtt()} title={voiceDown ? 'Voice is unavailable; type instead' : 'Talk: press to start, press again to send (or hold Space; Esc cancels)'}>
       <span aria-hidden="true">{listening ? '◉' : '🎙'}</span>
       {listening ? 'Stop' : 'Talk'}
     </button>

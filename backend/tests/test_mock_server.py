@@ -186,6 +186,21 @@ def test_text_input_and_ptt_drive_legal_state_sequences() -> None:
     run(go())
 
 
+def test_mock_accepts_ptt_audio_silently_and_honours_cancel() -> None:
+    async def go() -> None:
+        h = Harness()
+        await h.session.snapshot()
+        assert h.result(await h.send("ptt.audio", {"chunk": 0, "pcm": "AAAA"}))["code"] == "NOT_LISTENING"
+        await h.send("ptt.start", {})
+        mic_frames = await h.send("ptt.audio", {"chunk": 0, "pcm": "AAAA"})
+        assert not [f for f in mic_frames if f["type"] == "request.result"]
+        out = await h.send("ptt.stop", {"cancel": True})
+        assert [f["payload"]["state"] for f in out if f["type"] == "state.changed"] == ["idle"]
+        assert not [f for f in out if f["type"] == "transcript.final"]
+
+    run(go())
+
+
 def test_activity_ping_is_accepted_silently() -> None:
     async def go() -> None:
         h = Harness()
