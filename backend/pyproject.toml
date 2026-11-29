@@ -29,6 +29,13 @@ ui = [
     "jsonschema>=4.23",
     "argon2-cffi>=23.1",
 ]
+# atlas-voice (ADR 0003): ONNX inference for Moonshine STT (our own runner in atlas.voice.moonshine, no
+# tokenizer or hub packages) and Piper TTS (GPL-3.0, run in its own process, atlas.voice.piper_worker).
+voice = [
+    "onnxruntime>=1.20,<2",
+    "numpy>=2",
+    "piper-tts>=1.8,<2",
+]
 # Dev-machine tooling only: the mock event server and contract validation. Never installed on the Pi.
 mock = [
     "websockets>=17",
@@ -70,6 +77,11 @@ warn_unreachable = true
 
 [[tool.mypy.overrides]]
 module = ["jsonschema.*", "openapi_spec_validator.*", "argon2.*"]
+ignore_missing_imports = true
+
+# The voice extra lives in its own venv (backend/.venv-voice): the dev venv type-checks atlas.voice without it.
+[[tool.mypy.overrides]]
+module = ["numpy", "numpy.*", "onnxruntime", "onnxruntime.*", "piper", "piper.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
