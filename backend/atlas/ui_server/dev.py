@@ -434,7 +434,12 @@ async def run(args: argparse.Namespace) -> int:
                 requestset.add_extra(directory, tuple(sorted(missing)))
                 p.set_watchlist(p.watchlist.with_extra(tuple(sorted(missing))))
 
-    portfolio = PortfolioService(Vault(vault_path(directory)), publish_market, on_holdings=on_holdings)
+    async def publish_figures(figures: dict[str, Any] | None) -> None:  # = core.sock portfolio.figures
+        core.runtime.deps.portfolio.update(figures)
+
+    portfolio = PortfolioService(
+        Vault(vault_path(directory)), publish_market, on_holdings=on_holdings, publish_figures=publish_figures
+    )
     await portfolio.start()
     market_server = MarketServer(portfolio, SameUserPeer())
     await market_server.start(sock_dir / "market.sock")

@@ -47,7 +47,11 @@ It prints `Portfolio: locked; unlock it in the HUD's Portfolio panel.` In the HU
 
 - **Panel:** total value, day change, total gain (where Fidelity gave a cost basis), top movers with weights. The figures refresh with every market round (every 30 min while the market is open).
 - **Privacy mode:** the panel shows only the day change in %, never amounts.
-- **Ask:** "how's my portfolio today?" (typed or spoken) is answered on the spot from the figures, in **percentages only** (D23), and never goes to the model.
+- **Ask, quick:** "how's my portfolio?" / "how are my investments doing today?" (typed or spoken) is answered on the spot from the figures, in **percentages only** (D23), without the model.
+- **Ask, anything else:** "which holding is my biggest?", "did any of my stocks go down today?", "how is NVDA doing in my portfolio?" go to the model with the read-only `get_portfolio` tool. ATLAS computes every figure; the model only words them.
+  - **Dollar amounts appear only when your own words ask for one** ("how much", "worth", "value", "dollars", "balance"). That is decided in code from what you typed or said, so an email or web page can't turn amounts on, and the model can't either. Privacy mode still hides the reply on screens and in speech.
+  - Background (unattended) runs never get the tool, and there is no trading tool at all.
+  - The figures the tool uses are per symbol, never per account; they go from atlas-market to atlas-core's memory only (`portfolio.figures`), never to the HUD or to disk.
 - **Wrong passphrase:** after 5 wrong tries, unlocking is refused for 5 minutes (enforced in atlas-market, which holds the key).
 - The kiosk can't unlock (§4.5).
 

@@ -236,3 +236,42 @@ def panel(data: dict[str, Any], updated_at: int, stale_since: int | None = None)
     if stale_since is not None:
         payload["stale_since"] = stale_since
     return payload
+
+
+MAX_HOLDINGS: Final = 100
+
+
+def figures(portfolio: Portfolio, quotes: Mapping[str, RawQuote], now_ms: int) -> dict[str, Any]:
+    """What atlas-core's ``get_portfolio`` tool may answer from: the panel's summary plus one row per symbol,
+    aggregated across accounts (no account numbers, no descriptions), largest first. Cash is one ``CASH`` row.
+
+    Sent only to atlas-core (``portfolio.figures``), never to the HUD; computed here in Decimal like the panel.
+    """
+    summary = valuation(portfolio, quotes, now_ms)
+    total = Decimal(summary["total_value"])
+    rows: dict[str, dict[str, Any]] = {}
+    for account in portfolio.accounts:
+        for p in account.positions:
+            price, prev, _ = _price(p, quotes)
+            key = "CASH" if p.kind == "cash" else p.symbol
+            if not SYMBOL_RE.fullmatch(key):
+                continue
+            r = rows.setdefault(key, {"kind": p.kind, "value": Decimal(0), "change": Decimal(0), "basis": Decimal(0)})
+            r["value"] += p.quantity * price
+            r["change"] += p.quantity * (price - prev)
+            r["has_basis"] = r.get("has_basis", True) and p.cost_basis is not None and p.kind != "cash"
+            r["basis"] += p.cost_basis or Decimal(0)
+    holdings = []
+    for sym, r in sorted(rows.items(), key=lambda kv: (-kv[1]["value"], kv[0]))[:MAX_HOLDINGS]:
+        holdings.append(
+            {
+                "symbol": sym,
+                "kind": r["kind"],
+                "value": money(r["value"]),
+                "weight_pct": pct(r["value"], total, (0.0, 100.0)),
+                "day_change_pct": pct(r["change"], r["value"] - r["change"]),
+                "gain_pct": pct(r["value"] - r["basis"], r["basis"]) if r["has_basis"] and r["basis"] > 0 else None,
+            }
+        )
+    keep = ("total_value", "day_change", "day_change_pct", "total_gain", "total_gain_pct", "nav_as_of")
+    return {"as_of": now_ms, "summary": {k: summary[k] for k in keep if k in summary}, "holdings": holdings}

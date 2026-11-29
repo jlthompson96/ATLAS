@@ -1,5 +1,5 @@
 """Planner tools (PLAN.md §2.9): ``read_index``, ``search_memory``, ``queue_research``,
-``propose_action``, ``ask_reader``, plus the Phase 1 read-only ``get_time``.
+``propose_action``, ``ask_reader``, plus the read-only ``get_time`` and ``get_portfolio``.
 
 None of these acts on the outside world. Each tool has a fixed tag (``atlas.policy.types.ToolTag``)
 that the registry and the policy engine key off, a closed argument schema, and returns a
@@ -25,9 +25,10 @@ from typing import Any, ClassVar, Final
 from atlas.core.auditing import AuditSink, DataRef, tool_call_record
 from atlas.core.index import ItemIndex
 from atlas.core.pending import PROPOSE_ARGS, ActionProposer, Draft, DraftError, EventSink, draft_payload
+from atlas.core.portfolio_figures import PortfolioFigures, wants_amounts
 from atlas.core.prompt import AtlasText, PromptPart, TrustedText, gen, t
 from atlas.core.reader import QuarantinedReader, ReaderRefused, ReaderTask
-from atlas.core.schema import Bool, Enum, Int, Obj, PlainText, Ref, collect_refs
+from atlas.core.schema import Bool, Enum, Int, Obj, PlainText, Ref, Str, collect_refs
 from atlas.core.taint import (
     EMPTY_PROVENANCE,
     Provenance,
@@ -67,6 +68,7 @@ class RequestCtx:
     deadline: float  # absolute time.monotonic()
     audit: AuditSink
     influence: Provenance = EMPTY_PROVENANCE
+    request_text: str = ""  # the owner's own words for this request (get_portfolio: amounts only when asked, D23)
     calls: Counter[str] = field(default_factory=Counter)
     proposals: int = 0
     tokens: int = 0
@@ -179,6 +181,98 @@ class GetTime(Tool):
                 utc=utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
             )
         )
+
+
+def _p(value: float) -> str:
+    return f"{value:+.2f}"
+
+
+class GetPortfolio(Tool):
+    """Read-only portfolio figures computed by atlas-market (PLAN.md §2.16). Interactive context only.
+
+    The model only phrases these numbers; it never computes them. Dollar amounts are included only when the
+    owner's own request asks for one (``wants_amounts``, D23): percentages otherwise. No account numbers exist here.
+    """
+
+    name = "get_portfolio"
+    tag = ToolTag.READ
+    description = (
+        "The owner's investment portfolio, read-only: view 'summary' (today's change and overall gain), 'holdings' "
+        "(each holding's weight, today's change and overall gain) or 'symbol' (one holding; pass symbol). "
+        "Figures are computed by ATLAS; repeat them, never recompute. Dollar amounts appear only if the owner "
+        "asked for them. Use this for any question about the owner's portfolio, investments, holdings or stocks."
+    )
+    args = Obj(
+        {
+            "view": Enum(("summary", "holdings", "symbol")),
+            "symbol": Str(12, 1, pattern=r"[A-Z0-9.^-]{1,12}", description="ticker for view 'symbol', e.g. NVDA"),
+        },
+        required=frozenset({"view"}),
+    )
+    MAX_LINES: ClassVar[int] = 25
+
+    def __init__(self, figures: PortfolioFigures) -> None:
+        self._figures = figures
+
+    async def run(self, args: Mapping[str, Any], prepared: Prepared, decision: Decision, rc: RequestCtx) -> ToolOutput:
+        fig = self._figures.latest
+        if fig is None:
+            return text_output(t("portfolio: locked or not set up; the owner unlocks it in the HUD's Portfolio panel"))
+        amounts = wants_amounts(rc.request_text)
+        s = fig["summary"]
+        when, day, n = _iso(fig["as_of"]), _p(s["day_change_pct"]), len(fig["holdings"])
+        head = (
+            gen(
+                "portfolio as of {when}: today {day}%, overall {gain}%, {n} holdings",
+                when=when,
+                day=day,
+                gain=_p(s["total_gain_pct"]),
+                n=n,
+            )
+            if "total_gain_pct" in s
+            else gen("portfolio as of {when}: today {day}%, overall unknown, {n} holdings", when=when, day=day, n=n)
+        )
+        lines: list[tuple[PromptPart, ...]] = [(head,)]
+        if amounts:
+            lines.append(
+                (
+                    gen(
+                        "amounts (USD): total {total}, today {day}, overall {gain}",
+                        total=s["total_value"],
+                        day=s["day_change"],
+                        gain=s.get("total_gain", "unknown"),
+                    ),
+                )
+            )
+        if "nav_as_of" in s:
+            lines.append((gen("mutual funds are valued at their NAV as of {d}", d=s["nav_as_of"]),))
+        rows = fig["holdings"]
+        if args["view"] == "symbol":
+            sym = args.get("symbol")
+            if not sym:
+                raise ToolError("INVALID_ARGS", "view 'symbol' needs symbol")
+            rows = [r for r in rows if r["symbol"] == sym]
+            if not rows:
+                lines.append((gen("{sym}: not held", sym=sym),))
+        if args["view"] in ("holdings", "symbol"):
+            for r in rows[: self.MAX_LINES]:
+                vals = {
+                    "sym": r["symbol"],
+                    "kind": r["kind"],
+                    "w": f"{r['weight_pct']:.2f}",
+                    "d": _p(r["day_change_pct"]),
+                }
+                line = (
+                    gen("{sym} ({kind}): weight {w}%, today {d}%, overall {g}%", g=_p(r["gain_pct"]), **vals)
+                    if r["gain_pct"] is not None
+                    else gen("{sym} ({kind}): weight {w}%, today {d}%, overall unknown", **vals)
+                )
+                lines.append((line, gen(", value {v} USD", v=r["value"])) if amounts else (line,))
+            if len(rows) > self.MAX_LINES:
+                lines.append((gen("and {n} smaller holdings", n=len(rows) - self.MAX_LINES),))
+        if not amounts:
+            lines.append((t("dollar amounts left out: the owner didn't ask for one; answer in percentages"),))
+        return ToolOutput(tuple(lines))
 
 
 _SOURCE_PREFIX: Final = {
@@ -447,7 +541,8 @@ class ToolDeps:
     reader: QuarantinedReader
     allowlists: Allowlists = field(default_factory=Allowlists)
     channel_labels: Mapping[str, str] = field(default_factory=dict)
+    portfolio: PortfolioFigures = field(default_factory=PortfolioFigures)
 
 
 def all_tool_types() -> Sequence[type[Tool]]:
-    return (GetTime, ReadIndex, SearchMemory, AskReader, QueueResearch, ProposeAction)
+    return (GetTime, GetPortfolio, ReadIndex, SearchMemory, AskReader, QueueResearch, ProposeAction)

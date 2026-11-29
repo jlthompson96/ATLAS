@@ -37,6 +37,8 @@ Operations for atlas-market::
 
     panel.publish    {payload}   the same, for ``markets`` (personal) and ``portfolio`` (secret: atlas-ui redacts it
                                  per device in privacy mode; the passphrase never comes this way, see market.sock)
+    portfolio.figures {figures}  per-holding figures for the ``get_portfolio`` tool, or null when locked. Kept in
+                                 atlas-core's memory only, never sent to the HUD (``atlas.core.portfolio_figures``)
 
 ``decide`` is forwarded to ``ApprovalService``, which enforces the approval rules itself (device policy,
 step-up token, hash, expiry, replay), so a confused or compromised atlas-ui cannot widen what a kiosk or
@@ -65,6 +67,7 @@ from atlas.core.approvals import ApprovalService, DeviceDirectory, ExecutorLink,
 from atlas.core.orchestrator import Orchestrator, Phase
 from atlas.core.pending import PendingActionStore
 from atlas.core.portfolio_answer import portfolio_answer
+from atlas.core.portfolio_figures import FiguresRefused
 from atlas.core.prompt import PromptPart, TrustedText
 from atlas.core.taint import VariableStore
 from atlas.policy.types import DecisionChannel
@@ -104,7 +107,7 @@ PEER_OPS: Final[dict[str, frozenset[str]]] = {
     "atlas-google": frozenset({"ping"}),
     "atlas-discord": frozenset({"ping"}),
     "atlas-panels": frozenset({"ping", "panel.publish"}),
-    "atlas-market": frozenset({"ping", "panel.publish"}),
+    "atlas-market": frozenset({"ping", "panel.publish", "portfolio.figures"}),
     "atlas-research": frozenset({"ping"}),
     "atlas-fallback": frozenset({"ping"}),
 }
@@ -465,6 +468,13 @@ class ControlServer:
 
     async def _op_panel_publish(self, peer: str, req: Json) -> Json:
         await self._hub.emit("panel.update", check_panel_update(peer, req.get("payload")))
+        return {"ok": True}
+
+    async def _op_portfolio_figures(self, req: Json) -> Json:
+        try:
+            self._orchestrator.deps.portfolio.update(req.get("figures"))
+        except FiguresRefused:
+            raise _Refuse("INVALID_MESSAGE") from None
         return {"ok": True}
 
     async def _op_device_announce(self, req: Json) -> Json:
