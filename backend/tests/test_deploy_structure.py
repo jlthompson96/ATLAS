@@ -427,6 +427,7 @@ def test_socket_units_match_services_md() -> None:
         "/run/atlas/egress-research.sock",
         "/run/atlas/fallback.sock",
         "/run/atlas/voice.sock",
+        "/run/atlas/market.sock",
     }
     files = {p.stem: Unit(p) for p in SYSTEMD.glob("*.socket")}
     assert len(files) == len(sockets)
