@@ -356,7 +356,7 @@ def test_market_socket_round_trip_and_peer_check(caplog: pytest.LogCaptureFixtur
 
 
 def test_holdings_are_requested_but_never_shown() -> None:
-    wl = Watchlist.with_indices(["AMD"]).with_hidden(("EXMPL", "TEST"))
+    wl = Watchlist.with_indices(["AMD"]).with_extra(("EXMPL", "TEST"))
     assert {"EXMPL", "TEST"} <= set(wl.requested)
     assert [e.symbol for e in wl.display] == ["SPY", "QQQ", "DIA", "AMD"]
 
@@ -385,7 +385,8 @@ def test_cli_init_import_and_hidden_symbols(
     assert cli.main(["import", str(FIXTURE), "--dir", str(tmp_path)]) == 0
     out = capsys.readouterr().out
     assert "X00000001" not in out and "…0001" in out
-    assert json.loads((tmp_path / "market.json").read_text())["hidden"] == ["EXMPL", "TEST"]
+    doc = json.loads((tmp_path / "market.json").read_text())
+    assert set(doc) == {"symbols", "extra"} and {"EXMPL", "TEST"} <= set(doc["extra"])  # unlabelled, among decoys
     assert len(Portfolio.from_json(Vault(tmp_path / "portfolio.atlas").unlock(PASS)).accounts) == 2
 
 
@@ -415,3 +416,170 @@ def test_session_forwards_unlock_and_never_logs_the_passphrase(caplog: pytest.Lo
     with caplog.at_level(logging.DEBUG):
         asyncio.run(go())
     assert PASS not in caplog.text
+
+
+# --- review findings (2026-11-29), each pinned ---------------------------------------------------------------
+
+
+def _edge_portfolio() -> Portfolio:
+    """A cost basis of $0.10 next to an unknown one: the near-zero basis made total_gain_pct ~ 25 million %."""
+    return Portfolio(
+        (
+            Account(
+                "X00000003",
+                "FAKE",
+                (
+                    Position("EXMPL", "", "equity", Decimal(250), Decimal(100), Decimal("0.10")),
+                    Position("TEST", "", "equity", Decimal(1), Decimal(100), None),
+                ),
+            ),
+        )
+    )
+
+
+def test_b1_percentages_are_clamped_and_the_panel_stays_valid() -> None:
+    data = valuation(_edge_portfolio(), {"EXMPL": _q("100.00", -150.0)}, NOW)  # also S2: -150% from a provider
+    assert data["total_gain_pct"] == 100000.0
+    CONTRACT.validate("server", {"v": 1, "type": "panel.update", "seq": 0, "ts": NOW, "payload": panel(data, NOW)})
+
+
+def test_b1_a_rejected_frame_is_logged_without_its_values(caplog: pytest.LogCaptureFixture) -> None:
+    from tests.test_ui_session import Rig as SessionRig
+
+    async def go() -> None:
+        s = SessionRig()
+        await s.session.snapshot()
+        bad = panel({**valuation(fake_portfolio(), {}, NOW), "total_gain_pct": 9e9}, NOW)  # out of range
+        await s.session.emit("panel.update", bad)
+
+    with caplog.at_level(logging.DEBUG):
+        asyncio.run(go())
+    assert "dropped outgoing panel.update" in caplog.text
+    for amount in ("3125.00", "1000.00", "1025.00", "9000000000"):
+        assert amount not in caplog.text
+
+
+def test_s1_kdf_costs_are_capped() -> None:
+    for params in (KdfParams(t=5), KdfParams(m=512 * 1024), KdfParams(p=8)):
+        with pytest.raises(VaultError, match="out of range"):
+            params.check()
+    KdfParams().check()
+
+
+def test_s2_absurd_values_are_refused_at_import_and_on_load() -> None:
+    csv_text = FIXTURE.read_text(encoding="utf-8-sig").replace(",10,$100.00,", ",1e30,$100.00,")
+    result = parse_positions(csv_text.encode())
+    assert ("EXMPL", "a value is out of range") in result.skipped
+    doc = fake_portfolio().to_json()
+    doc["accounts"][0]["positions"][1]["quantity"] = "1e30"
+    with pytest.raises(ValueError):
+        Portfolio.from_json(doc)
+
+
+def test_s2_a_failing_portfolio_never_stops_the_market_round() -> None:
+    from atlas.integrations.market.poller import MarketPoller
+    from atlas.integrations.market.requestset import DECOY_POOL
+
+    published: list[dict[str, Any]] = []
+
+    async def publish(p: dict[str, Any]) -> None:
+        published.append(p)
+
+    async def fetch(symbols: tuple[str, ...]) -> bytes:
+        quote = {"close": "10.0", "percent_change": "1.0", "last_quote_at": 1795900000}
+        return json.dumps({s: quote for s in symbols}).encode()
+
+    async def broken(quotes: Any, now: int) -> None:
+        raise ArithmeticError("boom")
+
+    async def no_sleep(_s: float) -> None: ...
+
+    wl = Watchlist.with_indices(["AMD"], DECOY_POOL[:26])
+    poller = MarketPoller(wl, fetch, publish, on_quotes=broken, sleep=no_sleep, clock=lambda: NOW)
+    assert asyncio.run(poller.round()) is True and published
+
+
+def test_n2_a_failed_second_unlock_leaves_the_first_alone(tmp_path: Path) -> None:
+    async def go() -> None:
+        svc, published, _, _ = make_service(tmp_path)
+        assert await svc.unlock(PASS) is None
+        assert await svc.unlock("wrong passphrase") == "BAD_PASSPHRASE"
+        assert await svc.unlock("\ud800 lone surrogate") == "NOT_AVAILABLE"
+        assert svc.unlocked and svc._vault.unlocked
+        await svc.publish(NOW + 5)
+        assert published[-1]["data"]["locked"] is False
+
+    asyncio.run(go())
+
+
+def test_n3_one_failure_after_a_lockout_locks_again(tmp_path: Path) -> None:
+    async def go() -> None:
+        svc, _, _, clock = make_service(tmp_path)
+        for _ in range(5):
+            await svc.unlock("wrong passphrase")
+        clock.t += 301
+        assert await svc.unlock("wrong passphrase") == "BAD_PASSPHRASE"
+        assert await svc.unlock(PASS) == "RATE_LIMITED"
+
+    asyncio.run(go())
+
+
+def test_n4_long_non_ascii_passphrases_work_over_the_socket(tmp_path: Path) -> None:
+    async def go() -> None:
+        base = Path(tempfile.mkdtemp(prefix="atlas-m-", dir="/tmp"))
+        long_pass = "é" * 1000
+        Vault(base / "portfolio.atlas", params=FAST).create(long_pass, fake_portfolio().to_json())
+        svc, _, _, _ = make_service(base, with_file=False)
+        server = MarketServer(svc, SameUserPeer())
+        await server.start(base / "market.sock")
+        try:
+            assert await MarketClient(base / "market.sock").unlock(long_pass) is None
+        finally:
+            await server.stop()
+            shutil.rmtree(base, ignore_errors=True)
+
+    asyncio.run(go())
+
+
+def test_n10_privacy_redaction_of_a_real_valuation_has_no_amounts() -> None:
+    from atlas.ui_server.privacy import filter_outgoing
+
+    full = panel(valuation(fake_portfolio(), {"EXMPL": _q("110.00", 10.0, "100.00")}, NOW), NOW)
+    redacted = filter_outgoing("panel.update", full, True, NOW)
+    assert redacted is not None and redacted["data"] == {
+        "locked": False,
+        "day_change_pct": full["data"]["day_change_pct"],
+    }
+    CONTRACT.validate("server", {"v": 1, "type": "panel.update", "seq": 0, "ts": NOW, "payload": redacted})
+
+
+def test_n10_the_spoken_answer_carries_no_amount_from_the_panel() -> None:
+    unlocked = panel(valuation(fake_portfolio(), {"EXMPL": _q("110.00", 10.0, "100.00")}, NOW), NOW)
+    reply = portfolio_answer("How are my investments?", unlocked) or ""
+    data = unlocked["data"]
+    amounts = [data["total_value"], data["day_change"], data.get("total_gain", "x")]
+    amounts += [m["value"] for m in data["top_movers"]]
+    assert "EXMPL up 10.00%" in reply
+    for amount in amounts:
+        assert amount not in reply and amount.split(".")[0] not in reply.split()
+
+
+def test_n10_holdings_never_reach_the_markets_panel() -> None:
+    from atlas.integrations.market.poller import MarketPoller
+    from atlas.integrations.market.requestset import DECOY_POOL
+
+    published: list[dict[str, Any]] = []
+
+    async def publish(p: dict[str, Any]) -> None:
+        published.append(p)
+
+    async def fetch(symbols: tuple[str, ...]) -> bytes:
+        quote = {"close": "10.0", "percent_change": "1.0", "last_quote_at": 1795900000}
+        return json.dumps({s: quote for s in symbols}).encode()
+
+    async def no_sleep(_s: float) -> None: ...
+
+    wl = Watchlist.with_indices(["AMD"], (*DECOY_POOL[:26], "EXMPL", "TEST"))
+    asyncio.run(MarketPoller(wl, fetch, publish, sleep=no_sleep, clock=lambda: NOW).round())
+    shown = [q["symbol"] for q in published[-1]["data"]["quotes"]]
+    assert shown == ["SPY", "QQQ", "DIA", "AMD"]

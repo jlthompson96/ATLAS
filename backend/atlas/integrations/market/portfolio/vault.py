@@ -9,13 +9,15 @@ Format (one JSON object, UTF-8)::
 * The key is Argon2id(passphrase, salt) with the parameters in ``kdf``; 32 bytes; held in RAM only.
 * AES-256-GCM with a fresh random 96-bit nonce for every write. The associated data is the canonical JSON of
   ``{"format", "v", "kdf"}``, so the header can't be altered (e.g. weaker KDF parameters) without failing the tag.
-* KDF parameters are bounds-checked **before** deriving, so a tampered file can't make an unlock take minutes or
-  gigabytes.
+* KDF parameters are bounds-checked **before** deriving (t <= 4, m <= 256 MiB, p <= 4), so a tampered file can make
+  an unlock cost at most about a second and 256 MiB (review S1).
 * Writes are atomic (temporary file, fsync, rename) and 0600.
 * Nothing here logs; the passphrase and key never appear in an exception message.
 
-``lock()`` overwrites the key buffer. Python may still hold copies of the passphrase ``str`` until garbage
-collection; the defence that matters is that neither is ever written to disk or a log.
+``lock()`` overwrites the key buffer this class holds. That is best effort: the ``bytes`` Argon2 returns, the
+``bytes(key)`` copies handed to AESGCM (which keeps its own), and the passphrase ``str`` stay in the heap until
+garbage collection, and Python can't wipe them. The defence that matters is that none of them is ever written to
+disk, a log, or a message (review N1).
 """
 
 from __future__ import annotations
@@ -53,7 +55,7 @@ class KdfParams:
     p: int = 4
 
     def check(self) -> None:
-        if not (1 <= self.t <= 10 and 8 * 1024 <= self.m <= 1024 * 1024 and 1 <= self.p <= 8):
+        if not (1 <= self.t <= 4 and 8 * 1024 <= self.m <= 256 * 1024 and 1 <= self.p <= 4):
             raise VaultError("the portfolio file's key parameters are out of range")
 
 

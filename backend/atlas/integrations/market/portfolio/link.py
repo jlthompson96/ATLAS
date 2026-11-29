@@ -26,7 +26,8 @@ class MarketClient:
         except (OSError, TimeoutError):
             return "NOT_AVAILABLE"
         try:
-            writer.write(json.dumps({"op": "portfolio.unlock", "passphrase": passphrase}).encode() + b"\n")
+            req = {"op": "portfolio.unlock", "passphrase": passphrase}
+            writer.write(json.dumps(req, ensure_ascii=False).encode("utf-8") + b"\n")  # review N4
             await writer.drain()
             line = await asyncio.wait_for(reader.readline(), CALL_TIMEOUT_S)
             reply = json.loads(line)
@@ -37,6 +38,4 @@ class MarketClient:
         if isinstance(reply, dict) and reply.get("ok") is True:
             return None
         code = reply.get("code") if isinstance(reply, dict) else None
-        return (
-            code if code in ("BAD_PASSPHRASE", "RATE_LIMITED", "NOT_AVAILABLE", "INVALID_MESSAGE") else "NOT_AVAILABLE"
-        )
+        return code if isinstance(code, str) and code in CODES else "NOT_AVAILABLE"

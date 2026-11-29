@@ -31,31 +31,7 @@ MAX_DISPLAY: Final = 40  # events.v1 allows 60 quotes; this leaves room in the c
 #: ETFs standing in for the indices (the free tier's index coverage is unverified, §2.16). Labelled as proxies.
 INDEX_PROXIES: Final[tuple[tuple[str, str], ...]] = (("SPY", "S&P 500"), ("QQQ", "Nasdaq 100"), ("DIA", "Dow Jones"))
 #: D22: large-cap decoys requested every round with everything else, never displayed.
-#: About 20 broad, well-known names (D22), so the provider can't tell your symbols from the cover. Keep it that way:
-#: never a symbol you hold or follow (a decoy you care about reveals instead of hides), and preferably not one on
-#: your watchlist either (an overlap is requested once and adds no cover).
-DECOYS: Final[tuple[str, ...]] = (
-    "AMZN",
-    "GOOGL",
-    "META",
-    "TSLA",
-    "AVGO",
-    "ORCL",
-    "NFLX",
-    "JPM",
-    "BAC",
-    "V",
-    "MA",
-    "WMT",
-    "COST",
-    "HD",
-    "XOM",
-    "UNH",
-    "JNJ",
-    "PG",
-    "KO",
-    "PEP",
-)
+# Decoys are per install (atlas.integrations.market.requestset, D22): no fixed list lives in this public repo.
 
 
 class QuoteError(ValueError):
@@ -80,13 +56,13 @@ class Entry:
 
 @dataclass(frozen=True)
 class Watchlist:
-    """What the HUD shows (``display``, in order) and what is requested (``requested``: display, decoys and
-    ``hidden``). ``hidden`` is the portfolio's stocks and ETFs: requested every poll like the rest, so the provider
-    can't tell them from the cover (D22), and never shown in the Markets panel."""
+    """What the HUD shows (``display``, in order) and what is requested (``requested``: display plus ``extra``).
+
+    ``extra`` is this install's decoys and your holdings in one unlabelled list (``requestset``, D22): requested
+    every poll, never shown in the Markets panel."""
 
     display: tuple[Entry, ...]
-    decoys: tuple[str, ...] = DECOYS
-    hidden: tuple[str, ...] = ()
+    extra: tuple[str, ...] = ()
     requested: tuple[str, ...] = field(init=False)
 
     def __post_init__(self) -> None:
@@ -97,16 +73,17 @@ class Watchlist:
         symbols = [e.symbol for e in self.display]
         if len(set(symbols)) != len(symbols):
             raise ValueError("a symbol is listed twice")
-        for extra in (*self.decoys, *self.hidden):
-            if not SYMBOL_RE.fullmatch(extra):
-                raise ValueError(f"not a ticker symbol: {extra!r}")
-        object.__setattr__(self, "requested", tuple(sorted(set(symbols) | set(self.decoys) | set(self.hidden))))
+        for sym in self.extra:
+            if not SYMBOL_RE.fullmatch(sym):
+                raise ValueError(f"not a ticker symbol: {sym!r}")
+        object.__setattr__(self, "requested", tuple(sorted(set(symbols) | set(self.extra))))
 
-    def with_hidden(self, symbols: tuple[str, ...]) -> Watchlist:
-        return Watchlist(self.display, self.decoys, tuple(sorted(set(symbols))))
+    def with_extra(self, symbols: tuple[str, ...]) -> Watchlist:
+        """The same display, with ``symbols`` added to ``extra``."""
+        return Watchlist(self.display, tuple(sorted(set(self.extra) | set(symbols))))
 
     @classmethod
-    def with_indices(cls, symbols: list[str], decoys: tuple[str, ...] = DECOYS) -> Watchlist:
+    def with_indices(cls, symbols: list[str], extra: tuple[str, ...] = ()) -> Watchlist:
         """The index proxies first, then ``symbols`` (upper-cased; an index already listed isn't repeated)."""
         entries = [Entry(sym, proxy_for=name) for sym, name in INDEX_PROXIES]
         seen = {e.symbol for e in entries}
@@ -115,7 +92,7 @@ class Watchlist:
             if sym and sym not in seen:
                 entries.append(Entry(sym))
                 seen.add(sym)
-        return cls(tuple(entries), decoys)
+        return cls(tuple(entries), extra)
 
 
 def quote_url(symbols: tuple[str, ...]) -> str:

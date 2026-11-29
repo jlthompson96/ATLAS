@@ -9,28 +9,32 @@
 The CSV is read where it is and never copied; only the encrypted portfolio file is written. Passphrases are read
 from the terminal (``getpass``), never from arguments or the environment.
 
-``import`` also adds the stocks and ETFs you hold to the market request list (``market.json``, ``hidden``) so the
-provider sees them in every poll alongside the decoys (D22). Symbols only, never quantities; they are never
-removed automatically, so selling something doesn't change what is requested.
+``import`` also adds the stocks and ETFs you hold to the market request set (``market.json``, ``extra``), mixed
+with this install's randomly drawn decoys in one unlabelled list (``atlas.integrations.market.requestset``, D22).
+Symbols only, never quantities; they are never removed, so selling something doesn't change what is requested.
+
+On the Pi (review S3): run it as the service user (``sudo -u atlas-market ...``) so the files stay readable by
+atlas-market, and put the CSV on tmpfs (``/run/user/...`` or ``/dev/shm``), never on the card: the raw export is
+unencrypted. The command refuses the first and warns about the second.
 """
 
 from __future__ import annotations
 
 import argparse
 import getpass
-import json
 import os
 import sys
 import time
 from datetime import date
 from pathlib import Path
 
+from atlas.integrations.market import requestset
 from atlas.integrations.market.portfolio.fidelity import ImportError_, changes, parse_positions
 from atlas.integrations.market.portfolio.model import Portfolio, mask, valuation
 from atlas.integrations.market.portfolio.vault import MIN_PASSPHRASE, BadPassphrase, Vault, VaultError
 
 VAULT_FILE = "portfolio.atlas"
-MARKET_FILE = "market.json"
+TMPFS_PREFIXES = ("/run/", "/dev/shm/")  # noqa: S108 - a path check, nothing is written there
 
 
 def vault_path(directory: Path) -> Path:
@@ -51,22 +55,16 @@ def _unlock(vault: Vault) -> Portfolio:
         raise SystemExit("Wrong passphrase.") from None
 
 
-def add_hidden(directory: Path, symbols: tuple[str, ...]) -> int:
-    """Union ``symbols`` into ``market.json``'s ``hidden`` list. Returns how many were new."""
-    path = directory / MARKET_FILE
-    try:
-        doc = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(doc, dict):
-            doc = {}
-    except (FileNotFoundError, ValueError):
-        doc = {}
-    old = {str(s) for s in doc.get("hidden", [])}
-    doc["hidden"] = sorted(old | set(symbols))
-    directory.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(doc, f)
-    return len(set(symbols) - old)
+def _owner_check(directory: Path) -> None:
+    """The state directory must belong to whoever runs this (the service user on the Pi): a file created by root
+    would be unreadable to atlas-market, and the HUD would say there's no portfolio."""
+    if directory.exists() and directory.stat().st_uid != os.geteuid():
+        raise SystemExit(f"{directory} belongs to another user; run this as that user (sudo -u atlas-market ...).")
+
+
+def _tmpfs_warning(csv: Path) -> None:
+    if sys.platform.startswith("linux") and not str(csv.resolve()).startswith(TMPFS_PREFIXES):
+        print("warning: the CSV isn't on tmpfs; delete it after the import (it's unencrypted).", file=sys.stderr)
 
 
 def _show(p: Portfolio) -> None:
@@ -86,6 +84,7 @@ def main(argv: list[str] | None = None) -> int:
             p.add_argument("csv", type=Path)
             p.add_argument("--dry-run", action="store_true", help="parse and show what would change; write nothing")
     args = ap.parse_args(argv)
+    _owner_check(args.dir)
     vault = Vault(vault_path(args.dir))
     try:
         if args.cmd == "init":
@@ -95,6 +94,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Created {vault.path}. Next: import a Fidelity Positions CSV.")
             return 0
         if args.cmd == "import":
+            _tmpfs_warning(args.csv)
             try:
                 result = parse_positions(
                     args.csv.read_bytes(), export_date=date.today().isoformat(), imported_at=int(time.time() * 1000)
@@ -114,8 +114,8 @@ def main(argv: list[str] | None = None) -> int:
                 print("Nothing changed.")
                 return 1
             vault.save(result.portfolio.to_json())
-            new = add_hidden(args.dir, result.portfolio.priced_symbols)
-            print(f"Saved. {new} new symbol(s) added to the market request list.")
+            new = requestset.add_extra(args.dir, result.portfolio.priced_symbols)
+            print(f"Saved. {new} new symbol(s) added to the market request set.")
             _show(result.portfolio)
             return 0
         if args.cmd == "show":

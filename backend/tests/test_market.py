@@ -15,10 +15,11 @@ from typing import Any
 import pytest
 
 from atlas.core.control import PEER_PANELS, PanelRefused, check_panel_update
+from atlas.integrations.market import requestset
 from atlas.integrations.market.calendar import EASTERN, covered, last_close_before, session_at
 from atlas.integrations.market.poller import PER_DAY, MarketPoller
+from atlas.integrations.market.requestset import DECOY_POOL, MAX_DECOYS, MIN_DECOYS, RequestSetError
 from atlas.integrations.market.twelvedata import (
-    DECOYS,
     HOST,
     INDEX_PROXIES,
     MAX_RESPONSE_BYTES,
@@ -84,13 +85,16 @@ def test_last_close_and_table_coverage() -> None:
 # --- watchlist and URL -------------------------------------------------------------------------------------
 
 
+#: A fixed stand-in for one install's decoys, so credit and chunk counts are deterministic here.
+EXTRA = DECOY_POOL[:26]
+
+
 def test_watchlist_shows_indices_then_the_users_symbols_and_requests_decoys_too() -> None:
-    wl = Watchlist.with_indices([" nvda", "SPY", "brk.b", ""])
+    wl = Watchlist.with_indices([" nvda", "SPY", "brk.b", ""], EXTRA)
     assert [e.symbol for e in wl.display] == ["SPY", "QQQ", "DIA", "NVDA", "BRK.B"]
     assert [e.proxy_for for e in wl.display[:3]] == [name for _, name in INDEX_PROXIES]
-    assert set(wl.requested) == {"SPY", "QQQ", "DIA", "NVDA", "BRK.B", *DECOYS}
+    assert set(wl.requested) == {"SPY", "QQQ", "DIA", "NVDA", "BRK.B", *EXTRA}
     assert list(wl.requested) == sorted(wl.requested)  # identical order every round (D22)
-    assert len(DECOYS) == 20
 
 
 @pytest.mark.parametrize("bad", [["nvda!"], ["A" * 13], ["X", "X"]])
@@ -256,7 +260,9 @@ def make(start: datetime, provider: Provider, **kw: Any) -> tuple[MarketPoller, 
     async def publish(payload: Json) -> None:
         published.append(payload)
 
-    poller = MarketPoller(Watchlist.with_indices(["AMD"]), provider, publish, clock=clock, sleep=clock.sleep, **kw)
+    poller = MarketPoller(
+        Watchlist.with_indices(["AMD"], EXTRA), provider, publish, clock=clock, sleep=clock.sleep, **kw
+    )
     return poller, clock, published
 
 
@@ -265,7 +271,7 @@ def test_a_round_requests_everything_in_minute_spaced_chunks_and_shows_only_the_
     poller, clock, published = make(et(2026, 11, 30, 10), provider)
     start = clock.now
     assert asyncio.run(poller.round())
-    requested = Watchlist.with_indices(["AMD"]).requested
+    requested = Watchlist.with_indices(["AMD"], EXTRA).requested
     chunks = -(-len(requested) // 8)
     assert [s for chunk in provider.calls for s in chunk] == list(requested)
     assert all(len(chunk) <= 8 for chunk in provider.calls) and len(provider.calls) == chunks >= 3
@@ -301,9 +307,9 @@ def test_nothing_is_published_before_the_first_success() -> None:
 def test_the_daily_budget_is_enforced_in_code() -> None:
     provider = Provider()
     poller, _, published = make(et(2026, 11, 30, 10), provider, per_day=30)
-    assert asyncio.run(poller.round())  # 24 credits
+    assert asyncio.run(poller.round())  # 30 credits
     calls = len(provider.calls)
-    assert not asyncio.run(poller.round())  # would reach 48
+    assert not asyncio.run(poller.round())  # would reach 60
     assert len(provider.calls) == calls
     assert published[-1].get("stale_since") is not None
 
@@ -391,16 +397,66 @@ def test_dev_key_file_rules(tmp_path: Path) -> None:
 
 
 def test_a_displayed_symbol_that_is_also_a_decoy_is_requested_once() -> None:
-    wl = Watchlist.with_indices([DECOYS[0]])
-    assert wl.requested.count(DECOYS[0]) == 1 and len(wl.requested) == 23
+    wl = Watchlist.with_indices([EXTRA[0]], EXTRA)
+    assert wl.requested.count(EXTRA[0]) == 1 and len(wl.requested) == 29
 
 
-def test_dev_watchlist_keeps_the_hidden_holdings(tmp_path: Path) -> None:
+def test_each_install_draws_its_own_decoys_once_and_keeps_them(tmp_path: Path) -> None:
+    import random
+
+    shown, extra = requestset.load(tmp_path, rng=random.Random(1))  # noqa: S311 - seeded on purpose (tests)
+    assert shown == [] and MIN_DECOYS <= len(extra) <= MAX_DECOYS and set(extra) <= set(DECOY_POOL)
+    assert requestset.load(tmp_path) == (shown, extra)  # fixed per install (D22)
+    other = requestset.load(tmp_path / "other", rng=random.Random(2))[1]  # noqa: S311
+    assert other != extra
+    assert (tmp_path / "market.json").stat().st_mode & 0o777 == 0o600
+
+
+def test_holdings_join_the_unlabelled_extra_list_and_never_leave(tmp_path: Path) -> None:
+    _, extra = requestset.load(tmp_path)
+    assert requestset.add_extra(tmp_path, ("EXMPL", "TEST")) == 2
+    assert requestset.add_extra(tmp_path, ("EXMPL",)) == 0
+    doc = json.loads((tmp_path / "market.json").read_text())
+    assert set(doc) == {"symbols", "extra"}  # nothing on disk says which are holdings
+    assert set(doc["extra"]) == set(extra) | {"EXMPL", "TEST"} and doc["extra"] == sorted(doc["extra"])
+    with pytest.raises(RequestSetError):
+        requestset.add_extra(tmp_path, ("not a symbol",))
+
+
+def test_an_unreadable_request_set_is_an_error_never_a_silent_reset(tmp_path: Path) -> None:
+    (tmp_path / "market.json").write_text("{broken")
+    with pytest.raises(RequestSetError):
+        requestset.load(tmp_path)
+    (tmp_path / "market.json").write_text('{"symbols": [], "extra": ["ok", 5]}')
+    with pytest.raises(RequestSetError):
+        requestset.load(tmp_path)
+
+
+def test_a_pre_release_hidden_list_is_folded_in_unlabelled(tmp_path: Path) -> None:
     (tmp_path / "market.json").write_text('{"symbols": ["AMD"], "hidden": ["EXMPL"]}')
+    shown, extra = requestset.load(tmp_path)
+    assert shown == ["AMD"] and "EXMPL" in extra
+    assert set(json.loads((tmp_path / "market.json").read_text())) == {"symbols", "extra"}
+
+
+def test_the_poller_refuses_to_run_without_cover() -> None:
+    async def publish(payload: Json) -> None: ...
+
+    with pytest.raises(ValueError, match="decoys"):
+        MarketPoller(Watchlist.with_indices(["AMD"]), Provider(), publish)
+    with pytest.raises(ValueError, match="decoys"):  # extras that are all on display add no cover
+        MarketPoller(Watchlist.with_indices(list(EXTRA[:3]), EXTRA[:3]), Provider(), publish)
+
+
+def test_the_decoy_pool_is_valid_and_broad() -> None:
+    assert len(DECOY_POOL) >= 300 and len(set(DECOY_POOL)) == len(DECOY_POOL)
+    Watchlist.with_indices([], DECOY_POOL)  # every one a valid symbol
+
+
+def test_dev_watchlist_keeps_this_installs_extra(tmp_path: Path) -> None:
     wl = market_watchlist(tmp_path, None)
-    assert "EXMPL" in wl.requested and "EXMPL" not in [e.symbol for e in wl.display]
-    market_watchlist(tmp_path, "nvda")  # changing the shown symbols keeps the hidden ones
-    assert json.loads((tmp_path / "market.json").read_text()) == {
-        "symbols": ["SPY", "QQQ", "DIA", "NVDA"],
-        "hidden": ["EXMPL"],
-    }
+    extra = wl.extra
+    assert len(extra) >= MIN_DECOYS
+    market_watchlist(tmp_path, "nvda")  # changing the shown symbols keeps the extra ones
+    doc = json.loads((tmp_path / "market.json").read_text())
+    assert doc == {"symbols": ["SPY", "QQQ", "DIA", "NVDA"], "extra": list(extra)}

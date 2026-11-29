@@ -31,7 +31,8 @@ In Fidelity: Accounts & Trade → Portfolio → Positions → Download (CSV). Th
 - `--dry-run` only parses and prints a summary. Use it first: the column names were written from Fidelity's usual export and haven't been checked against yours yet. If it says `missing column(s): …`, tell me **only the column names** it lists and the header line's names, never data.
 - The real import shows what changed (accounts masked as `…1234`) and asks before saving.
 - What's tracked: stocks and ETFs (live prices), mutual funds (at the NAV in the export, labelled "NAV as of"), and the money-market core position (`SPAXX**` etc., as cash). Options, bonds, CDs and anything else are listed as skipped.
-- The import also adds your stocks and ETFs to the market request list (`market.json`, `hidden`), so Twelve Data sees them inside the same fixed set as the 20 decoys on every poll (D22). They're never shown in the Markets panel. Symbols only, never amounts. They aren't removed when you sell, so the request set doesn't change in a way that reveals the sale.
+- The import also adds your stocks and ETFs to the market request set (`market.json`, `extra`). That one unlabelled list also holds this install's decoys: 25 to 40 symbols drawn at random, once, from a public pool of about 340 well-known names. Neither the card nor the public repository says which entries are decoys, so Twelve Data and anyone holding the card see one fixed set (D22). Your holdings are never shown in the Markets panel. Symbols only, never amounts. Nothing is removed when you sell, so the request set never changes in a way that reveals a sale.
+- Residual risk: a holding outside the pool (a small cap, say) can be singled out by subtracting the public pool. The pool is broad to keep that rare.
 
 ## Use it
 
@@ -58,7 +59,7 @@ It prints `Portfolio: locked; unlock it in the HUD's Portfolio panel.` In the HU
 | The key | In atlas-market's memory only; overwritten on lock |
 | The passphrase | HUD → atlas-ui (TLS) → `market.sock` → atlas-market. Never through atlas-core, never to the model, never logged (`x-atlas-sensitive`) |
 | The figures | Computed in `Decimal` in atlas-market; published as a `secret` panel that atlas-ui redacts per device |
-| The provider | Holdings hidden among 20 decoys and your watchlist, the same set every poll (D22) |
+| The provider | Holdings mixed into this install's random decoys in one unlabelled list, the same set every poll; the poller refuses to run without at least 25 (D22) |
 
 ## Not done yet
 
@@ -66,5 +67,6 @@ It prints `Portfolio: locked; unlock it in the HUD's Portfolio panel.` In the HU
 - Activity/history import (dividends, trades) and the transaction ledger; positions are a snapshot per import for now.
 - Importing from the HUD (drag and drop) needs an events.v1 proposal; the terminal is the path for now.
 - Threshold alerts ("a holding moves ±5%").
-- On the Pi: atlas-market as a service with its runtime lock, unit and `market.sock`.
+- On the Pi: atlas-market as a service with its runtime lock (a `market` extra: `cryptography`, `argon2-cffi`), unit and `market.sock`; `MemoryMax=` for the unit (Argon2id needs 64 MiB per unlock, more than §3.1's 100 MB budget allows with Python around it: settle the budget then).
+- On the Pi, run the CLI as the service user (`sudo -u atlas-market ...`; it refuses a state directory owned by someone else) and copy the CSV to tmpfs (`/run/user/...` or `/dev/shm`), never to the card (it warns otherwise).
 - Twelve Data's display terms for the free tier (D19) are still to confirm.

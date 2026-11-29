@@ -130,7 +130,7 @@ class Session:
         except ContractViolation as exc:
             self.seq.next_seq, self.checker.last_seq = saved_seq, saved_last
             self.checker.state, self.checker.wake_stage_index = saved_state, saved_stage
-            self._drop(type_, str(exc)[:200])
+            self._drop(type_, exc.safe[:200])  # never str(exc): schema messages quote values (review B1)
             return False
         self.frames_sent += 1
         await self._send(json.dumps(frame, separators=(",", ":")))
@@ -296,7 +296,7 @@ class Session:
         if code is None:
             await self._result(seq, True)
         elif code == "NOT_AVAILABLE":
-            await self._result(seq, False, code, "No portfolio yet: import a Fidelity export first")
+            await self._result(seq, False, code, "The portfolio can't be unlocked right now")
         elif code == "RATE_LIMITED":
             await self._result(seq, False, code, "Too many attempts; try again in a few minutes")
         else:

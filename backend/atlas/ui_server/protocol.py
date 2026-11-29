@@ -43,7 +43,15 @@ def now_ms() -> int:
 
 
 class ContractViolation(ValueError):
-    """A frame or stream breaks events.v1."""
+    """A frame or stream breaks events.v1.
+
+    ``str()`` may quote the offending values (jsonschema messages do). ``safe`` never does: it is the failing
+    rule and the path only, and it is what a log may contain (review B1: portfolio amounts reached the log).
+    """
+
+    def __init__(self, message: str, safe: str | None = None) -> None:
+        super().__init__(message)
+        self.safe = safe if safe is not None else message
 
 
 class Contract:
@@ -80,11 +88,21 @@ class Contract:
             for e in sorted(validator.iter_errors(frame), key=lambda e: list(e.absolute_path))
         ]
 
+    def shapes(self, direction: Direction, frame: Any) -> list[str]:
+        """Like ``errors`` but without values: ``path: failing keyword`` only."""
+        validator = self._validators[direction]
+        return [
+            f"{'/'.join(str(p) for p in e.absolute_path) or '<root>'}: {e.validator}"
+            for e in sorted(validator.iter_errors(frame), key=lambda e: list(e.absolute_path))
+        ]
+
     def validate(self, direction: Direction, frame: Any) -> None:
         errs = self.errors(direction, frame)
         if errs:
             kind = frame.get("type") if isinstance(frame, dict) else type(frame).__name__
-            raise ContractViolation(f"{direction} frame {kind!r} invalid: " + "; ".join(errs[:5]))
+            kind = kind if isinstance(kind, str) and len(kind) <= 40 else "?"
+            safe = f"{direction} frame {kind!r} invalid: " + "; ".join(self.shapes(direction, frame)[:5])
+            raise ContractViolation(f"{direction} frame {kind!r} invalid: " + "; ".join(errs[:5]), safe)
 
 
 def _sensitive_keys(node: Any, parent_key: str | None = None) -> Iterator[str]:

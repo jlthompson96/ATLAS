@@ -26,7 +26,21 @@ from atlas.integrations.market.twelvedata import SYMBOL_RE, RawQuote
 DOC_VERSION: Final = 1
 CENT: Final = Decimal("0.01")
 TOP_MOVERS: Final = 5
+#: Sanity bounds (review S2): far above any real position, low enough for Decimal and the contract's Decimal pattern.
+MAX_QUANTITY: Final = Decimal(10) ** 12
+MAX_PRICE: Final = Decimal(10) ** 9
+MAX_MONEY: Final = Decimal(10) ** 15
+SIGNED_PCT: Final = (-1000.0, 100000.0)  # events.v1 SignedPct
 Kind = Literal["equity", "fund", "cash"]
+
+
+def bounded(value: Decimal, limit: Decimal, what: str, *, allow_zero: bool = False) -> Decimal:
+    """Refuse non-finite, negative, absurdly large or over-precise numbers (an import or a tampered document)."""
+    if not value.is_finite() or value < 0 or (value == 0 and not allow_zero) or value >= limit:
+        raise ValueError(f"{what} out of range")
+    if value.as_tuple().exponent < -8:  # type: ignore[operator]
+        value = value.quantize(Decimal("0.00000001"))
+    return value
 
 
 @dataclass(frozen=True)
@@ -37,6 +51,13 @@ class Position:
     quantity: Decimal
     price: Decimal  # the export's last price (NAV for funds, 1 for cash)
     cost_basis: Decimal | None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "quantity", bounded(self.quantity, MAX_QUANTITY, "quantity"))
+        object.__setattr__(self, "price", bounded(self.price, MAX_PRICE, "price"))
+        if self.cost_basis is not None:
+            basis = bounded(self.cost_basis, MAX_MONEY, "cost basis", allow_zero=True)
+            object.__setattr__(self, "cost_basis", basis)
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -116,10 +137,12 @@ def money(value: Decimal) -> str:
     return format(q.copy_abs() if q == 0 else q, "f")
 
 
-def pct(part: Decimal, whole: Decimal) -> float:
-    if whole == 0:
+def pct(part: Decimal, whole: Decimal, bounds: tuple[float, float] = SIGNED_PCT) -> float:
+    """A percentage rounded to 0.01 and clamped to the contract's range (review B1: an out-of-range value made the
+    whole panel fail validation, and the failure was logged with its amounts)."""
+    if whole <= 0:
         return 0.0
-    return round(float(part / whole * 100), 2)
+    return min(bounds[1], max(bounds[0], round(float(part / whole * 100), 2)))
 
 
 @dataclass
@@ -138,7 +161,8 @@ def _price(p: Position, quotes: Mapping[str, RawQuote]) -> tuple[Decimal, Decima
         return p.price, p.price, False  # no change known: funds price once a day; equities until the first round
     prev = q.previous_close
     if prev is None:
-        prev = q.price / (1 + Decimal(str(q.change_pct)) / 100)
+        change = Decimal(str(q.change_pct))
+        prev = q.price / (1 + change / 100) if change > -100 else q.price  # -100% or worse: no usable close (S2)
     return q.price, prev, True
 
 
@@ -194,7 +218,7 @@ def _movers(lines: dict[str, _Line], total: Decimal) -> list[dict[str, Any]]:
                 "symbol": sym,
                 "change_pct": pct(line.day_change, line.value - line.day_change),
                 "value": money(line.value),
-                "weight_pct": min(100.0, max(0.0, pct(line.value, total))),
+                "weight_pct": pct(line.value, total, (0.0, 100.0)),
             }
         )
     return out

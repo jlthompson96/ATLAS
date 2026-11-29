@@ -93,7 +93,14 @@ def parse_positions(data: bytes, *, export_date: str | None = None, imported_at:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise ImportError_("the file isn't UTF-8 text") from None
-    rows = list(csv.reader(io.StringIO(text)))
+    rows: list[list[str]] = []
+    try:
+        for row in csv.reader(io.StringIO(text)):  # bounded while reading, not after (review N9)
+            rows.append(row)
+            if len(rows) > MAX_ROWS + 20:
+                raise ImportError_("more rows than a positions export should have")
+    except csv.Error:
+        raise ImportError_("the file isn't a readable CSV") from None
     header_at = next((i for i, row in enumerate(rows[:20]) if {"symbol", "quantity"} <= {_norm(c) for c in row}), None)
     if header_at is None:
         raise ImportError_("no header row with Symbol and Quantity in the first 20 lines")
@@ -131,10 +138,13 @@ def parse_positions(data: bytes, *, export_date: str | None = None, imported_at:
         value, basis = _money(cell(row, "current_value")), _money(cell(row, "cost_basis"))
         if raw_symbol.endswith("**"):  # the core money-market position
             amount = value if value is not None else qty
-            if amount is None:
-                skipped.append((f"row {n}", "cash position without an amount"))
+            try:
+                if amount is None:
+                    raise ValueError("no amount")
+                pos = Position(raw_symbol.rstrip("*"), desc, "cash", amount, Decimal(1), None)
+            except ValueError:
+                skipped.append((f"row {n}", "cash position without a usable amount"))
                 continue
-            pos = Position(raw_symbol.rstrip("*"), desc, "cash", amount, Decimal(1), None)
         elif not _TICKER.fullmatch(raw_symbol):
             skipped.append((raw_symbol[:16], "not a stock, ETF or mutual fund (options, bonds and CDs aren't tracked)"))
             continue
@@ -143,7 +153,11 @@ def parse_positions(data: bytes, *, export_date: str | None = None, imported_at:
             continue
         else:
             kind: Kind = "fund" if _FUND.fullmatch(raw_symbol) else "equity"
-            pos = Position(raw_symbol, desc, kind, qty, price, basis)
+            try:
+                pos = Position(raw_symbol, desc, kind, qty, price, basis if basis is None or basis >= 0 else None)
+            except ValueError:
+                skipped.append((raw_symbol, "a value is out of range"))
+                continue
         accounts.setdefault(number, (name, []))[1].append(pos)
     if not accounts:
         raise ImportError_("no positions found under the header")

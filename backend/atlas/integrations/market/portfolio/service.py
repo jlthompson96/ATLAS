@@ -5,8 +5,9 @@ SECURITY-CRITICAL (portfolio encryption, PLAN.md §2.16 D21): reviewer agent bef
 * ``portfolio.unlock`` arrives from atlas-ui only (kernel-checked peer) and is answered ``ok``, ``BAD_PASSPHRASE``,
   ``RATE_LIMITED`` or ``NOT_AVAILABLE`` (no portfolio file yet). The passphrase is never logged or stored; the key
   lives in the ``Vault`` until the process ends.
-* **Rate limit, enforced here** (the process that holds the secret): 5 wrong passphrases lock unlocking for
-  5 minutes, and each further failure during a lockout restarts it. Argon2id makes each guess cost ~0.2 s anyway.
+* **Rate limit, enforced here** (the process that holds the secret): after 5 wrong passphrases, unlocking is
+  refused for 5 minutes without trying. Failures are only forgotten by a correct passphrase, so after the lockout a
+  single further failure locks again. In RAM: a restart resets it, which Argon2id's cost per guess makes acceptable.
 * The panel is published ``secret`` and unredacted; atlas-ui redacts it per device (privacy mode, §4.6).
 * After unlocking, the holdings' symbols are handed to ``on_holdings`` so the market poller requests them as hidden
   symbols (D22); they are never shown in the Markets panel.
@@ -29,7 +30,7 @@ from typing import Any, Final
 from atlas.audit.peercred import PeerCredentialError
 from atlas.integrations.market.portfolio.link import CALL_TIMEOUT_S, MarketClient
 from atlas.integrations.market.portfolio.model import Portfolio, panel, valuation
-from atlas.integrations.market.portfolio.vault import BadPassphrase, Vault, VaultError
+from atlas.integrations.market.portfolio.vault import BadPassphrase, Vault
 from atlas.integrations.market.twelvedata import RawQuote
 from atlas.uipeer import UI_PEER, PeerAuthenticator
 
@@ -40,7 +41,7 @@ OnHoldings = Callable[[tuple[str, ...]], None]
 
 MAX_FAILURES: Final = 5
 LOCKOUT_S: Final = 300.0
-MAX_LINE: Final = 4096
+MAX_LINE: Final = 8192  # a 1024-character passphrase, JSON-escaped
 
 __all__ = ["MarketClient", "MarketServer", "PortfolioService", "UnlockLimiter"]
 
@@ -98,6 +99,7 @@ class PortfolioService:
                 return "RATE_LIMITED"
             if not self._vault.exists:
                 return "NOT_AVAILABLE"
+            was_unlocked = self.unlocked
             try:
                 doc = await asyncio.to_thread(self._vault.unlock, passphrase)
                 portfolio = Portfolio.from_json(doc)
@@ -105,17 +107,21 @@ class PortfolioService:
                 self._limiter.failure()
                 log.warning("portfolio unlock: wrong passphrase")
                 return "BAD_PASSPHRASE"
-            except (VaultError, ValueError, KeyError, TypeError) as exc:
-                self._vault.lock()
+            except Exception as exc:  # a corrupt document, an encoding error, Argon2 failing: never a traceback
+                if not was_unlocked:  # an earlier good unlock stays as it was (review N2)
+                    self._vault.lock()
                 log.error("portfolio unlock failed: %s", type(exc).__name__)
                 return "NOT_AVAILABLE"
             self._limiter.success()
             self.portfolio = portfolio
             n = sum(len(a.positions) for a in portfolio.accounts)
             log.info("portfolio unlocked: %d accounts, %d positions", len(portfolio.accounts), n)
-        if self._on_holdings is not None:
-            self._on_holdings(portfolio.priced_symbols)
-        await self.publish()
+        try:
+            if self._on_holdings is not None:
+                self._on_holdings(portfolio.priced_symbols)
+            await self.publish()
+        except Exception as exc:  # unlocked is unlocked; the panel catches up on the next market round
+            log.error("portfolio publish after unlock failed: %s", type(exc).__name__)
         return None
 
     async def on_quotes(self, quotes: Mapping[str, RawQuote], now_ms: int) -> None:
@@ -128,7 +134,12 @@ class PortfolioService:
         now = self._clock() if now_ms is None else now_ms
         if self.portfolio is None:
             return
-        await self._publish(panel(valuation(self.portfolio, self._quotes, now), now))
+        try:
+            data = valuation(self.portfolio, self._quotes, now)
+        except Exception as exc:  # a bad quote must not take the market loop down (review S2); log no values
+            log.error("portfolio valuation failed: %s", type(exc).__name__)
+            return
+        await self._publish(panel(data, now))
 
 
 # --- market.sock ---------------------------------------------------------------------------------------------
@@ -177,7 +188,11 @@ class MarketServer:
                 line = await asyncio.wait_for(reader.readline(), CALL_TIMEOUT_S)
             except (ValueError, asyncio.LimitOverrunError, TimeoutError):
                 line = b""
-            reply = await self._handle(line)
+            try:
+                reply = await self._handle(line)
+            except Exception as exc:  # never a traceback (it could carry locals); never the request
+                log.error("market request failed: %s", type(exc).__name__)
+                reply = {"ok": False, "code": "NOT_AVAILABLE"}
             writer.write(json.dumps(reply, separators=(",", ":")).encode() + b"\n")
             await writer.drain()
         except (ConnectionError, OSError):

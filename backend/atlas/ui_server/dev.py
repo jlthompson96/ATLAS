@@ -67,6 +67,7 @@ from atlas.core.macmetrics import MacMetrics
 from atlas.core.runtime import CoreRuntime, build_runtime
 from atlas.core.taint import Source, SourceKind, UntrustedContent
 from atlas.executor.approval_record import ApprovalSigner
+from atlas.integrations.market import requestset
 from atlas.integrations.market.poller import MarketPoller
 from atlas.integrations.market.portfolio.__main__ import vault_path
 from atlas.integrations.market.portfolio.service import MarketServer, PortfolioService
@@ -272,37 +273,20 @@ def weather_location(directory: Path, at: str | None, label: str | None) -> Loca
 HOST_PROFILE_FILE = "host-profile.json"
 
 
-MARKET_FILE = "market.json"
+MARKET_FILE = requestset.MARKET_FILE
 DEFAULT_MARKET_KEY = Path.home() / ".atlas-dev" / "twelvedata-key"
 
 
 def market_watchlist(directory: Path, watch: str | None) -> Watchlist:
-    """The index proxies plus ``--market-watch`` (saved for next time), else plus the saved symbols."""
-    path = directory / MARKET_FILE
-    try:
-        saved = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(saved, dict):
-            raise TypeError
-    except FileNotFoundError:
-        saved = {}
-    except (ValueError, TypeError):
-        print(f"Ignoring an unreadable {path}; pass --market-watch again.")
-        saved = {}
-    # ``hidden``: the portfolio's stocks and ETFs, added by the portfolio import (D22). Requested, never shown.
-    hidden = tuple(str(s) for s in saved.get("hidden", []) if isinstance(s, str))
+    """The index proxies plus ``--market-watch`` (saved for next time), else plus the saved symbols, with this
+    install's ``extra`` (decoys and holdings, drawn on first use: ``requestset``, D22)."""
+    shown, extra = requestset.load(directory)
     if watch is not None:
         symbols = [s for s in watch.split(",") if s.strip()]
-        watchlist = Watchlist.with_indices(symbols).with_hidden(hidden)  # validates before anything is saved
-        directory.mkdir(parents=True, exist_ok=True)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({**saved, "symbols": [e.symbol for e in watchlist.display]}, f)
+        watchlist = Watchlist.with_indices(symbols, extra)  # validates before anything is saved
+        requestset.set_symbols(directory, [e.symbol for e in watchlist.display])
         return watchlist
-    try:
-        return Watchlist.with_indices([str(s) for s in saved.get("symbols", [])]).with_hidden(hidden)
-    except (ValueError, TypeError):
-        print(f"Ignoring unusable symbols in {path}; pass --market-watch again.")
-        return Watchlist.with_indices([])
+    return Watchlist.with_indices(shown, extra)
 
 
 def market_key(path: Path) -> tuple[str | None, str]:
@@ -444,7 +428,11 @@ async def run(args: argparse.Namespace) -> int:
 
     def on_holdings(symbols: tuple[str, ...]) -> None:
         for p in pollers:  # holdings join the request set as hidden symbols from the next round on (D22)
-            p.set_watchlist(p.watchlist.with_hidden(tuple(set(p.watchlist.hidden) | set(symbols))))
+            missing = set(symbols) - set(p.watchlist.requested)
+            if missing:  # normally none: the import already put them in market.json (D22: no change at unlock)
+                log.warning("%d holding(s) were not in the request set; adding them now", len(missing))
+                requestset.add_extra(directory, tuple(sorted(missing)))
+                p.set_watchlist(p.watchlist.with_extra(tuple(sorted(missing))))
 
     portfolio = PortfolioService(Vault(vault_path(directory)), publish_market, on_holdings=on_holdings)
     await portfolio.start()
