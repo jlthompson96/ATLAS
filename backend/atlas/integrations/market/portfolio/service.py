@@ -29,7 +29,7 @@ from typing import Any, Final
 
 from atlas.audit.peercred import PeerCredentialError
 from atlas.integrations.market.portfolio.link import CALL_TIMEOUT_S, MarketClient
-from atlas.integrations.market.portfolio.model import Portfolio, panel, valuation
+from atlas.integrations.market.portfolio.model import Portfolio, figures, panel, valuation
 from atlas.integrations.market.portfolio.vault import BadPassphrase, Vault
 from atlas.integrations.market.twelvedata import RawQuote
 from atlas.uipeer import UI_PEER, PeerAuthenticator
@@ -37,6 +37,7 @@ from atlas.uipeer import UI_PEER, PeerAuthenticator
 log = logging.getLogger("atlas.market.portfolio")
 Json = dict[str, Any]
 Publish = Callable[[Json], Awaitable[None]]
+PublishFigures = Callable[[Json | None], Awaitable[None]]  # core.sock portfolio.figures (None: locked)
 OnHoldings = Callable[[tuple[str, ...]], None]
 
 MAX_FAILURES: Final = 5
@@ -71,12 +72,14 @@ class PortfolioService:
         publish: Publish,
         *,
         on_holdings: OnHoldings | None = None,
+        publish_figures: PublishFigures | None = None,
         clock: Callable[[], int] = lambda: time.time_ns() // 1_000_000,
         limiter: UnlockLimiter | None = None,
     ) -> None:
         self._vault = vault
         self._publish = publish
         self._on_holdings = on_holdings
+        self._publish_figures = publish_figures
         self._clock = clock
         self._limiter = limiter or UnlockLimiter()
         self._lock = asyncio.Lock()
@@ -136,10 +139,13 @@ class PortfolioService:
             return
         try:
             data = valuation(self.portfolio, self._quotes, now)
+            per_holding = figures(self.portfolio, self._quotes, now)
         except Exception as exc:  # a bad quote must not take the market loop down (review S2); log no values
             log.error("portfolio valuation failed: %s", type(exc).__name__)
             return
         await self._publish(panel(data, now))
+        if self._publish_figures is not None:
+            await self._publish_figures(per_holding)
 
 
 # --- market.sock ---------------------------------------------------------------------------------------------

@@ -12,8 +12,11 @@ import re
 from collections.abc import Mapping
 from typing import Any, Final
 
+#: Plain status questions only ("how's my portfolio?", "how are my investments doing today?"). Anything more
+#: specific ("which holding fell most?") goes to the model with the read-only ``get_portfolio`` tool.
 _ASK: Final = re.compile(
-    r"\b(my\s+(portfolio|investments|holdings|stocks|positions)|portfolio\s+(today|doing|performance|status))\b",
+    r"^\s*(hey\s+atlas,?\s+)?how(\s+is|['\u2019]s|\s+are|\s+did)\s+my\s+(portfolio|investments|stocks)"
+    r"(\s+(doing|do|looking|today|this\s+morning|so\s+far))*\s*[?.!]*\s*$",
     re.IGNORECASE,
 )
 
@@ -24,7 +27,7 @@ def _signed(pct: float) -> str:
 
 def portfolio_answer(text: str, panel: Mapping[str, Any] | None) -> str | None:
     """A reply for a portfolio question, or None when ``text`` isn't one."""
-    if not _ASK.search(text):
+    if not _ASK.match(text):
         return None
     if panel is None:
         return "There's no portfolio yet. Import a Fidelity positions export first."

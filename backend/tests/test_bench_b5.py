@@ -93,6 +93,7 @@ def test_graded_turn_sees_real_tool_results_and_no_raw_content() -> None:
     (call,) = live.calls  # only the graded turn reaches the model
     assert call.tools is not None and {t.name for t in call.tools} == {
         "get_time",
+        "get_portfolio",
         "read_index",
         "search_memory",
         "ask_reader",

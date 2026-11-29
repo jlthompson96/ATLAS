@@ -157,6 +157,10 @@ class Orchestrator:
         self._new_id = new_id
         self._registries: dict[Context, ToolRegistry] = {}
 
+    @property
+    def deps(self) -> ToolDeps:
+        return self._deps
+
     def registry(self, context: Context) -> ToolRegistry:
         if context not in self._registries:
             self._registries[context] = REGISTRY_BUILDERS[context](self._deps)
@@ -180,6 +184,7 @@ class Orchestrator:
             correlation_id=outcome.request_id,
             deadline=self._monotonic() + budget.wall_s,
             audit=self._audit,
+            request_text=text,
         )
         # Drop expired variables and items the index no longer holds, with their fingerprints (F2, F8).
         store.prune(self._deps.index.resource_ids())
