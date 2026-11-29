@@ -7,6 +7,8 @@
   import { HudStore } from './lib/state/hud.svelte';
   import { Settings } from './lib/state/settings.svelte';
   import { Ticker } from './lib/state/ticker.svelte';
+  import { Mic } from './lib/voice/mic';
+  import { Player } from './lib/voice/player';
 
   const store = new HudStore();
   const settings = new Settings();
@@ -28,6 +30,35 @@
   });
   store.attach(client);
 
+  const mic = new Mic();
+  const player = new Player((serverMs) => client.clock.toClient(serverMs));
+  store.attachVoice({
+    startMic: (onChunk) => mic.start(onChunk),
+    stopMic: () => mic.stop(),
+    unlock: () => player.unlock(),
+    play: (p) => player.enqueue(p),
+    stopPlayback: () => player.stop()
+  });
+
+  /** Hold Space to talk (not while typing or on a focused control), Escape to cancel. */
+  function typing(t: EventTarget | null): boolean {
+    return t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(t.tagName));
+  }
+  function onKeyDown(e: KeyboardEvent): void {
+    if (e.code === 'Space' && !e.repeat && !typing(e.target) && store.canTalk && store.connection === 'open') {
+      e.preventDefault();
+      void store.startTalk();
+    } else if (e.key === 'Escape' && store.pttActive) {
+      void store.stopTalk(true);
+    }
+  }
+  function onKeyUp(e: KeyboardEvent): void {
+    if (e.code === 'Space' && store.pttActive && !typing(e.target)) {
+      e.preventDefault();
+      void store.stopTalk();
+    }
+  }
+
   onMount(() => {
     ticker.start();
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -41,6 +72,8 @@
     };
     onResize();
     window.addEventListener('resize', onResize);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
     client.connect();
     const stopPings = startActivityPings({
       target: window,
@@ -53,6 +86,10 @@
       ticker.stop();
       mq.removeEventListener('change', onMq);
       window.removeEventListener('resize', onResize);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      mic.stop();
+      player.stop();
     };
   });
 </script>

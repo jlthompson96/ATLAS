@@ -55,6 +55,8 @@ from atlas.ui_server.security import (
     same_origin_request,
 )
 from atlas.ui_server.session import Session
+from atlas.ui_server.voice import VoiceDesk
+from atlas.voice.link import VoiceClient
 
 log = logging.getLogger("atlas.ui")
 # websockets logs every frame (PINs, step-up tokens, passphrases) at DEBUG. Pin this logger above DEBUG so no
@@ -135,6 +137,14 @@ class UiServer:
         self._servers: list[Server] = []
         self._layouts_file = self.cfg.state_dir / "layouts.json"
         self._load_layouts()
+        self.voice: VoiceDesk | None = None
+        if self.cfg.voice_socket is not None:
+            self.voice = VoiceDesk(
+                VoiceClient(self.cfg.voice_socket),
+                core_call=self.core_call,
+                deliver=self._deliver_to_device,
+                broadcast=self._broadcast_direct,
+            )
 
     # --- lifecycle ---------------------------------------------------------------------------------
 
@@ -176,6 +186,8 @@ class UiServer:
         return int(next(iter(self._servers[0].sockets)).getsockname()[1])
 
     async def stop(self) -> None:
+        if self.voice is not None:
+            await self.voice.close()
         if self._core_task is not None:
             self._core_task.cancel()
             await asyncio.gather(self._core_task, return_exceptions=True)
@@ -321,6 +333,8 @@ class UiServer:
                 await ws.close(1011)
         finally:
             self._slots.pop(key, None)
+            with contextlib.suppress(Exception):
+                await session.closed()
             pump.cancel()
             ticker.cancel()
             await asyncio.gather(pump, ticker, return_exceptions=True)
@@ -365,6 +379,22 @@ class UiServer:
         self.model.apply(type_, payload)
         self.version += 1
         self._fanout(type_, payload)
+        if self.voice is not None:
+            self.voice.on_core_event(type_, payload)
+
+    # --- voice: frames that go around the shared model (they are per turn, not state) ---------------
+
+    def device_can_talk(self, device_id: str) -> bool:
+        return self.registry.can_talk(device_id)
+
+    async def _deliver_to_device(self, device_id: str, type_: str, payload: Json) -> None:
+        for slot in list(self._slots.values()):
+            if slot.session.device.device_id == device_id:
+                await slot.session.emit(type_, payload)
+
+    async def _broadcast_direct(self, type_: str, payload: Json) -> None:
+        for slot in list(self._slots.values()):
+            await slot.session.emit(type_, payload)
 
     async def _core_loop(self) -> None:
         """Stay connected to atlas-core; show ``llm_unreachable`` / CORE_UNREACHABLE while it is away."""

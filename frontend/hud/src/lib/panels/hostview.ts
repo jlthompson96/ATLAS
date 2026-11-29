@@ -87,7 +87,15 @@ export function voiceBadge(host: HostStatus | null): Badge {
   const wake = known(host?.voice.wake_word, ['active', 'suppressed', 'off'] as const, 'off');
   return {
     glyph: wake === 'active' ? '●' : '◌',
-    text: wake === 'active' ? 'VOICE: LISTENING FOR WAKE WORD' : wake === 'suppressed' ? 'VOICE: WAKE WORD PAUSED' : 'VOICE: WAKE WORD OFF',
-    tone: wake === 'active' ? 'ok' : 'muted'
+    // Wake word off but voice ok: tap-to-talk from this device (ADR 0003). No host status at all: say nothing new.
+    text:
+      wake === 'active'
+        ? 'VOICE: LISTENING FOR WAKE WORD'
+        : wake === 'suppressed'
+          ? 'VOICE: WAKE WORD PAUSED'
+          : host
+            ? 'VOICE: TAP TO TALK'
+            : 'VOICE: WAKE WORD OFF',
+    tone: wake === 'active' || (wake === 'off' && host) ? 'ok' : 'muted'
   };
 }

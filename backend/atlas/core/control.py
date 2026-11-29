@@ -18,7 +18,16 @@ Operations for atlas-ui::
     device.announce  {device_id, role}                            (a paired device connected)
     task.kill        {task_id}
     killswitch.all
+    voice.start      {device_id}           a device began recording (tap-to-talk, ADR 0003) -> state listening
+    voice.input      {device_id, text}     its transcript: runs the turn like text.input, source "voice"
+    voice.cancel     {device_id}           recording dropped (cancelled, nothing heard, STT failed)
+    voice.spoken     {}                    atlas-ui finished playing the spoken reply -> leave state speaking
     ping
+
+A voice turn runs listening -> thinking -> speaking -> idle. Core never sees audio: atlas-ui records, has
+atlas-voice transcribe, and speaks every assistant ``transcript.final`` with ``source: "voice"`` to the device that
+asked. ``voice.start`` during ``speaking`` is barge-in. If ``voice.spoken`` never comes, core leaves ``speaking`` on
+its own after an estimate of the speech's length.
 
 Operations for atlas-panels::
 
@@ -65,6 +74,9 @@ MAX_LINE: Final = 4 * 1024 * 1024
 SUBSCRIBER_QUEUE: Final = 2000
 EXPIRY_SWEEP_S: Final = 5.0
 MAX_TEXT: Final = 2000
+SPEAKING_MIN_S: Final = 5.0
+SPEAKING_MAX_S: Final = 300.0
+CHARS_PER_S: Final = 12.0  # Piper reads about 15 characters a second; err long
 ID_RE_MAX: Final = 64
 
 #: Which Unix users may connect, and the operations each may call (contracts/services.md section 2).
@@ -78,6 +90,10 @@ UI_OPS: Final = frozenset(
         "device.announce",
         "task.kill",
         "killswitch.all",
+        "voice.start",
+        "voice.input",
+        "voice.cancel",
+        "voice.spoken",
     }
 )
 PEER_OPS: Final[dict[str, frozenset[str]]] = {
@@ -298,6 +314,9 @@ class ControlServer:
         self._server: asyncio.Server | None = None
         self._busy = False
         self._utterance = 0
+        self._listening: str | None = None  # device recording right now (voice.start .. voice.input/cancel)
+        self._voice_rest: Json | None = None  # the resting state a voice turn returns to
+        self._speaking: asyncio.Task[None] | None = None  # leaves `speaking` if voice.spoken never comes
         self._background: set[asyncio.Task[None]] = set()
         self._writers: set[asyncio.StreamWriter] = set()
         self._sweeper: asyncio.Task[None] | None = None
@@ -334,6 +353,7 @@ class ControlServer:
             with contextlib.suppress(Exception):
                 await self._server.wait_closed()
             self._server = None
+        self._stop_speaking_timer()
         for task in list(self._background):
             task.cancel()
         await asyncio.gather(*self._background, *([self._sweeper] if self._sweeper else []), return_exceptions=True)
@@ -534,44 +554,55 @@ class ControlServer:
         _id(req, "device_id")
         if not isinstance(text, str) or not 1 <= len(text) <= MAX_TEXT:
             raise _Refuse("INVALID_MESSAGE")
+        if not self._busy and self._listening is None and self._hub.model.state["state"] == "speaking":
+            await self._stop_speaking()  # typing while ATLAS talks moves on, like barge-in
         if self._busy or self._hub.model.state["state"] not in ("idle", "llm_unreachable"):
             raise _Refuse("BUSY")
         self._busy = True
         self._spawn(self._run_text(text))
         return {"ok": True}
 
-    async def _run_text(self, text: str) -> None:
+    async def _run_text(self, text: str, source: str = "text", rest: Json | None = None) -> None:
+        """One request. Typed: from a resting state. Spoken: from ``listening``, which ``rest`` was before."""
         self._utterance += 1
         uid = f"u{self._utterance}"
-        resting: dict[str, Any] | None = dict(self._hub.model.state)
+        voice = source == "voice"
+        resting: dict[str, Any] | None = dict(rest if rest is not None else self._hub.model.state)
+        spoken = 0
         try:
             emit = self._hub.emit
-            await emit("transcript.final", {"utterance_id": uid, "role": "user", "text": text, "source": "text"})
+            await emit("transcript.final", {"utterance_id": uid, "role": "user", "text": text, "source": source})
+            if voice:  # listening -> thinking first: listening -> speaking is not a legal transition
+                await emit("state.changed", {"state": "thinking"})
             hooks = self._text_hooks
             local = await hooks.local_answer(text) if hooks is not None else None
             if local is not None:
-                await self._say(f"a{self._utterance}", local)
+                spoken += await self._say(f"a{self._utterance}", local, source)
                 return
-            await emit("state.changed", {"state": "thinking"})
+            if self._hub.model.state["state"] != "thinking":
+                await emit("state.changed", {"state": "thinking"})
             ready = await hooks.ensure_ready(text) if hooks is not None else Readiness(None)
             if ready.line is not None:
                 if self._hub.model.state["state"] == "llm_unreachable":
                     resting = None  # the wake gate's verdict stands
-                await self._say(f"a{self._utterance}", ready.line)
+                spoken += await self._say(f"a{self._utterance}", ready.line, source)
                 return
             if hooks is not None:
                 resting = {"state": "idle"}  # the model answered, so whatever was wrong before is over
             for i, saved in enumerate(ready.saved):  # requests queued while the host was down
-                await self._say(f"a{self._utterance}q{i}", await self._ask(saved))
-            await self._say(f"a{self._utterance}", await self._ask(text))
+                spoken += await self._say(f"a{self._utterance}q{i}", await self._ask(saved), source)
+            spoken += await self._say(f"a{self._utterance}", await self._ask(text), source)
         except Exception as exc:
             log.error("text request failed: %s", type(exc).__name__)
+            spoken = 0
             await self._hub.emit(
                 "alert",
                 {"alert_id": f"e{self._utterance}", "level": "warn", "code": "LLM_ERROR", "message": "Request failed"},
             )
         finally:
-            if resting is not None and self._hub.model.state != resting:
+            if voice and spoken and resting is not None and self._hub.model.state["state"] == "thinking":
+                await self._start_speaking(resting, spoken)
+            elif resting is not None and self._hub.model.state != resting:
                 await self._hub.emit("state.changed", resting)
             self._busy = False
 
@@ -582,14 +613,85 @@ class ControlServer:
             reply = FAILURE_TEXT.get(outcome.phase, "Done.") + (f" ({outcome.code})" if outcome.code else "")
         return reply
 
-    async def _say(self, aid: str, reply: str) -> None:
-        """One assistant message: streamed deltas, then the final transcript entry."""
+    async def _say(self, aid: str, reply: str, source: str = "text") -> int:
+        """One assistant message: streamed deltas, then the final transcript entry. Returns its length."""
         reply = reply[:4000]
         for chunk in _chunks(reply, 80):
             await self._hub.emit("assistant.delta", {"utterance_id": aid, "text": chunk})
         await self._hub.emit(
-            "transcript.final", {"utterance_id": aid, "role": "assistant", "text": reply, "source": "text"}
+            "transcript.final", {"utterance_id": aid, "role": "assistant", "text": reply, "source": source}
         )
+        return len(reply)
+
+    # --- voice turns (atlas-ui records and plays; core only runs the turn and the orb) ---
+
+    def _resting_now(self) -> bool:
+        return not self._busy and self._hub.model.state["state"] in ("idle", "llm_unreachable")
+
+    async def _op_voice_start(self, req: Json) -> Json:
+        device_id = _id(req, "device_id")
+        if self._listening is not None or self._busy:
+            raise _Refuse("BUSY")
+        if self._hub.model.state["state"] == "speaking" and self._voice_rest is not None:
+            rest = self._voice_rest  # barge-in: the new turn returns where the spoken one would have
+            self._stop_speaking_timer()
+        elif self._resting_now():
+            rest = dict(self._hub.model.state)
+        else:
+            raise _Refuse("BUSY")
+        self._listening, self._voice_rest = device_id, rest
+        await self._hub.emit("state.changed", {"state": "listening"})
+        return {"ok": True}
+
+    async def _op_voice_cancel(self, req: Json) -> Json:
+        device_id = _id(req, "device_id")
+        if self._listening != device_id:
+            raise _Refuse("NOT_LISTENING")
+        self._listening = None
+        rest, self._voice_rest = self._voice_rest or {"state": "idle"}, None
+        if self._hub.model.state != rest:
+            await self._hub.emit("state.changed", rest)
+        return {"ok": True}
+
+    async def _op_voice_input(self, req: Json) -> Json:
+        device_id = _id(req, "device_id")
+        text = req.get("text")
+        if not isinstance(text, str) or not 1 <= len(text) <= MAX_TEXT:
+            raise _Refuse("INVALID_MESSAGE")
+        if self._listening != device_id:
+            raise _Refuse("NOT_LISTENING")
+        self._listening = None
+        self._busy = True
+        self._spawn(self._run_text(text, "voice", self._voice_rest or {"state": "idle"}))
+        return {"ok": True}
+
+    async def _op_voice_spoken(self, req: Json) -> Json:
+        await self._stop_speaking()
+        return {"ok": True}
+
+    async def _start_speaking(self, rest: Json, chars: int) -> None:
+        self._voice_rest = rest
+        await self._hub.emit("state.changed", {"state": "speaking"})
+        limit = min(SPEAKING_MAX_S, SPEAKING_MIN_S + chars / CHARS_PER_S)
+        self._stop_speaking_timer()
+        self._speaking = asyncio.ensure_future(self._speaking_timeout(limit))
+
+    async def _speaking_timeout(self, seconds: float) -> None:
+        await asyncio.sleep(seconds)
+        self._speaking = None  # this task is ending: don't let _stop_speaking cancel it
+        await self._stop_speaking()
+
+    def _stop_speaking_timer(self) -> None:
+        if self._speaking is not None:
+            self._speaking.cancel()
+            self._speaking = None
+
+    async def _stop_speaking(self) -> None:
+        self._stop_speaking_timer()
+        if self._hub.model.state["state"] != "speaking" or self._listening is not None:
+            return
+        rest, self._voice_rest = self._voice_rest or {"state": "idle"}, None
+        await self._hub.emit("state.changed", rest)
 
 
 def _remove_stale_socket(path: Path) -> None:

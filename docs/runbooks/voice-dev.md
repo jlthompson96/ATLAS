@@ -1,0 +1,119 @@
+# Runbook: talk to ATLAS on your Mac (tap-to-talk)
+
+Source: [ADR 0003](../adr/0003-voice-from-client-device.md) (voice through the browser's microphone), proposal [2026-11-29-voice-tap-to-talk](../../contracts/proposals/2026-11-29-voice-tap-to-talk.md) (events.v1 1.3.0, services.md 1.6.0), PLAN §2.6 (Moonshine STT, Piper TTS). Code: `backend/atlas/voice/`, `backend/atlas/ui_server/voice.py`, `frontend/hud/src/lib/voice/`.
+
+This is the Phase 3 proof of concept on the Mac: you hold a key or press the Talk button in the HUD and speak, ATLAS transcribes, answers with the model, and speaks the answer back in the same browser tab. Nothing leaves the machine: the microphone audio goes to `atlas-ui` over the HUD's WSS connection, then to `atlas-voice` over a Unix socket, and is never written to disk or logged.
+
+## One-time setup
+
+atlas-voice runs from its own Python 3.13 venv, because onnxruntime has no wheels yet for the dev venv's Python (3.15). 3.13 also matches the Pi.
+
+```sh
+brew install python@3.13                                              # once
+cd backend
+python3.13 -m venv .venv-voice
+.venv-voice/bin/pip install --require-hashes -r requirements-voice.lock
+.venv-voice/bin/python -m atlas.voice fetch --models .atlas-dev/models   # ~310 MB, SHA-256 checked
+.venv-voice/bin/python -m atlas.voice selftest --models .atlas-dev/models
+```
+
+The self-test has Piper say a sentence and Moonshine transcribe it. Expect something like `stt: 'The weather in Boston is sunny and 72 degrees.'` and `word overlap 80%` (Moonshine writes numbers as digits).
+
+What gets installed (`requirements-voice.lock`, hash-pinned, Mac only, never shipped):
+
+| Package | Why | Licence |
+|---|---|---|
+| `onnxruntime` (Microsoft) | Runs Moonshine and Piper. Pulls `numpy`, `protobuf`, `flatbuffers`, `packaging`. | MIT |
+| `piper-tts` 1.8 (Open Home Foundation) | Text to speech, run in its own process (`atlas.voice.piper_worker`). Pulls `pathvalidate`. | GPL-3.0 |
+
+Moonshine runs on our own ~80-line ONNX runner (`atlas/voice/moonshine.py`) instead of `useful-moonshine-onnx`, which would pull numba, librosa, tokenizers and huggingface-hub.
+
+Models (`atlas/voice/models.py`: fixed Hugging Face commits plus SHA-256; `fetch` refuses a mismatch and the service re-checks at every start):
+
+| File | Model | Licence |
+|---|---|---|
+| `moonshine-base-encoder.onnx`, `moonshine-base-decoder.onnx`, `moonshine-tokenizer.json` | Moonshine base, English, float | MIT |
+| `en_US-lessac-medium.onnx` (+ `.json`) | Piper voice "lessac", 22.05 kHz | Model MIT; training data Blizzard 2013, non-commercial (fine under PLAN A10: personal use only) |
+
+## Run it
+
+With the model on this Mac (LM Studio, Gemma 4 E4B loaded, server on `127.0.0.1:1234`):
+
+```sh
+~/.lmstudio/bin/lms server start
+~/.lmstudio/bin/lms load google/gemma-4-e4b --context-length 16384 -y
+cd backend
+.venv/bin/python -m atlas.ui_server.dev --voice \
+  --backend lmstudio --base-url http://127.0.0.1:1234 --model google/gemma-4-e4b --reasoning-effort none --no-hostd
+```
+
+`--voice` works with the scripted model too (`python -m atlas.ui_server.dev --voice`). The startup lines end with `Voice: on.` If you see `Voice: off (...)`, the line says what is missing.
+
+Open https://localhost:8443 and pair as in [ui-dev.md](ui-dev.md). Then:
+
+- **Hold Space** (anywhere except a text box or a button), speak, let go. Or press **Talk**, speak, press **Stop**. **Esc** throws the recording away.
+- The first time, the browser asks for the microphone. Allow it. The page sends `Permissions-Policy: microphone=(self)`, so only the HUD itself can ask.
+- The orb goes listening → thinking → speaking → idle. The reply plays in the same tab, and the orb's speaking animation follows the audio's own loudness envelope.
+- Speaking interrupts ATLAS while it talks (barge-in). Typing does too.
+- Recordings stop on their own at 29 s.
+
+Turn voice off for one device (it takes effect at the next press, no reconnect needed):
+
+```sh
+.venv/bin/python -m atlas.ui_server voice dev-1a2b3c4d5e6f off --state-dir .atlas-dev/state
+.venv/bin/python -m atlas.ui_server devices --state-dir .atlas-dev/state     # shows "voice on/off"
+```
+
+## Measured on this Mac (2026-11-29, M4 Pro, local Gemma)
+
+The question was "What is the capital of Australia?", held for 4 s, in headless Chrome with a fake microphone:
+
+| Stage | Time |
+|---|---|
+| Release → transcript (Moonshine base, 3.9 s of audio) | 37 ms |
+| Transcript → reply (Gemma 4 E4B, local) | ~1.1 s |
+| Reply → first Piper audio | 73 ms |
+| Playback lead (`t_play`) | 200 ms |
+| **Release → first audio** | **≈ 1.3 s** (Phase 3 target: p50 ≤ 3.0 s) |
+
+These are Mac numbers: they don't count for B1/B3 or the Phase 3 exit, which are measured on the Pi.
+
+## Check it in a real browser without talking
+
+Chrome can play a WAV file as its microphone. On macOS headless Chrome its audio service sandbox has to be off for that (otherwise the fake microphone records silence):
+
+```sh
+cd frontend/hud
+CHROME_EXTRA_ARGS="--use-fake-ui-for-media-stream --use-fake-device-for-media-stream \
+  --use-file-for-fake-audio-capture=/path/to/question-48k.wav --disable-features=AudioServiceSandbox \
+  --autoplay-policy=no-user-gesture-required" \
+node scripts/browser-check.mjs https://localhost:8443/ --insecure --cookie '__Host-atlas-device=<token>' --wait 2500 \
+  --eval "(async () => { const s = (ms) => new Promise((r) => setTimeout(r, ms));
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ' })); await s(4000);
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', key: ' ' })); await s(9000);
+    return JSON.stringify([...document.querySelectorAll('.log .line')].map((l) => l.textContent.trim())); })()"
+```
+
+Make the WAV with Piper (16-bit mono; 48 kHz worked, 16 kHz recorded silence in one run) and put a second of silence before the speech. The run of 2026-11-29 printed both transcript lines, with no CSP violations, off-origin requests or console errors.
+
+## How it fits together
+
+```text
+browser (AudioWorklet → 16 kHz s16le, 100 ms ptt.audio frames)
+  └─WSS─▶ atlas-ui  VoiceDesk: one recording at a time, ≤ 30 s, ≤ 1.5× real time, chunks in order
+              ├─ voice.sock ─▶ atlas-voice: Moonshine STT → text
+              ├─ core.sock: voice.start / voice.input / voice.cancel / voice.spoken ─▶ atlas-core (runs the turn, owns the orb)
+              └─ assistant transcript.final (source "voice") → voice.sock tts → Piper → tts.audio to that device only
+                                                                                   + audio.level (tts) to every device
+```
+
+On the Mac, the dev runner starts atlas-voice itself (`.venv-voice/bin/python -m atlas.voice serve --dev-peers`) on a private `voice.sock` next to `core.sock`. `--dev-peers` accepts any process of your own user, because a Mac has no `atlas-ui` Unix user; the socket's directory is 0700.
+
+## Not done yet (Phase 3 on the Pi)
+
+- **atlas-voice on the Pi:** a Linux aarch64 lock (resolved in the ARM64 VM), the unit (`deploy/systemd/atlas-voice.service` exists from C0; `atlas-voice.socket` was added with this change), models placed at deploy with their SHA-256, `MemoryMax=` from §3.1, and atlas-ui started with `--voice-socket /run/atlas/voice.sock`.
+- **Voice health on the Pi:** `host.status.voice` comes from atlas-core, which can't reach `voice.sock` (atlas-ui only). The dev runner probes it directly. The Pi needs another signal (for example atlas-ui reporting it to core).
+- **Benchmarks:** B1 (STT on the Pi, utterances recorded through the browser), B3 (Piper vs Kokoro on the Pi), B9 (A/V sync on the client device), LT-1..4 over 100 utterances.
+- **Streaming STT** (Moonshine streaming, `transcript.partial`), and VAD to end a tap-to-start turn on silence. Today it is hold-to-talk or press/press.
+- **iOS Safari:** not tried yet (permission prompt, playback after the press, screen lock).
+- **Review:** the new atlas-ui and atlas-voice surface (audio limits, the socket, `can_talk`) hasn't had the reviewer pass yet.

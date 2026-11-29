@@ -22,6 +22,10 @@ in ``--dir`` (``weather.json``, gitignored: the repository is public) and reused
 forgets it. The poller runs in this process and publishes through ``check_panel_update("atlas-panels", ...)``, the
 check behind the control socket's ``panel.publish`` (the same-user socket can't tell atlas-panels from atlas-ui).
 
+Voice (tap-to-talk, ADR 0003): ``--voice`` starts atlas-voice (Moonshine STT, Piper TTS) as a separate process from
+``backend/.venv-voice`` on a private ``voice.sock`` next to ``core.sock``; models come from ``--dir``/models
+(``python -m atlas.voice fetch``). Setup: docs/runbooks/voice-dev.md.
+
 Not for deployment: "sending" an approved email only logs, and the control-socket peer check is the
 same-user fallback (``SameUserPeers``).
 """
@@ -30,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import io
 import json
 import logging
 import os
@@ -74,6 +79,7 @@ from atlas.ui_server.config import UiConfig
 from atlas.ui_server.devtls import make_dev_tls
 from atlas.ui_server.mock import scenario as sc
 from atlas.ui_server.pin import hash_pin
+from atlas.voice.link import VoiceClient
 
 log = logging.getLogger("atlas.dev")
 REPO = Path(__file__).resolve().parents[3]
@@ -310,7 +316,9 @@ def with_host_profile(static_dir: Path, dest: Path) -> Path:
     return dest
 
 
-def mac_host_status(hub: EventHub, link: Link, stop: asyncio.Event) -> asyncio.Task[None] | None:
+def mac_host_status(
+    hub: EventHub, link: Link, stop: asyncio.Event, voice_sock: Path | None = None
+) -> asyncio.Task[None] | None:
     """``host.status`` with this Mac's own figures in the ``pi`` fields (owner's decision 2026-11-28), or None."""
     if sys.platform != "darwin":
         return None
@@ -321,9 +329,45 @@ def mac_host_status(hub: EventHub, link: Link, stop: asyncio.Event) -> asyncio.T
     if not metrics.available():
         return None
     publisher = HostStatusPublisher(
-        hub.emit, metrics, backend=link.backend, controller=link.controller, hostd=link.hostd
+        hub.emit,
+        metrics,
+        backend=link.backend,
+        controller=link.controller,
+        hostd=link.hostd,
+        voice_ok=VoiceClient(voice_sock).ping if voice_sock is not None else None,
     )
     return asyncio.ensure_future(publisher.run(stop))
+
+
+async def start_voice(args: argparse.Namespace, directory: Path, sock: Path) -> asyncio.subprocess.Process | None:
+    """atlas-voice in its own interpreter (onnxruntime needs the voice venv), serving ``sock``. None if not set up."""
+    python = Path(args.voice_python)
+    models = Path(args.voice_models) if args.voice_models else directory / "models"
+    if not await asyncio.to_thread(python.is_file):
+        print(f"Voice: off ({python} missing; see docs/runbooks/voice-dev.md).")
+        return None
+    proc = await asyncio.create_subprocess_exec(
+        str(python),
+        "-m",
+        "atlas.voice",
+        "serve",
+        "--models",
+        str(models),
+        "--socket",
+        str(sock),
+        "--dev-peers",
+        cwd=str(REPO / "backend"),
+    )
+    client = VoiceClient(sock)
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline and proc.returncode is None:
+        if await client.ping():
+            return proc
+        await asyncio.sleep(0.5)
+    if proc.returncode is None:
+        proc.kill()
+    print("Voice: off (atlas-voice did not start; is `python -m atlas.voice fetch` done?).")
+    return None
 
 
 async def run(args: argparse.Namespace) -> int:
@@ -356,6 +400,8 @@ async def run(args: argparse.Namespace) -> int:
         else None
     )
     await control.start(sock)
+    voice_sock = sock_dir / "voice.sock"
+    voice = await start_voice(args, directory, voice_sock) if args.voice else None
     location = weather_location(directory, args.weather, args.weather_label)
     key, market_note = (
         (None, "Markets: off (--no-markets).") if args.no_markets else market_key(Path(args.market_key_file))
@@ -391,7 +437,9 @@ async def run(args: argparse.Namespace) -> int:
             "every 30 min while open."
         )
     stop = asyncio.Event()
-    host_status = mac_host_status(hub, link, stop) if link is not None else None
+    host_status = (
+        mac_host_status(hub, link, stop, voice_sock if voice is not None else None) if link is not None else None
+    )
     if host_status is not None:
         static_dir = with_host_profile(static_dir, sock_dir / "hud")
 
@@ -405,6 +453,7 @@ async def run(args: argparse.Namespace) -> int:
         state_dir=directory / "state",
         static_dir=static_dir,
         core_socket=sock,
+        voice_socket=voice_sock if voice is not None else None,
     )
     server = build_server(cfg)
     await server.start()
@@ -433,6 +482,8 @@ async def run(args: argparse.Namespace) -> int:
         lat, lon = location.rounded
         print(f"Weather: Open-Meteo for {location.label or 'your location'} ({lat:.1f}, {lon:.1f}), every 30 min.")
     print(market_note)
+    if voice is not None:
+        print("Voice: on. Press the mic button (or hold Space) and speak; ATLAS answers out loud.")
     print(
         "Try: 'what time is it', 'check my email', 'send an email to Dana', 'research solar panels'. Ctrl-C to stop.\n"
     )
@@ -446,6 +497,9 @@ async def run(args: argparse.Namespace) -> int:
             task.cancel()
     await server.stop()
     await control.stop()
+    if voice is not None and voice.returncode is None:
+        voice.terminate()
+        await voice.wait()
     shutil.rmtree(sock_dir, ignore_errors=True)
     return 0
 
@@ -480,8 +534,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="file holding the Twelve Data API key (mode 600, outside the repository)",
     )
     parser.add_argument("--no-markets", action="store_true", help="don't fetch market data this run")
+    parser.add_argument(
+        "--voice", action="store_true", help="tap-to-talk: run atlas-voice (docs/runbooks/voice-dev.md)"
+    )
+    parser.add_argument("--voice-python", default=str(REPO / "backend" / ".venv-voice" / "bin" / "python"))
+    parser.add_argument("--voice-models", default=None, help="default: DIR/models")
     add_link_arguments(parser)
     args = parser.parse_args(argv)
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(line_buffering=True)  # the URL and pairing code show up even when piped
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     return asyncio.run(run(args))
 

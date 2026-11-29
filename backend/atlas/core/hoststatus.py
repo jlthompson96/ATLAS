@@ -167,8 +167,10 @@ class HostStatusPublisher:
         wg_interface: Path = Path("/sys/class/net/wg0"),
         interval_s: float = 30.0,
         health_timeout_s: float = 3.0,
+        voice_ok: Callable[[], Awaitable[bool]] | None = None,
     ) -> None:
         self._emit = emit
+        self._voice_ok = voice_ok
         self._pi = pi
         self._backend = backend
         self._controller = controller
@@ -178,7 +180,18 @@ class HostStatusPublisher:
         self._health_timeout = health_timeout_s
 
     async def snapshot(self) -> Json:
-        return {"pi": self._pi.read(), "llm": await self._llm(), "voice": dict(VOICE)}
+        return {"pi": self._pi.read(), "llm": await self._llm(), "voice": await self._voice()}
+
+    async def _voice(self) -> Json:
+        """Tap-to-talk health (ADR 0003: no wake word on that path). Only the dev runner can probe atlas-voice
+        today; on the Pi, voice.sock is atlas-ui's alone, so this stays "unavailable" until a probe exists there."""
+        if self._voice_ok is None:
+            return dict(VOICE)
+        try:
+            ok = await asyncio.wait_for(self._voice_ok(), self._health_timeout)
+        except Exception:
+            ok = False
+        return {"status": "ok" if ok else "unavailable", "wake_word": "off"}
 
     async def run(self, stop: asyncio.Event) -> None:
         """Emit until ``stop`` is set. A failed round is logged (no content) and skipped, never fatal."""

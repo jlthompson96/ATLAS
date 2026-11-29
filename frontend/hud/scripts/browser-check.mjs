@@ -47,11 +47,14 @@ const contract = JSON.parse(readFileSync(new URL('../../../contracts/events.v1.s
 const contractStates = contract.$defs.State.enum;
 const chromeBin = process.env.CHROME_BIN ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
+// CHROME_EXTRA_ARGS: more flags, space-separated, e.g. a fake microphone for the voice check (docs/runbooks/voice-dev.md):
+//   --use-fake-ui-for-media-stream --use-fake-device-for-media-stream --use-file-for-fake-audio-capture=/path/q.wav
+const extraChromeArgs = (process.env.CHROME_EXTRA_ARGS ?? '').split(' ').filter(Boolean);
 const profile = mkdtempSync(join(tmpdir(), 'hud-check-'));
 const port = 9222 + Math.floor(Math.random() * 600);
 const chrome = spawn(
   chromeBin,
-  ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--no-first-run', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', ...(insecure ? ['--ignore-certificate-errors'] : []), 'about:blank'],
+  ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, '--no-first-run', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', ...(insecure ? ['--ignore-certificate-errors'] : []), ...extraChromeArgs, 'about:blank'],
   { stdio: 'ignore' }
 );
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
