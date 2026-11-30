@@ -47,7 +47,7 @@
   function onKeyDown(e: KeyboardEvent): void {
     if (e.code === 'Space' && !e.repeat && !typing(e.target) && store.canTalk && store.connection === 'open') {
       e.preventDefault();
-      void store.startTalk();
+      void store.startTalk('hold');
     } else if (e.key === 'Escape' && store.pttActive) {
       void store.stopTalk(true);
     }

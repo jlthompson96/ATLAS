@@ -233,3 +233,34 @@ def test_dev_tls_makes_a_usable_chain_and_reuses_it(tmp_path: Path) -> None:
         x509.DNSName
     )
     assert ca.read_text().startswith("-----BEGIN CERTIFICATE-----")
+
+
+def test_dev_tls_names_lan_addresses_and_reissues_when_they_change(tmp_path: Path) -> None:
+    import ipaddress
+
+    from cryptography import x509
+
+    def sans(cert: Path) -> x509.SubjectAlternativeName:
+        leaf = x509.load_pem_x509_certificate(cert.read_bytes())
+        return leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+
+    ca, cert, _ = make_dev_tls(tmp_path / "tls-lan", ["192.168.1.20", "mac.local"])
+    first_ca, first_cert = ca.read_bytes(), cert.read_bytes()
+    assert ipaddress.ip_address("192.168.1.20") in sans(cert).get_values_for_type(x509.IPAddress)
+    assert "mac.local" in sans(cert).get_values_for_type(x509.DNSName)
+    assert "192.168.1.20" not in sans(cert).get_values_for_type(x509.DNSName)  # an IP is never a DNS name
+
+    # Same names (or a subset): reused, so the phone's trust stays valid.
+    make_dev_tls(tmp_path / "tls-lan", ["mac.local"])
+    assert cert.read_bytes() == first_cert
+
+    # The DHCP lease moved: a new certificate and a new CA (the old CA key is gone, so it can't sign).
+    make_dev_tls(tmp_path / "tls-lan", ["192.168.1.21", "mac.local"])
+    assert cert.read_bytes() != first_cert and ca.read_bytes() != first_ca
+    assert ipaddress.ip_address("192.168.1.21") in sans(cert).get_values_for_type(x509.IPAddress)
+    assert not list(tmp_path.joinpath("tls-lan").glob("ca*.key"))  # the CA private key is never written
+
+    # A damaged certificate is replaced, not trusted.
+    cert.write_text("not a certificate")
+    make_dev_tls(tmp_path / "tls-lan", ["mac.local"])
+    assert "mac.local" in sans(cert).get_values_for_type(x509.DNSName)
