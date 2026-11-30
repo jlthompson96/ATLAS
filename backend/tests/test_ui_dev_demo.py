@@ -113,7 +113,7 @@ def test_lan_identity(monkeypatch: pytest.MonkeyPatch, ip: str, expected: tuple[
         return made[-1]
 
     monkeypatch.setattr(socket, "socket", fake_socket)
-    monkeypatch.setattr(socket, "gethostname", lambda: "Atlas-Mac.example.org")
+    monkeypatch.setattr(dev, "bonjour_name", lambda: "atlas-mac")
     assert dev.lan_identity() == expected
     assert made[0].connected is not None and made[0].connected[0] == "192.0.2.1"  # TEST-NET-1, nothing sent
 
@@ -129,3 +129,50 @@ def test_lan_identity_without_a_network(monkeypatch: pytest.MonkeyPatch) -> None
 
     monkeypatch.setattr(socket, "socket", lambda *_: Offline(""))
     assert dev.lan_identity() is None
+
+
+def test_lan_identity_without_a_bonjour_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket
+
+    from atlas.ui_server import dev
+
+    monkeypatch.setattr(socket, "socket", lambda *_: _FakeSocket("192.168.1.20"))
+    monkeypatch.setattr(dev, "bonjour_name", lambda: None)
+    assert dev.lan_identity() == ("192.168.1.20",)  # the IP alone, never a made-up .local name
+
+
+def _scutil(stdout: str = "", fail: bool = False) -> Any:
+    import subprocess
+
+    def run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        assert cmd == ["/usr/sbin/scutil", "--get", "LocalHostName"]
+        if fail:
+            raise subprocess.CalledProcessError(1, cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout, "")
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("platform", "scutil", "hostname", "expected"),
+    [
+        # macOS: the Local Hostname, even when gethostname() says something else (found on the owner's Mac).
+        ("darwin", _scutil("Atlas-MacBook-Pro\n"), "mac", "atlas-macbook-pro"),
+        ("darwin", _scutil(fail=True), "Atlas-Mac.example.org", "atlas-mac"),
+        ("darwin", _scutil("\n"), "atlas-mac", "atlas-mac"),
+        ("linux", _scutil(fail=True), "atlas-pi.example.org", "atlas-pi"),
+        ("darwin", _scutil("Joe's Mac"), "Joe's Mac", None),  # not a DNS label: no .local name at all
+    ],
+)
+def test_bonjour_name(
+    monkeypatch: pytest.MonkeyPatch, platform: str, scutil: Any, hostname: str, expected: str | None
+) -> None:
+    import socket
+    import subprocess
+
+    from atlas.ui_server import dev
+
+    monkeypatch.setattr(dev.sys, "platform", platform)
+    monkeypatch.setattr(subprocess, "run", scutil)
+    monkeypatch.setattr(socket, "gethostname", lambda: hostname)
+    assert dev.bonjour_name() == expected

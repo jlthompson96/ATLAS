@@ -40,9 +40,11 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import socket
+import subprocess
 import sys
 import tempfile
 import time
@@ -210,12 +212,32 @@ async def _idle_sleep_loop(controller: HostPowerController) -> None:
             log.info("idle sleep: %s", type(answer).__name__)
 
 
+_DNS_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+
+
+def bonjour_name() -> str | None:
+    """The name this machine answers to as ``<name>.local``, or None if it has no usable one.
+
+    On macOS that is the Local Hostname (System Settings > General > Sharing), which is often not the hostname:
+    ``gethostname()`` can be anything DHCP or ``scutil --set HostName`` gave it, and that doesn't resolve as .local.
+    """
+    name = ""
+    if sys.platform == "darwin":
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            name = subprocess.run(
+                ["/usr/sbin/scutil", "--get", "LocalHostName"], capture_output=True, text=True, timeout=5, check=True
+            ).stdout.strip()
+    if not name:
+        name = socket.gethostname().split(".")[0]
+    return name.lower() if _DNS_LABEL.fullmatch(name) else None
+
+
 # RFC 1918 only. (``is_private`` also accepts documentation, benchmarking and other special ranges.)
 _HOME_NETWORKS = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 
-def lan_identity() -> tuple[str, str] | None:
-    """(this Mac's LAN IPv4 address, its Bonjour name ``<host>.local``), or None without an RFC 1918 address.
+def lan_identity() -> tuple[str, ...] | None:
+    """(this Mac's LAN IPv4 address, then its ``<name>.local`` if it has one), or None without an RFC 1918 address.
 
     The UDP "connect" sends nothing; it only asks the OS which local address would route outward.
     """
@@ -223,12 +245,12 @@ def lan_identity() -> tuple[str, str] | None:
         s.connect(("192.0.2.1", 9))  # TEST-NET-1: never contacted
         ip = s.getsockname()[0]
         if any(ipaddress.ip_address(ip) in net for net in _HOME_NETWORKS):
-            host = socket.gethostname().split(".")[0].lower()
-            return ip, f"{host}.local"
+            name = bonjour_name()
+            return (ip, f"{name}.local") if name else (ip,)
     return None
 
 
-def ensure_dev_files(directory: Path, lan: tuple[str, str] | None = None) -> tuple[Path, Path, bytes, str]:
+def ensure_dev_files(directory: Path, lan: Sequence[str] | None = None) -> tuple[Path, Path, bytes, str]:
     """``lan``: also serve the HUD on the home network (``--lan``), with its own certificate in ``tls-lan/``."""
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     if lan is None:
@@ -522,17 +544,18 @@ async def run(args: argparse.Namespace) -> int:
     await server.start()
     await asyncio.wait_for(server.core_connected.wait(), 10)
     url = f"https://localhost:{server.bound_port}"
+    ca_pem = cert.parent / "ca.pem"  # tls/ or, with --lan, tls-lan/ (which localhost then uses too)
     print(f"\nATLAS dev server: {url}")
     if lan is not None:
-        print(
-            f"On your home network (phone): https://{lan[1]}:{server.bound_port} or https://{lan[0]}:{server.bound_port}"
-            f"  (trust {directory}/tls-lan/ca.pem on the phone first: docs/runbooks/voice-dev.md)"
-        )
+        urls = " or ".join(f"https://{name}:{server.bound_port}" for name in reversed(lan))
+        print(f"On your home network (phone): {urls}  (trust {ca_pem} on the phone first: docs/runbooks/voice-dev.md)")
     print(f"Pairing code (remote device, 10 min, single use): {server.pairing.create('remote')}")
     if args.kiosk_code:
         print(f"Pairing code (kiosk, view-only): {server.pairing.create('kiosk')}")
     print(
-        f"Step-up PIN: {DEV_PIN}.  The browser will warn about the dev certificate; trust {directory}/tls/ca.pem or proceed."
+        f"Step-up PIN: {DEV_PIN}.  The browser will warn about the dev certificate unless this Mac trusts it:\n"
+        f"  security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db {ca_pem}\n"
+        "  (then restart the browser; or click Advanced > Proceed). A new certificate needs trusting again."
     )
     if link is None:
         print("Panels and system status: sample data (scripted model).")
