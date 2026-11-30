@@ -8,6 +8,7 @@
     type QualitySetting,
     type TemperatureSetting
   } from '../state/settings.svelte';
+  import ActivityJournal from './ActivityJournal.svelte';
   import LayoutEditor from './LayoutEditor.svelte';
   import Modal from './Modal.svelte';
 
@@ -15,58 +16,88 @@
   const { store, settings } = useHud();
 
   let editing = $state(false);
+  let tab = $state<'display' | 'activity'>('display');
   const active = $derived(resolveProfile(settings.profile, store.device?.role, settings.viewportWidth));
+  const xwide = $derived(tab === 'activity');
 </script>
 
 {#if editing}
   <LayoutEditor profile={active} onclose={() => (editing = false)} />
 {:else}
-  <Modal id="settings" title="Settings" {onclose}>
-    <div class="form">
-      <label for="set-quality">Orb rendering</label>
-      <select id="set-quality" class="input" value={settings.quality} onchange={(e) => settings.set({ quality: e.currentTarget.value as QualitySetting })}>
-        <option value="auto">Automatic (full, steps down if slow or hot)</option>
-        <option value="full">Full (WebGL2)</option>
-        <option value="lite">Lite (Canvas2D)</option>
-        <option value="static">Static (no animation)</option>
-      </select>
-
-      <label for="set-motion">Motion</label>
-      <select id="set-motion" class="input" value={settings.motion} onchange={(e) => settings.set({ motion: e.currentTarget.value as MotionSetting })}>
-        <option value="system">Follow system setting{settings.systemReducedMotion ? ' (reduce)' : ''}</option>
-        <option value="reduce">Reduce motion</option>
-        <option value="full">Allow motion</option>
-      </select>
-
-      <label for="set-profile">Layout profile</label>
-      <select id="set-profile" class="input" value={settings.profile} onchange={(e) => settings.set({ profile: e.currentTarget.value as ProfileSetting })}>
-        <option value="auto">Automatic ({active})</option>
-        <option value="kiosk">Kiosk</option>
-        <option value="remote">Remote</option>
-        <option value="compact">Compact</option>
-      </select>
-
-      <label for="set-temperature">Temperature</label>
-      <select id="set-temperature" class="input" value={settings.temperature} onchange={(e) => settings.set({ temperature: e.currentTarget.value as TemperatureSetting })}>
-        <option value="auto">Automatic ({localeTemperatureUnit(settings.locale) === 'f' ? '°F' : '°C'})</option>
-        <option value="f">Fahrenheit (°F, wind in mph)</option>
-        <option value="c">Celsius (°C, wind in km/h)</option>
-      </select>
+  <Modal id="settings" title="Settings" {onclose} {xwide}>
+    <div class="tabs" role="tablist" aria-label="Settings sections">
+      <button
+        type="button"
+        class="tab"
+        class:on={tab === 'display'}
+        role="tab"
+        aria-selected={tab === 'display'}
+        onclick={() => (tab = 'display')}
+      >
+        Display
+      </button>
+      <button
+        type="button"
+        class="tab"
+        class:on={tab === 'activity'}
+        role="tab"
+        aria-selected={tab === 'activity'}
+        onclick={() => (tab = 'activity')}
+      >
+        Activity
+      </button>
     </div>
 
-    <div class="actions">
-      <button class="btn" type="button" onclick={() => (editing = true)}>Edit layout ({active})…</button>
-      <button class="btn" type="button" onclick={() => store.requestSync()}>Resync</button>
-    </div>
+    {#if tab === 'display'}
+      <div class="form">
+        <label for="set-quality">Orb rendering</label>
+        <select id="set-quality" class="input" value={settings.quality} onchange={(e) => settings.set({ quality: e.currentTarget.value as QualitySetting })}>
+          <option value="auto">Automatic (full, steps down if slow or hot)</option>
+          <option value="full">Full (WebGL2)</option>
+          <option value="lite">Lite (Canvas2D)</option>
+          <option value="static">Static (no animation)</option>
+        </select>
 
-    <dl class="kv about">
-      <dt>Device</dt>
-      <dd>{store.device ? `${store.device.device_id} (${store.device.role})` : '—'}</dd>
-      <dt>Approvals</dt>
-      <dd>{store.canApprove ? 'allowed' : 'not on this device'}</dd>
-      <dt>Server</dt>
-      <dd>{store.server ? `${store.server.version} · schema ${store.server.schema_revision}` : '—'}</dd>
-    </dl>
+        <label for="set-motion">Motion</label>
+        <select id="set-motion" class="input" value={settings.motion} onchange={(e) => settings.set({ motion: e.currentTarget.value as MotionSetting })}>
+          <option value="system">Follow system setting{settings.systemReducedMotion ? ' (reduce)' : ''}</option>
+          <option value="reduce">Reduce motion</option>
+          <option value="full">Allow motion</option>
+        </select>
+
+        <label for="set-profile">Layout profile</label>
+        <select id="set-profile" class="input" value={settings.profile} onchange={(e) => settings.set({ profile: e.currentTarget.value as ProfileSetting })}>
+          <option value="auto">Automatic ({active})</option>
+          <option value="kiosk">Kiosk</option>
+          <option value="remote">Remote</option>
+          <option value="compact">Compact</option>
+        </select>
+
+        <label for="set-temperature">Temperature</label>
+        <select id="set-temperature" class="input" value={settings.temperature} onchange={(e) => settings.set({ temperature: e.currentTarget.value as TemperatureSetting })}>
+          <option value="auto">Automatic ({localeTemperatureUnit(settings.locale) === 'f' ? '°F' : '°C'})</option>
+          <option value="f">Fahrenheit (°F, wind in mph)</option>
+          <option value="c">Celsius (°C, wind in km/h)</option>
+        </select>
+      </div>
+
+      <div class="actions">
+        <button class="btn" type="button" onclick={() => (editing = true)}>Edit layout ({active})…</button>
+        <button class="btn" type="button" onclick={() => store.requestSync()}>Resync</button>
+      </div>
+
+      <dl class="kv about">
+        <dt>Device</dt>
+        <dd>{store.device ? `${store.device.device_id} (${store.device.role})` : '—'}</dd>
+        <dt>Approvals</dt>
+        <dd>{store.canApprove ? 'allowed' : 'not on this device'}</dd>
+        <dt>Server</dt>
+        <dd>{store.server ? `${store.server.version} · schema ${store.server.schema_revision}` : '—'}</dd>
+      </dl>
+    {:else}
+      <p class="lead">Parsed interaction journal — chat, research, approvals, and alerts from this Mac.</p>
+      <ActivityJournal />
+    {/if}
 
     <div class="actions">
       <button class="btn primary" type="button" onclick={onclose}>Done</button>
@@ -75,6 +106,34 @@
 {/if}
 
 <style>
+  .tabs {
+    display: flex;
+    gap: 4px;
+    margin-bottom: 10px;
+    border-bottom: 1px solid var(--line, rgba(120, 160, 190, 0.25));
+  }
+  .tab {
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.78rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 6px 10px 8px;
+    cursor: pointer;
+    margin-bottom: -1px;
+  }
+  .tab.on {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+  }
+  .lead {
+    margin: 0 0 4px;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
   .form {
     display: grid;
     gap: 4px;

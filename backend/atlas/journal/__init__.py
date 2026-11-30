@@ -5,5 +5,6 @@ saw in the HUD so you can re-read it later. Default path: ``.atlas-dev/journal/`
 """
 
 from atlas.journal.store import JOURNALED, InteractionJournal
+from atlas.journal.summary import summarize_entry
 
-__all__ = ["JOURNALED", "InteractionJournal"]
+__all__ = ["JOURNALED", "InteractionJournal", "summarize_entry"]

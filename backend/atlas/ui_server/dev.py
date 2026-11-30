@@ -639,6 +639,7 @@ async def run(args: argparse.Namespace) -> int:
         extra_origins=tuple(f"https://{name}:{args.port}" for name in lan) if lan else (),
     )
     server = build_server(cfg)
+    server.journal = journal
     await server.start()
     await asyncio.wait_for(server.core_connected.wait(), 10)
     url = f"https://localhost:{server.bound_port}"

@@ -14,6 +14,12 @@ Started with the Mac server: every `transcript.final`, `task.progress`, `action.
 
 ## Read it later
 
+### In the HUD
+
+Open **Settings → Activity**. Filter by chat / research / approvals, refresh, and expand a row for the full payload. Requires a paired **remote** device and privacy mode off. Mac-only HTTP (`GET /api/journal`); not part of `events.v1`.
+
+### CLI
+
 ```sh
 cd backend
 .venv/bin/python -m atlas.journal show
@@ -25,4 +31,4 @@ cd backend
 
 ## Privacy
 
-This file holds conversation text and research summaries on disk, unencrypted, on your Mac. Delete the file or run `purge` if you want it gone. Do not commit it; `.atlas-dev/` is ignored.
+This file holds conversation text and research summaries on disk, unencrypted, on your Mac. Delete the file or run `purge` if you want it gone. Do not commit it; `.atlas-dev/` is ignored. The Activity tab refuses to load while privacy mode is on.

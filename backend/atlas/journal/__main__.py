@@ -10,34 +10,18 @@ cd backend
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
 from atlas.journal.store import JOURNALED, InteractionJournal
+from atlas.journal.summary import summarize_entry
 
 REPO_DEV = Path(__file__).resolve().parents[2] / ".atlas-dev" / "journal"
 
 
 def _fmt_ts(ms: int) -> str:
     return datetime.fromtimestamp(ms / 1000, tz=UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
-
-
-def _one_line(entry_type: str, payload: dict) -> str:  # type: ignore[type-arg]
-    if entry_type == "transcript.final":
-        role = payload.get("role", "?")
-        text = str(payload.get("text", "")).replace("\n", " / ")
-        return f"{role}: {text[:200]}"
-    if entry_type == "task.progress":
-        return f"research {payload.get('status')} step={payload.get('step')} {payload.get('title', '')}"
-    if entry_type == "action.pending":
-        return f"pending {payload.get('kind')} {payload.get('summary', '')}"
-    if entry_type == "action.resolved":
-        return f"resolved {payload.get('outcome')} {payload.get('action_id', '')}"
-    if entry_type == "alert":
-        return f"alert {payload.get('code')} {payload.get('message', '')}"
-    return json.dumps(payload, ensure_ascii=False)[:200]
 
 
 def cmd_show(args: argparse.Namespace) -> int:
@@ -48,7 +32,7 @@ def cmd_show(args: argparse.Namespace) -> int:
         print("(journal empty)", file=sys.stderr)
         return 0
     for row in rows:
-        print(f"{_fmt_ts(row.ts_ms)}  {row.type:18}  {_one_line(row.type, dict(row.payload))}")
+        print(f"{_fmt_ts(row.ts_ms)}  {row.type:18}  {summarize_entry(row.type, dict(row.payload))}")
     return 0
 
 

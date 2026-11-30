@@ -7,6 +7,17 @@ from pathlib import Path
 
 from atlas.core.control import EventHub
 from atlas.journal.store import InteractionJournal
+from atlas.journal.summary import summarize_entry
+
+
+def test_summarize_and_api_rows(tmp_path: Path) -> None:
+    journal = InteractionJournal(tmp_path, clock_ms=lambda: 42)
+    journal.append("transcript.final", {"role": "assistant", "text": "hi\nthere"})
+    journal.append("alert", {"alert_id": "a1", "level": "info", "code": "X", "message": "ping"})
+    rows = journal.api_rows(limit=10)
+    assert [r["type"] for r in rows] == ["alert", "transcript.final"]
+    assert rows[1]["summary"] == "assistant: hi / there"
+    assert summarize_entry("privacy.mode", {"on": True}) == "privacy on"
 
 
 def test_journal_records_transcript_and_skips_noise(tmp_path: Path) -> None:
