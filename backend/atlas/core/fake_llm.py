@@ -85,6 +85,9 @@ def demo_responder(
 ) -> Turn:
     if schema is not None:
         return text_turn(json.dumps(example_for(schema)))
+    # Research post-fetch summary (atlas.research.summarize): no tools, evidence-only prose.
+    if messages and messages[0].role is Role.SYSTEM and "summarize verified web research" in messages[0].content:
+        return text_turn(_scripted_research_summary(messages[-1].content))
     last = messages[-1]
     if last.role is Role.TOOL:
         return text_turn("Here is what I found:\n" + last.content)
@@ -96,6 +99,26 @@ def demo_responder(
     if any(w in text for w in ("email", "inbox", "mail", "messages")):
         return call_turn(("read_index", {"source": "all", "limit": 5}))
     return text_turn("(scripted model) I can tell the time, search memory and list your inbox.")
+
+
+def _scripted_research_summary(user_content: str) -> str:
+    """Deterministic prose from the evidence pack so Mac scripted mode is not a raw dump."""
+    cites: list[str] = []
+    for line in user_content.splitlines():
+        line = line.strip()
+        if line.startswith("[src-") and "]" in line:
+            cites.append(line[1 : line.index("]")])
+    cite = ", ".join(f"[{c}]" for c in cites[:4]) or "[src-1]"
+    topic = "the topic"
+    for line in user_content.splitlines():
+        if line.startswith("Topic:"):
+            topic = line[len("Topic:") :].strip()[:80] or topic
+            break
+    return (
+        f"According to the provided sources, here is a short summary of {topic}. "
+        f"The verified quotes support the main points above {cite}. "
+        "Details beyond those quotes are not asserted."
+    )
 
 
 class ScriptedBackend(LLMBackend):

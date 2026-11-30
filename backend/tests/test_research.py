@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from atlas.core.auditing import RecordingAuditSink
+from atlas.core.fake_llm import ScriptedBackend, text_turn
 from atlas.core.pending import ListEventSink
 from atlas.core.tools import ResearchQueue
 from atlas.egress.gateway import (
@@ -25,10 +26,12 @@ from atlas.egress.gateway import (
 )
 from atlas.egress.research_api import FetchRequest, GatewayError, SearchRequest
 from atlas.egress.url_policy import UrlPolicyError, parse_http_url
+from atlas.llm.interface import BackendUnreachable
 from atlas.research.citations import Claim, Source, extractive_claims, verify
 from atlas.research.page_text import extract_research_text
 from atlas.research.runner import TaskSpec, run_task
 from atlas.research.store import ResultStore
+from atlas.research.summarize import format_evidence, short_fallback, summarize_findings
 
 # Minimal Cloudflare-like interstitial (Britannica-shaped): challenge copy, noindex, thin body.
 _CLOUDFLARE_CHALLENGE_HTML = b"""<!DOCTYPE html>
@@ -178,6 +181,7 @@ def test_runner_completes_with_result_and_honours_kill() -> None:
     egress = RecordingAuditSink("atlas-egress")
     core = RecordingAuditSink("atlas-core")
     gateway = LocalResearchGateway(egress, search=fake_search, fetch=fake_fetch)
+    # No LLM: chat must still finish with a short non-raw fallback (not host:snippet bullets).
     queue = ResearchQueue(events, gateway=gateway, store=store, core_audit=core, clock_ms=lambda: 1_700_000_000_000)
 
     async def body() -> None:
@@ -200,6 +204,8 @@ def test_runner_completes_with_result_and_honours_kill() -> None:
         # Outcome also lands in the chat transcript (not only the Research panel).
         chat = [t for t in events.of_type("transcript.final") if t.get("role") == "assistant"]
         assert chat and "Research finished" in chat[-1]["text"] and chat[-1]["provenance"]["tainted"] is True
+        assert "summary was not available" in chat[-1]["text"]
+        assert "- en.wikipedia.org:" not in chat[-1]["text"]
 
         # Second task: kill while search is still in flight.
         async def slow_search(query: str):
@@ -220,6 +226,74 @@ def test_runner_completes_with_result_and_honours_kill() -> None:
         assert any(r["kind"] == "system" and r["system"]["event"] == "task_killed" for r in core.records)
 
     run(body())
+
+
+def test_chat_gets_llm_summary_not_raw_host_dump() -> None:
+    """After fetch+verify, chat text is the model summary — not ``- host: snippet`` bullets."""
+    narrative = (
+        "Solar panels convert sunlight into electricity for home use [src-1]. "
+        "Photovoltaic modules are the usual residential form [src-2]."
+    )
+    llm = ScriptedBackend(script=[text_turn(narrative)])
+    events = ListEventSink()
+    store = ResultStore()
+    gateway = LocalResearchGateway(RecordingAuditSink("atlas-egress"), search=fake_search, fetch=fake_fetch)
+    queue = ResearchQueue(
+        events,
+        gateway=gateway,
+        store=store,
+        core_audit=RecordingAuditSink("atlas-core"),
+        clock_ms=lambda: 1_700_000_000_000,
+        llm=llm,
+    )
+
+    async def body() -> None:
+        await queue.enqueue("solar panels for a home", unattended=False)
+        for _ in range(100):
+            if events.of_type("task.progress") and events.of_type("task.progress")[-1]["status"] in (
+                "done",
+                "failed",
+                "killed",
+            ):
+                break
+            await asyncio.sleep(0.02)
+        chat = [t for t in events.of_type("transcript.final") if t.get("role") == "assistant"]
+        assert chat and narrative in chat[-1]["text"]
+        assert "Sources:" in chat[-1]["text"]
+        assert "- en.wikipedia.org:" not in chat[-1]["text"]
+        assert "Just a moment" not in chat[-1]["text"]
+        assert llm.calls and "summarize verified web research" in llm.calls[0].messages[0].content
+        assert "Topic: solar panels for a home" in llm.calls[0].messages[-1].content
+        assert "[src-1]" in llm.calls[0].messages[-1].content
+
+    run(body())
+
+
+def test_summarize_findings_falls_back_on_llm_error() -> None:
+    class Boom(ScriptedBackend):
+        async def chat(  # type: ignore[override]
+            self,
+            messages: object,
+            *,
+            max_tokens: int,
+            tools: object = None,
+            response_schema: object = None,
+            deadline: float | None = None,
+        ):
+            raise BackendUnreachable("down")
+            yield  # pragma: no cover — async generator so ``async for`` raises on start
+
+    src = Source("src-1", "https://example.org/a", 1, "a" * 64, "Solar panels convert sunlight into electricity today.")
+    claim = Claim(
+        "Solar panels convert sunlight into electricity today.",
+        "src-1",
+        "Solar panels convert sunlight into electricity today.",
+    )
+    assert run(summarize_findings(Boom(script=[]), question="solar", claims=[claim], sources=[src])) is None
+    fb = short_fallback("solar", n_sources=1)
+    assert "Research finished: solar" in fb and "en.wikipedia.org" not in fb
+    pack = format_evidence([claim], [src])
+    assert "[src-1]" in pack and "quote:" in pack
 
 
 def test_extractive_claims_come_from_source_text() -> None:

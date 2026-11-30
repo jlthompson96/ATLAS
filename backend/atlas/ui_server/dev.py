@@ -114,6 +114,13 @@ def dev_responder(
     messages: Sequence[Message], tools: Sequence[ToolSpec] | None, schema: Mapping[str, Any] | None
 ) -> Turn:
     """The CLI's demo model plus two requests that exercise approvals and the research queue."""
+    if (
+        schema is None
+        and messages
+        and messages[0].role is Role.SYSTEM
+        and "summarize verified web research" in messages[0].content
+    ):
+        return demo_responder(messages, tools, schema)
     if schema is None:
         last = messages[-1]
         if last.role is Role.TOOL and "pending the user's approval" in last.content:

@@ -5,7 +5,7 @@ Source: PLAN §2.13, Phase 5 first slice. Off-hours wake, nftables, and the Pi `
 ## What this gives you
 
 - Say **`research solar panels`** (scripted model) or ask the live model to research something.
-- ATLAS queues a task, searches (fake corpus by default, or a private SearXNG), fetches pages through the research gateway, and writes a short **cited** summary.
+- ATLAS queues a task, searches (fake corpus by default, or a private SearXNG), fetches pages through the research gateway, verifies quotes, then asks the Mac LLM for a short **cited** prose summary in chat (not a raw title/snippet dump). If the model is unavailable, chat gets a short fallback instead.
 - The **Research** panel shows progress; **Kill** / **Kill switch** stop the task and revoke its gateway token (KS-1).
 - Research never sees email, Discord, calendar or memory (existing `RESEARCH_NEEDS_USER` / PlainText question rules). Fetches need **provenance** (search hit or link from an already-fetched page). Private addresses are blocked (RT-9).
 
