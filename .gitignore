@@ -44,8 +44,9 @@ frontend/hud/dist/
 *.safetensors
 *.bin
 
-# --- Benchmarks: raw captures stay local; summaries in bench/results/ are committed ---
+# --- Benchmarks / red-team: raw captures stay local; summaries in */results/ are committed ---
 bench/**/raw/
+tests/**/raw/
 *.pcap
 *.pcapng
 
