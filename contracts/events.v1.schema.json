@@ -3,7 +3,7 @@
   "$id": "urn:atlas:contracts:events:v1",
   "title": "ATLAS backend <-> HUD event stream, v1",
   "description": "Every WebSocket text frame on /ws/events is one JSON envelope. Validate server->client frames against #/$defs/ServerMessage and client->server frames against #/$defs/ClientMessage. Source: PLAN.md §4.5. Versioning rules: contracts/README.md.",
-  "x-atlas-schema-revision": "1.5.0",
+  "x-atlas-schema-revision": "1.6.0",
   "oneOf": [
     { "$ref": "#/$defs/ServerMessage" },
     { "$ref": "#/$defs/ClientMessage" }
@@ -587,6 +587,18 @@
                   "cost_basis": { "$ref": "#/$defs/Decimal" },
                   "gain": { "$ref": "#/$defs/Decimal" },
                   "gain_pct": { "$ref": "#/$defs/SignedPct" }
+                }
+              }
+            },
+            "history": {
+              "type": "array", "maxItems": 400,
+              "description": "Since 1.6.0. The total value at each trading day's close, oldest first (the latest 400). Never sent to a kiosk device (atlas-ui removes it); absent in the redacted shape (privacy mode).",
+              "items": {
+                "type": "object", "additionalProperties": false, "required": ["date", "value"],
+                "properties": {
+                  "date": { "$ref": "#/$defs/Date" },
+                  "value": { "$ref": "#/$defs/Decimal" },
+                  "cost_basis": { "$ref": "#/$defs/Decimal" }
                 }
               }
             }

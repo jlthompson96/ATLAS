@@ -2,7 +2,7 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.5.0" as const;
+export const SCHEMA_REVISION = "1.6.0" as const;
 
 export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
@@ -365,6 +365,12 @@ export type PortfolioData = {
     cost_basis?: Decimal;
     gain?: Decimal;
     gain_pct?: SignedPct;
+  })[];
+  /** Since 1.6.0. The total value at each trading day's close, oldest first (the latest 400). Never sent to a kiosk device (atlas-ui removes it); absent in the redacted shape (privacy mode). */
+  history?: ({
+    date: Date;
+    value: Decimal;
+    cost_basis?: Decimal;
   })[];
 };
 
