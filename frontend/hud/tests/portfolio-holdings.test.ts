@@ -72,3 +72,52 @@ describe('all holdings (events.v1 1.5.0)', () => {
     }
   });
 });
+
+describe('value over time (events.v1 1.6.0)', () => {
+  const history = [
+    { date: '2026-08-03', value: '3000.00' },
+    { date: '2026-10-15', value: '3400.00' },
+    { date: '2026-11-20', value: '3500.00' },
+    { date: '2026-11-27', value: '3600.00' }
+  ];
+
+  it('draws the chosen range and the change over it, with today live', async () => {
+    const { default: ValueChart } = await import('../src/lib/panels/ValueChart.svelte');
+    const h = mountHud(ValueChart as never, { props: { history, today: { date: '2026-11-30', value: '3700.00' } } });
+    try {
+      expect(h.target.querySelector('polyline')).not.toBeNull();
+      expect(h.target.textContent).toContain('+300.00 (+8.82%) since 2026-10-15'); // 3M: from 3,400 to today's 3,700
+      const all = [...h.target.querySelectorAll<HTMLButtonElement>('.ranges button')].find((b) => b.textContent === 'All');
+      all?.click();
+      await settle();
+      expect(h.target.textContent).toContain('+700.00 (+23.33%) since 2026-08-03');
+      const month = [...h.target.querySelectorAll<HTMLButtonElement>('.ranges button')].find((b) => b.textContent === '1M');
+      month?.click();
+      await settle();
+      expect(h.target.textContent).toContain('+200.00 (+5.71%) since 2026-11-20');
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('explains an empty history instead of drawing nothing', async () => {
+    const { default: ValueChart } = await import('../src/lib/panels/ValueChart.svelte');
+    const h = mountHud(ValueChart as never, { props: { history: [], today: { date: '2026-11-30', value: '3700.00' } } });
+    try {
+      expect(h.target.querySelector('polyline')).toBeNull();
+      expect(h.target.textContent).toContain('one point per trading day');
+    } finally {
+      h.cleanup();
+    }
+  });
+
+  it('the panel shows a sparkline when there is history', async () => {
+    const { default: Portfolio } = await import('../src/lib/panels/Portfolio.svelte');
+    const h = mountHud(Portfolio as never, { snapshot: snapshot({ panels: [panel({ ...DATA, history }) as never] }) });
+    try {
+      expect(h.target.querySelector('svg[aria-label^="Value, last 30 closes"]')).not.toBeNull();
+    } finally {
+      h.cleanup();
+    }
+  });
+});

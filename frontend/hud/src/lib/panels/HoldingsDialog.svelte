@@ -2,6 +2,7 @@
   import { decimalSign, formatClock, formatDecimal, formatPct, safeText } from '../format/text';
   import type { PortfolioData } from '../generated/events';
   import Modal from '../ui/Modal.svelte';
+  import ValueChart from './ValueChart.svelte';
 
   type Unlocked = Extract<PortfolioData, { locked: false }>;
   type Row = NonNullable<Unlocked['holdings']>[number];
@@ -47,6 +48,11 @@
   const gt = $derived(decimalSign(data.total_gain));
   const notLive = $derived((data.holdings ?? []).filter((r) => r.kind === 'equity' && r.priced !== 'live').length);
 
+  /** The trading day of a timestamp, as atlas-market dates its history (US Eastern). */
+  function easternDate(ms: number): string {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(ms);
+  }
+
   function sortBy(key: Key): void {
     if (sortKey === key) descending = !descending;
     else {
@@ -72,6 +78,7 @@
   <p class="sub">
     {data.holdings?.length ?? 0} positions · as of {formatClock(data.as_of)}{data.nav_as_of ? ` · fund NAV as of ${data.nav_as_of}` : ''}
   </p>
+  <ValueChart history={data.history ?? []} today={{ date: easternDate(data.as_of), value: data.total_value }} />
   {#if notLive}
     <p class="note" role="note">
       {notLive} stock{notLive === 1 ? '' : 's'} not priced live yet (shown at cost or the export price, so gain and day change stay at 0); the next

@@ -18,11 +18,17 @@ WITHHELD_TYPES = frozenset(
 )
 
 
+#: Portfolio fields a kiosk never receives.
+KIOSK_HIDDEN = frozenset({"holdings", "history"})
+
+
 def for_role(update: Mapping[str, Any], role: str) -> Mapping[str, Any]:
     """A panel as a device of ``role`` may see it outside privacy mode. The kiosk (a wall display) never gets the
-    portfolio's full holdings list, only the total and top movers (events.v1 1.5.0, owner's decision)."""
-    if role == "kiosk" and update.get("panel_id") == "portfolio" and "holdings" in update.get("data", {}):
-        return {**update, "data": {k: v for k, v in update["data"].items() if k != "holdings"}}
+    portfolio's full holdings list or its value history, only the total and top movers (events.v1 1.5.0 and 1.6.0,
+    owner's decisions)."""
+    data = update.get("data", {})
+    if role == "kiosk" and update.get("panel_id") == "portfolio" and any(k in data for k in KIOSK_HIDDEN):
+        return {**update, "data": {k: v for k, v in data.items() if k not in KIOSK_HIDDEN}}
     return update
 
 

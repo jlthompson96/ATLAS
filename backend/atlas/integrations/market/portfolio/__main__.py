@@ -197,7 +197,8 @@ def main(argv: list[str] | None = None) -> int:
                 print("Dry run: nothing written.")
                 return 0
             old = _unlock(vault)
-            imported = dataclasses.replace(result.portfolio, alerts=old.alerts)  # a re-import keeps your rules
+            # A re-import keeps your alert rules and value history.
+            imported = dataclasses.replace(result.portfolio, alerts=old.alerts, history=old.history)
             diff = changes(old, imported)
             print("\n".join(diff) if diff else "No changes in quantities.")
             if input("Save this as your portfolio? [y/N] ").strip().lower() != "y":

@@ -14,6 +14,9 @@ Document, version 1 (inside the vault only)::
      "alerts": {"move_pct": "<dec>"|null, "rules": [{"id": "r1", "symbol": "SPY", "kind": "move|above|below",
                                                      "value": "<dec>"}]}}
 
+``history`` (optional): ``[{"date": "YYYY-MM-DD", "value": "<dec>", "cost_basis": "<dec>"|null}]``, one point per
+trading day's close, oldest first (events.v1 1.6.0). Amounts over time: encrypted with everything else (D21).
+
 ``alerts`` is optional (a document without it gets the default: every holding, ±5% in a day). The rules live in
 here because they say what you hold and what you watch (``atlas.integrations.market.portfolio.alerts``).
 
@@ -194,12 +197,50 @@ class AlertRules:
         return tuple(sorted({r.symbol for r in self.rules}))
 
 
+DATE_RE: Final = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+MAX_HISTORY: Final = 5000  # about 20 years of trading days
+HISTORY_SHOWN: Final = 400  # events.v1 PortfolioData.history maxItems
+
+
+@dataclass(frozen=True)
+class HistoryPoint:
+    date: str
+    value: Decimal
+    cost_basis: Decimal | None = None
+
+    def __post_init__(self) -> None:
+        if not DATE_RE.fullmatch(self.date):
+            raise ValueError("bad history date")
+        object.__setattr__(self, "value", bounded(self.value, MAX_MONEY, "history value", allow_zero=True))
+        if self.cost_basis is not None:
+            basis = bounded(self.cost_basis, MAX_MONEY, "history cost basis", allow_zero=True)
+            object.__setattr__(self, "cost_basis", basis)
+
+    def to_json(self) -> dict[str, Any]:
+        return {"date": self.date, "value": money(self.value)} | (
+            {} if self.cost_basis is None else {"cost_basis": money(self.cost_basis)}
+        )
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> HistoryPoint:
+        basis = d.get("cost_basis")
+        return cls(str(d["date"]), Decimal(d["value"]), None if basis is None else Decimal(basis))
+
+
 @dataclass(frozen=True)
 class Portfolio:
     accounts: tuple[Account, ...] = ()
     export_date: str | None = None
     imported_at: int | None = None
     alerts: AlertRules = AlertRules()
+    history: tuple[HistoryPoint, ...] = ()
+
+    def __post_init__(self) -> None:
+        if len(self.history) > MAX_HISTORY:
+            object.__setattr__(self, "history", self.history[-MAX_HISTORY:])
+        dates = [p.date for p in self.history]
+        if dates != sorted(set(dates)):
+            raise ValueError("history dates out of order or repeated")
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -208,6 +249,7 @@ class Portfolio:
             "imported_at": self.imported_at,
             "accounts": [a.to_json() for a in self.accounts],
             "alerts": self.alerts.to_json(),
+            "history": [p.to_json() for p in self.history],
         }
 
     @classmethod
@@ -219,6 +261,7 @@ class Portfolio:
             d.get("export_date"),
             d.get("imported_at"),
             AlertRules.from_json(d.get("alerts")),
+            tuple(HistoryPoint.from_json(p) for p in d.get("history", [])),
         )
 
     @property
@@ -303,6 +346,8 @@ def valuation(portfolio: Portfolio, quotes: Mapping[str, RawQuote], now_ms: int)
     if has_funds and portfolio.export_date:
         data["nav_as_of"] = portfolio.export_date
     data["holdings"] = holdings(portfolio, quotes, total)
+    if portfolio.history:
+        data["history"] = [p.to_json() for p in portfolio.history[-HISTORY_SHOWN:]]
     return data
 
 

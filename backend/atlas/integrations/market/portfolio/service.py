@@ -12,6 +12,9 @@ SECURITY-CRITICAL (portfolio encryption, PLAN.md §2.16 D21): reviewer agent bef
 * After unlocking, the holdings' symbols are handed to ``on_holdings`` so the market poller requests them as hidden
   symbols (D22); they are never shown in the Markets panel. Symbols that only have alert rules go the same way.
 * Alert rules (``alerts``) are checked on every publish; what fired today goes in the panel's ``alerts``.
+* **Value history** (events.v1 1.6.0): after each trading day's close, the first good round whose quotes are from
+  that session adds one point (date, value, cost basis) to the encrypted document: one small vault write a trading
+  day, only while unlocked (locked days are gaps). The startup round on a weekend records the Friday it missed.
 * **CSV import from the HUD** (events.v1 1.4.0, services.md 1.7.1): ``portfolio.import.preview`` parses the CSV text
   in memory (never written, never logged) and keeps one pending import for 10 minutes; ``portfolio.import.save``
   writes it to the vault (alert rules kept), adds new holdings to the request set (D22, as the terminal import does)
@@ -33,16 +36,18 @@ import socket
 import stat
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import date
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Final
 
 from atlas.audit.peercred import PeerCredentialError
 from atlas.integrations.market import requestset
+from atlas.integrations.market.calendar import EASTERN, last_close_before
 from atlas.integrations.market.portfolio.alerts import AlertEngine
 from atlas.integrations.market.portfolio.fidelity import ImportError_, diff, parse_positions, quantity_text
 from atlas.integrations.market.portfolio.link import CALL_TIMEOUT_S, MarketClient
-from atlas.integrations.market.portfolio.model import Portfolio, figures, panel, valuation
+from atlas.integrations.market.portfolio.model import HistoryPoint, Portfolio, figures, panel, valuation
 from atlas.integrations.market.portfolio.vault import BadPassphrase, Vault, VaultError
 from atlas.integrations.market.twelvedata import SYMBOL_RE, RawQuote
 from atlas.uipeer import UI_PEER, PeerAuthenticator
@@ -190,7 +195,8 @@ class PortfolioService:
             except Exception as exc:  # never a traceback, never the text
                 log.warning("portfolio import: unreadable file (%s)", type(exc).__name__)
                 return "IMPORT_INVALID", "The file isn't a readable Fidelity positions export", None
-            new = dataclasses.replace(result.portfolio, alerts=self.portfolio.alerts)  # your alert rules stay
+            # Your alert rules and value history stay.
+            new = dataclasses.replace(result.portfolio, alerts=self.portfolio.alerts, history=self.portfolio.history)
             rows, unchanged = diff(self.portfolio, new)
             changes = []
             for number, symbol, before, after in rows[:MAX_CHANGES]:
@@ -263,7 +269,35 @@ class PortfolioService:
         """Every good market round (``MarketPoller(on_quotes=...)``)."""
         self._quotes = dict(quotes)
         if self.unlocked:
+            await self._record_close(now_ms)
             await self.publish(now_ms)
+
+    async def _record_close(self, now_ms: int) -> None:
+        """One history point for the most recent session that has closed, if these quotes are from it."""
+        async with self._lock:
+            portfolio, quotes = self.portfolio, self._quotes
+            if portfolio is None or not quotes:
+                return
+            try:
+                close = last_close_before(datetime.fromtimestamp(now_ms / 1000, UTC))
+                latest = max(q.as_of_ms for q in quotes.values())
+                if close is None:
+                    return
+                day = close.astimezone(EASTERN).date().isoformat()
+                quoted = datetime.fromtimestamp(latest / 1000, UTC).astimezone(EASTERN).date().isoformat()
+                if quoted != day or (portfolio.history and portfolio.history[-1].date >= day):
+                    return  # mid-session, stale quotes, or already recorded
+                data = valuation(portfolio, quotes, now_ms)
+                value = Decimal(data["total_value"])
+                basis = value - Decimal(data["total_gain"]) if "total_gain" in data else None
+                point = HistoryPoint(day, value, basis)
+                new = dataclasses.replace(portfolio, history=(*portfolio.history, point))
+                await asyncio.to_thread(self._vault.save, new.to_json())
+            except Exception as exc:  # the panel still publishes; the point is tried again next round
+                log.error("portfolio history: close not recorded: %s", type(exc).__name__)
+                return
+            self.portfolio = new
+            log.info("portfolio history: close of %s recorded (%d points)", day, len(new.history))
 
     async def publish(self, now_ms: int | None = None) -> None:
         now = self._clock() if now_ms is None else now_ms

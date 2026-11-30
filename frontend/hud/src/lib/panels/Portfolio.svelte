@@ -1,6 +1,7 @@
 <script lang="ts">
   import Panel from '../ui/Panel.svelte';
   import ImportDialog from './ImportDialog.svelte';
+  import Sparkline from '../ui/Sparkline.svelte';
   import HoldingsDialog from './HoldingsDialog.svelte';
   import { useHud } from '../ctx';
   import { decimalSign, formatClock, formatDecimal, formatPct, safeText, trendGlyph } from '../format/text';
@@ -107,7 +108,12 @@
   {:else if portfolioUnlocked(p.data)}
     {@const d = p.data}
     {@const ds = decimalSign(d.day_change)}
-    <p class="value mono"><span class="sub">USD</span> {formatDecimal(d.total_value)}</p>
+    <div class="valrow">
+      <p class="value mono"><span class="sub">USD</span> {formatDecimal(d.total_value)}</p>
+      {#if d.history?.length}
+        <Sparkline values={[...d.history.slice(-30).map((h) => Number(h.value)), Number(d.total_value)]} label="Value, last 30 closes and now" width={96} height={26} />
+      {/if}
+    </div>
     <p class="mono day" class:pos={ds > 0} class:neg={ds < 0}>
       <span aria-hidden="true">{trendGlyph(ds)}</span>
       {ds > 0 ? '+' : ''}{formatDecimal(d.day_change)} ({formatPct(d.day_change_pct)}) today
@@ -221,5 +227,11 @@
   }
   .warn {
     color: var(--warn);
+  }
+  .valrow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
   }
 </style>
