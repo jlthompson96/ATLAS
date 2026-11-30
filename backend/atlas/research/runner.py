@@ -1,0 +1,169 @@
+"""Run one interactive research task: search → fetch → extractive cited summary (PLAN §2.13).
+
+No private data enters this path: the only input is the user's question string. The gateway enforces
+budgets, provenance and the private-address block. Kill sets ``stop`` and revokes the capability.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import secrets
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from typing import Any, Final
+
+from atlas.core.sanitize import sanitize
+from atlas.egress.research_api import (
+    BUDGET_INTERACTIVE,
+    BUDGET_UNATTENDED,
+    FetchRequest,
+    GatewayError,
+    ResearchGateway,
+    SearchRequest,
+)
+from atlas.research.citations import Source, collapse_ws, extractive_claims, verify
+from atlas.research.store import ResearchResult, ResultStore
+
+log = logging.getLogger("atlas.research")
+
+MAX_FETCHES: Final = 4
+LOW_COVERAGE_HITS: Final = 2
+
+ProgressFn = Callable[[Mapping[str, Any]], Awaitable[None]]
+
+
+@dataclass
+class TaskSpec:
+    task_id: str
+    question: str
+    unattended: bool
+    token: str
+
+
+async def run_task(
+    spec: TaskSpec,
+    gateway: ResearchGateway,
+    store: ResultStore,
+    *,
+    progress: ProgressFn,
+    stop: asyncio.Event,
+    clock_ms: Callable[[], int],
+) -> str:
+    """Drive one task to ``done``, ``failed`` or ``killed``. Returns that final status."""
+    budget = dict(BUDGET_UNATTENDED if spec.unattended else BUDGET_INTERACTIVE)
+    # task.progress Budget has steps/time_s/tokens/bytes — drop pages before emitting.
+    emit_budget = {k: budget[k] for k in ("steps", "time_s", "tokens", "bytes")}
+    used = {"steps": 0, "time_s": 0, "tokens": 0, "bytes": 0}
+    flags: list[str] = []
+    started = clock_ms()
+
+    async def emit(
+        status: str, *, step: int, result_ref: str | None = None, extra_flags: list[str] | None = None
+    ) -> None:
+        used["time_s"] = max(0, (clock_ms() - started) // 1000)
+        used["steps"] = step
+        payload: dict[str, Any] = {
+            "task_id": spec.task_id,
+            "kind": "research",
+            "status": status,
+            "title": spec.question[:120],
+            "redacted": False,
+            "step": step,
+            "budget": dict(emit_budget),
+            "used": dict(used),
+            "unattended": spec.unattended,
+        }
+        all_flags = list(dict.fromkeys([*(extra_flags or []), *flags]))
+        if all_flags:
+            payload["flags"] = all_flags[:4]
+        if result_ref is not None:
+            payload["result_ref"] = result_ref
+        await progress(payload)
+
+    await emit("running", step=0)
+    if stop.is_set():
+        await emit("killed", step=0)
+        return "killed"
+
+    try:
+        hits = await gateway.search(SearchRequest(task_id=spec.task_id, query=spec.question, token=spec.token))
+    except GatewayError as exc:
+        if exc.reason == "kill_switch" or stop.is_set():
+            await emit("killed", step=1)
+            return "killed"
+        log.warning("research search failed: %s", exc.code)
+        await emit("failed", step=1)
+        return "failed"
+
+    used["steps"] = 1
+    if len(hits) < LOW_COVERAGE_HITS:
+        flags.append("low_source_coverage")
+    await emit("running", step=1)
+
+    sources: list[Source] = []
+    step = 1
+    for hit in hits[:MAX_FETCHES]:
+        if stop.is_set():
+            await emit("killed", step=step)
+            return "killed"
+        step += 1
+        try:
+            page = await gateway.fetch(FetchRequest(task_id=spec.task_id, url=hit.url, token=spec.token))
+        except GatewayError as exc:
+            if exc.reason == "kill_switch" or stop.is_set():
+                await emit("killed", step=step)
+                return "killed"
+            log.info("research fetch skipped %s: %s", hit.url.split("?", 1)[0][:60], exc.code)
+            await emit("running", step=step)
+            continue
+        used["bytes"] = min(emit_budget["bytes"], used["bytes"] + len(page.body))
+        text = sanitize(page.body, media_type="text/html").text
+        if not text.strip():
+            text = sanitize(page.body, media_type="text/plain").text
+        text = collapse_ws(text)
+        sid = f"src-{len(sources) + 1}"
+        sources.append(
+            Source(
+                source_id=sid,
+                url=page.url,
+                fetched_at_ms=clock_ms(),
+                content_sha256=page.content_sha256,
+                text=text,
+            )
+        )
+        await emit("running", step=step)
+
+    if not sources:
+        flags.append("low_source_coverage")
+        await emit("failed", step=step, extra_flags=flags)
+        return "failed"
+
+    claims = extractive_claims(sources, question=spec.question)
+    report = verify(claims, {s.source_id: s for s in sources})
+    if report.failures:
+        flags.append("citation_failures")
+    result_id = "res-" + secrets.token_hex(6)
+    store.put(
+        ResearchResult(
+            result_id=result_id,
+            task_id=spec.task_id,
+            question=spec.question,
+            summary=report.summary,
+            sources=tuple(
+                {
+                    "source_id": s.source_id,
+                    "url": s.url,
+                    "fetched_at_ms": s.fetched_at_ms,
+                    "content_sha256": s.content_sha256,
+                }
+                for s in sources
+            ),
+            flags=tuple(flags),
+        )
+    )
+    if stop.is_set():
+        await emit("killed", step=step, result_ref=result_id)
+        return "killed"
+    await emit("done", step=step, result_ref=result_id, extra_flags=flags)
+    return "done"

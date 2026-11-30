@@ -90,6 +90,7 @@ from atlas.core.portfolio_answer import alert_notice, portfolio_answer
 from atlas.core.portfolio_figures import FiguresRefused
 from atlas.core.prompt import PromptPart, TrustedText
 from atlas.core.taint import Source, SourceKind, TaintedStr, UntrustedContent, VariableStore
+from atlas.core.tools import ResearchQueue
 from atlas.policy.types import DecisionChannel
 
 log = logging.getLogger("atlas.core.control")
@@ -405,6 +406,7 @@ class ControlServer:
         peers: PeerAuthenticator,
         clock_ms: Callable[[], int],
         text_hooks: TextHooks | None = None,
+        research: ResearchQueue | None = None,
     ) -> None:
         self._hub = hub
         self._text_hooks = text_hooks
@@ -417,6 +419,7 @@ class ControlServer:
         self._executor = executor
         self._peers = peers
         self._clock = clock_ms
+        self._research = research
         self._server: asyncio.Server | None = None
         self._busy = False
         self._utterance = 0
@@ -662,13 +665,21 @@ class ControlServer:
             )
 
     async def _op_task_kill(self, req: Json) -> Json:
-        task = self._hub.model.tasks.get(str(req.get("task_id")))
+        task_id = str(req.get("task_id"))
+        task = self._hub.model.tasks.get(task_id)
         if task is None:
             raise _Refuse("UNKNOWN_TASK")
-        await self._hub.emit("task.progress", {**task, "status": "killed"})
+        stopped = False
+        if self._research is not None:
+            stopped = await self._research.kill(task_id)
+        if not stopped and task["status"] in ("queued", "running", "blocked"):
+            # No live worker (stub queue, or already finished): still mark it killed for the HUD.
+            await self._hub.emit("task.progress", {**task, "status": "killed"})
         return {"ok": True}
 
     async def _op_killswitch_all(self, req: Json) -> Json:
+        if self._research is not None:
+            await self._research.kill_all()
         for task in list(self._hub.model.tasks.values()):
             if task["status"] in ("queued", "running", "blocked"):
                 await self._hub.emit("task.progress", {**task, "status": "killed"})

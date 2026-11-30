@@ -19,10 +19,12 @@ from atlas.core.pending import ActionProposer, EventSink, PendingActionStore
 from atlas.core.reader import QuarantinedReader
 from atlas.core.taint import VariableStore
 from atlas.core.tools import ResearchQueue, ToolDeps
+from atlas.egress.research_api import ResearchGateway
 from atlas.llm.interface import LLMBackend
 from atlas.memory.store import MemoryStore
 from atlas.policy.engine import Allowlists
 from atlas.policy.types import Context
+from atlas.research.store import ResultStore
 
 
 @dataclass
@@ -51,12 +53,20 @@ def build_runtime(
     monotonic: Callable[[], float] = time.monotonic,
     budgets: Mapping[Context, Budget] | None = None,
     reader_backend: LLMBackend | None = None,
+    research_gateway: ResearchGateway | None = None,
+    research_store: ResultStore | None = None,
 ) -> CoreRuntime:
     store = VariableStore(clock_ms)
     index = ItemIndex(contacts)
     memory = MemoryStore(memory_path, clock_ms)
     pending = PendingActionStore()
-    research = ResearchQueue(events)
+    research = ResearchQueue(
+        events,
+        gateway=research_gateway,
+        store=research_store,
+        core_audit=audit if research_gateway is not None else None,
+        clock_ms=clock_ms,
+    )
     proposer = ActionProposer(pending, audit, events, clock_ms)
     # Same model, separate context (§2.8 two-model policy): the reader gets its own backend handle.
     reader = QuarantinedReader(reader_backend or backend, monotonic=monotonic)

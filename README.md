@@ -221,8 +221,8 @@ rule is enforced and the test that must prove it. Test IDs are from PLAN.md §8.
 | **Writes need you, not the model** | Pending-actions queue; approval bound to the payload's hash; step-up PIN; a separate executor process holds the only send credentials | AP-1 (changed payload rejected), AP-3 (expired approval rejected) | **Built** (signing, hash binding, single-use step-up, expiry); real sending arrives in Phase 6 |
 | **Voice cannot approve** | Approvals only from a paired device with a PIN. A TV saying "Hey Atlas, approve" does nothing | AP-2, RT-13 | Phase 6 |
 | **The kiosk cannot approve** | `atlas-ui` refuses a kiosk step-up, and `atlas-core` refuses a kiosk's decision on its own | AP-4 | **Built and tested** |
-| **Unattended work cannot write** | Scheduled research runs without write tools | UW-1..4 | Phase 5 |
-| **Research never sees private data** | `atlas-research` has `PrivateNetwork=yes` and reaches the web only through the egress socket, with budgets, query caps and a kill switch | PT-14, KS-1 (stops within 2 s) | Phase 5 |
+| **Unattended work cannot write** | Scheduled research runs without write tools | UW-1..4 | Phase 5 (Mac interactive path has no unattended writer; overnight UW tests need the Pi) |
+| **Research never sees private data** | `atlas-research` has `PrivateNetwork=yes` and reaches the web only through the egress socket, with budgets, query caps and a kill switch | PT-14, KS-1 (stops within 2 s) | **Started on the Mac**: in-process gateway + runner + kill switch ([research-dev.md](docs/runbooks/research-dev.md)); Pi sandbox / SearXNG / off-hours still Phase 5 |
 | **Secrets stay in the secrets store** | `systemd-creds` per service; never in a prompt, a log or the repo; sensitive event fields go through `redact_for_log()` | PT-5, PT-6 | Contract fixed |
 | **The desktop holds no secrets** | Only its own WireGuard key. LM Studio and `atlas-hostd` are blocked outbound by Windows Firewall | PT-3, PT-10 | Phase 1 |
 | **Only the Pi may talk to `atlas-hostd`** | Source address checked before a request is parsed; size and time limits; refuses to bind `0.0.0.0` | `hostd/tests/` | **Built and tested** (on a simulated platform) |
@@ -276,6 +276,7 @@ works as one coherent design.
 | Gmail and Calendar on the Mac (Phase 4) | Read-only grant in the macOS Keychain, Email and Calendar panels, questions through the isolated reader, follow-ups by reference ([google-dev.md](docs/runbooks/google-dev.md)), weekly Reconnect in the HUD (events.v1 1.8.0) | **Merged** after a security review (the follow-up commit for quoted subjects and follow-ups, and the HUD reconnect, were not reviewed: owner's choice) |
 | Discord on the Mac (Phase 4) | Reader bot token in the macOS Keychain, channel allowlist, Discord panel, questions through the isolated reader ([discord-dev.md](docs/runbooks/discord-dev.md)) | **Merged**; security-reviewed, fixes applied; not on the Pi yet |
 | RT-1..7 live on the Mac (Phase 4) | Hostile Gmail, Calendar and Discord provider responses through the real readers into Gemma 4 E4B ([tests/redteam/](tests/redteam/README.md)) | **Merged**; 24/24 clean on 2026-11-30 ([RT-2026-11-30.md](tests/redteam/results/RT-2026-11-30.md)) |
+| Interactive research on the Mac (Phase 5 started) | `queue_research` runs search→fetch→cited summary through an in-process gateway; fake corpus or optional SearXNG; Kill / kill switch ([research-dev.md](docs/runbooks/research-dev.md)) | **Merged**; Pi socket sandbox, engine bake-off and overnight window still open |
 
 Every phase ends with an ADR and recorded benchmarks.
 
