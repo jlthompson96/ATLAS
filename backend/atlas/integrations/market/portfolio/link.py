@@ -1,4 +1,4 @@
-"""atlas-ui's client for ``market.sock`` (services.md 1.7.1). Stdlib only: atlas-ui doesn't ship ``cryptography``.
+"""atlas-ui's client for ``market.sock`` (services.md 1.7.2). Stdlib only: atlas-ui doesn't ship ``cryptography``.
 
 One request per connection. The passphrase and the CSV text are sent once and never kept or logged here.
 """
@@ -16,6 +16,9 @@ READ_LIMIT: Final = 1024 * 1024  # a preview of 300 changes is well under this
 CODES: Final = frozenset({"BAD_PASSPHRASE", "RATE_LIMITED", "NOT_AVAILABLE", "INVALID_MESSAGE"})
 IMPORT_CODES: Final = frozenset(
     {"PORTFOLIO_LOCKED", "RATE_LIMITED", "IMPORT_INVALID", "UNKNOWN_IMPORT", "NOT_AVAILABLE", "INVALID_MESSAGE"}
+)
+RULE_CODES: Final = frozenset(
+    {"PORTFOLIO_LOCKED", "RATE_LIMITED", "RULE_INVALID", "UNKNOWN_RULE", "NOT_AVAILABLE", "INVALID_MESSAGE"}
 )
 Json = dict[str, Any]
 
@@ -64,10 +67,17 @@ class MarketClient:
             return None, None
         return _refused(reply)
 
+    async def alert_rule(self, change: Json) -> tuple[str | None, str | None]:
+        """One events.v1 ``PortfolioAlertRule`` (already validated against the contract by atlas-ui)."""
+        reply = await self._call({"op": "portfolio.alert_rule", **change})
+        if reply is not None and reply.get("ok") is True:
+            return None, None
+        return _refused(reply, RULE_CODES)
 
-def _refused(reply: Json | None) -> tuple[str, str | None]:
+
+def _refused(reply: Json | None, codes: frozenset[str] = IMPORT_CODES) -> tuple[str, str | None]:
     if reply is None:
         return "NOT_AVAILABLE", "The portfolio service isn't reachable"
     code, message = reply.get("code"), reply.get("message")
-    code = code if isinstance(code, str) and code in IMPORT_CODES else "NOT_AVAILABLE"
+    code = code if isinstance(code, str) and code in codes else "NOT_AVAILABLE"
     return code, message[:200] if isinstance(message, str) else None

@@ -47,6 +47,10 @@ class FakeBackend:
         self.calls.append(("portfolio.import." + decision, {"import_id": import_id}))
         return "NOT_AVAILABLE", None
 
+    async def portfolio_alert_rule(self, change: Json) -> tuple[str | None, str | None]:
+        self.calls.append(("portfolio.alert_rule", dict(change)))
+        return None, None
+
     async def core_call(self, op: str, **fields: Any) -> Json | None:
         self.calls.append((op, fields))
         return {"ok": True} if self.online else None

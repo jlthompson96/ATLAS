@@ -276,7 +276,7 @@ def test_only_atlas_panels_may_publish_and_only_weather() -> None:
         {"updated_at": True},
         {"stale_since": "now"},
         {"data": []},
-        {"data": {"blob": "x" * 70_000}},
+        {"data": {"blob": "x" * 140_000}},  # over core.control.MAX_PANEL_BYTES (128 KiB)
         {"extra": 1},
     ],
 )

@@ -19,7 +19,15 @@ SECURITY-CRITICAL (portfolio encryption, PLAN.md §2.16 D21): reviewer agent bef
   in memory (never written, never logged) and keeps one pending import for 10 minutes; ``portfolio.import.save``
   writes it to the vault (alert rules kept), adds new holdings to the request set (D22, as the terminal import does)
   and republishes; ``portfolio.import.discard`` forgets it. Only while unlocked; at most 10 previews in 10 minutes.
-  atlas-ui checks the device, privacy mode and the step-up PIN before it asks for a save.
+  atlas-ui checks the device, privacy mode and the step-up PIN before it asks for a save. The save rebases on the
+  current alert rules and history (review S2), so a close recorded after the preview isn't lost.
+* **Alert rules from the HUD** (events.v1 1.7.0, services.md 1.7.2): ``portfolio.alert_rule`` adds, removes or sets
+  the default; validated by ``model.AlertRules``, the request set first, then the vault; applied at once and shown in
+  the panel's ``alert_rules``. Only while unlocked; at most 30 changes in 10 minutes. atlas-ui checks the device and
+  privacy mode; no step-up (owner, 2026-11-30). Logged: the change kind and rule count, never a symbol or value.
+* **The file changed outside atlas-market** (a terminal ``passwd``, ``import`` or ``alerts``; review B1): every save is
+  a compare-and-swap (``Vault``). On ``VaultChanged`` nothing is written, the portfolio locks (panel "Locked") and
+  the next unlock reads the new file, with the new passphrase if it changed.
 """
 
 from __future__ import annotations
@@ -47,8 +55,19 @@ from atlas.integrations.market.calendar import EASTERN, last_close_before
 from atlas.integrations.market.portfolio.alerts import AlertEngine
 from atlas.integrations.market.portfolio.fidelity import ImportError_, diff, parse_positions, quantity_text
 from atlas.integrations.market.portfolio.link import CALL_TIMEOUT_S, MarketClient
-from atlas.integrations.market.portfolio.model import HistoryPoint, Portfolio, figures, panel, valuation
-from atlas.integrations.market.portfolio.vault import BadPassphrase, Vault, VaultError
+from atlas.integrations.market.portfolio.model import (
+    MAX_MOVE_PCT,
+    MAX_RULES,
+    AlertRules,
+    HistoryPoint,
+    Portfolio,
+    RuleKind,
+    cost_basis_total,
+    figures,
+    panel,
+    valuation,
+)
+from atlas.integrations.market.portfolio.vault import BadPassphrase, Vault, VaultChanged, VaultError
 from atlas.integrations.market.twelvedata import SYMBOL_RE, RawQuote
 from atlas.uipeer import UI_PEER, PeerAuthenticator
 
@@ -68,6 +87,11 @@ IMPORT_WINDOW_MS: Final = 600_000
 MAX_CHANGES: Final = 300  # events.v1 PortfolioPreview.changes
 MAX_SKIPPED: Final = 50
 IMPORT_ID_RE: Final = re.compile(r"^imp-[0-9a-f]{16}$")
+MAX_RULE_CHANGES: Final = 30  # portfolio.alert_rule per RULE_WINDOW_MS: each one rewrites the file on the card
+RULE_WINDOW_MS: Final = 600_000
+DECIMAL_RE: Final = re.compile(r"^(0|[1-9][0-9]{0,11})(\.[0-9]{1,8})?$")  # events.v1 Decimal, non-negative, bounded
+RULE_ID_RE: Final = re.compile(r"^r[1-9][0-9]{0,5}$")
+RULE_KINDS: Final = ("move", "above", "below")
 
 __all__ = ["MarketClient", "MarketServer", "PortfolioService", "UnlockLimiter"]
 
@@ -129,6 +153,7 @@ class PortfolioService:
         self._request_dir = request_dir  # market.json lives here; None: the request set isn't updated (tests)
         self._pending: _Pending | None = None
         self._previews: list[int] = []
+        self._rule_changes: list[int] = []
 
     @property
     def unlocked(self) -> bool:
@@ -219,6 +244,8 @@ class PortfolioService:
                 "changes": changes,
                 "unchanged": unchanged,
                 "skipped": [{"what": what[:100], "why": why[:200]} for what, why in result.skipped[:MAX_SKIPPED]],
+                "changes_total": len(rows),  # events.v1 1.7.0: nothing is cut without saying so
+                "skipped_total": len(result.skipped),
             }
             if new.export_date:
                 preview["export_date"] = new.export_date
@@ -233,7 +260,8 @@ class PortfolioService:
             if pending is None or pending.import_id != import_id or now > pending.expires_at:
                 self._pending = None if pending is not None and now > pending.expires_at else pending
                 return "UNKNOWN_IMPORT", "That import has expired; drop the file again"
-            new = pending.portfolio
+            # Rebase on what is current now (review S2): a close recorded or a rule changed after the preview stays.
+            new = dataclasses.replace(pending.portfolio, alerts=self.portfolio.alerts, history=self.portfolio.history)
             if (
                 self._request_dir is not None
             ):  # the request set first (review S2 of the alerts): never a holding unrequested
@@ -244,12 +272,21 @@ class PortfolioService:
                     return "NOT_AVAILABLE", "The market request set is full or unreadable; nothing changed"
             try:
                 await asyncio.to_thread(self._vault.save, new.to_json())
+            except VaultChanged:
+                self._changed_outside()
+                changed = True
             except (VaultError, OSError) as exc:
                 log.error("portfolio import: save failed: %s", type(exc).__name__)
                 return "NOT_AVAILABLE", "The portfolio file couldn't be written; nothing changed"
-            self.portfolio, self._pending = new, None
-            n = sum(len(a.positions) for a in new.accounts)
-            log.info("portfolio imported: %d accounts, %d positions", len(new.accounts), n)
+            else:
+                changed = False
+                self.portfolio, self._pending = new, None
+            if not changed:
+                n = sum(len(a.positions) for a in new.accounts)
+                log.info("portfolio imported: %d accounts, %d positions", len(new.accounts), n)
+        if changed:
+            await self._publish_locked()
+            return "PORTFOLIO_LOCKED", "The portfolio file changed outside ATLAS; unlock it again"
         try:
             if self._on_holdings is not None:
                 self._on_holdings(tuple(sorted({*new.priced_symbols, *new.alerts.symbols})))
@@ -264,6 +301,89 @@ class PortfolioService:
                 return "UNKNOWN_IMPORT"
             self._pending = None
             return None
+
+    # --- alert rules from the HUD (events.v1 1.7.0) -------------------------------------------------------------
+
+    async def alert_rule(self, change: Json) -> tuple[str | None, str | None]:
+        """(code, message) for one ``PortfolioAlertRule`` (already shape-checked by ``MarketServer``)."""
+        added: tuple[str, ...] = ()
+        async with self._lock:
+            if self.portfolio is None:
+                return "PORTFOLIO_LOCKED", "Unlock the portfolio first"
+            now = self._clock()
+            self._rule_changes = [t for t in self._rule_changes if t > now - RULE_WINDOW_MS]
+            if len(self._rule_changes) >= MAX_RULE_CHANGES:
+                return "RATE_LIMITED", "Too many alert changes; try again in a few minutes"
+            self._rule_changes.append(now)
+            rules = self.portfolio.alerts
+            kind = change["change"]
+            try:
+                if kind == "add":
+                    rule_kind: RuleKind = change["kind"]
+                    value = Decimal(change["value"])
+                    if rule_kind == "move" and value > MAX_MOVE_PCT:
+                        return "RULE_INVALID", "A move is at most 100%"
+                    if len(rules.rules) >= MAX_RULES:
+                        return "RULE_INVALID", "At most 50 rules"
+                    rules, _ = rules.add(change["symbol"], rule_kind, value)
+                    if change["symbol"] not in self.portfolio.priced_symbols:
+                        added = (change["symbol"],)
+                elif kind == "remove":
+                    removed = rules.remove(change["rule_id"])
+                    if removed is None:
+                        return "UNKNOWN_RULE", "There is no such rule"
+                    rules = removed
+                else:
+                    move = None if change["move_pct"] is None else Decimal(change["move_pct"])
+                    if move is not None and move > MAX_MOVE_PCT:
+                        return "RULE_INVALID", "A move is at most 100%"
+                    rules = AlertRules(move, rules.rules)
+                new = dataclasses.replace(self.portfolio, alerts=rules)
+                doc = new.to_json()
+                Portfolio.from_json(doc)  # review B1 of the alerts: never save a document that wouldn't load again
+            except ValueError as exc:  # model messages name the field, never a value
+                return "RULE_INVALID", str(exc)[:100] or "Out of range"
+            if added and self._request_dir is not None:  # the request set first (review S2 of the alerts)
+                try:
+                    await asyncio.to_thread(requestset.add_extra, self._request_dir, added)
+                except requestset.RequestSetError as exc:
+                    log.error("portfolio alert rule: request set refused the symbol: %s", type(exc).__name__)
+                    return "RULE_INVALID", "The market request set can't take another symbol"
+            try:
+                await asyncio.to_thread(self._vault.save, doc)
+            except VaultChanged:
+                self._changed_outside()
+                changed = True
+            except (VaultError, OSError) as exc:
+                log.error("portfolio alert rule: save failed: %s", type(exc).__name__)
+                return "NOT_AVAILABLE", "The portfolio file couldn't be written; nothing changed"
+            else:
+                changed = False
+                self.portfolio = new
+                log.info("portfolio alert rules: %s (%d rules)", kind, len(rules.rules))
+        if changed:
+            await self._publish_locked()
+            return "PORTFOLIO_LOCKED", "The portfolio file changed outside ATLAS; unlock it again"
+        try:
+            if added and self._on_holdings is not None:
+                self._on_holdings(tuple(sorted({*new.priced_symbols, *new.alerts.symbols})))
+            await self.publish()
+        except Exception as exc:  # saved is saved; the panel catches up on the next market round
+            log.error("portfolio publish after an alert change failed: %s", type(exc).__name__)
+        return None, None
+
+    def _changed_outside(self) -> None:
+        """Under ``self._lock``, after ``VaultChanged`` (the vault already locked itself): forget the document."""
+        self.portfolio, self._pending = None, None
+        log.warning("portfolio file changed outside atlas-market; locked until the next unlock")
+
+    async def _publish_locked(self) -> None:
+        try:
+            await self._publish(panel({"locked": True}, self._clock()))
+            if self._publish_figures is not None:
+                await self._publish_figures(None)
+        except Exception as exc:
+            log.error("portfolio publish after locking failed: %s", type(exc).__name__)
 
     async def on_quotes(self, quotes: Mapping[str, RawQuote], now_ms: int) -> None:
         """Every good market round (``MarketPoller(on_quotes=...)``)."""
@@ -288,16 +408,22 @@ class PortfolioService:
                 if quoted != day or (portfolio.history and portfolio.history[-1].date >= day):
                     return  # mid-session, stale quotes, or already recorded
                 data = valuation(portfolio, quotes, now_ms)
-                value = Decimal(data["total_value"])
-                basis = value - Decimal(data["total_gain"]) if "total_gain" in data else None
-                point = HistoryPoint(day, value, basis)
+                point = HistoryPoint(day, Decimal(data["total_value"]), cost_basis_total(portfolio))  # review N3
                 new = dataclasses.replace(portfolio, history=(*portfolio.history, point))
                 await asyncio.to_thread(self._vault.save, new.to_json())
+            except VaultChanged:
+                self._changed_outside()
+                locked = True
             except Exception as exc:  # the panel still publishes; the point is tried again next round
                 log.error("portfolio history: close not recorded: %s", type(exc).__name__)
                 return
-            self.portfolio = new
-            log.info("portfolio history: close of %s recorded (%d points)", day, len(new.history))
+            else:
+                locked = False
+                self.portfolio = new
+        if locked:
+            await self._publish_locked()
+            return
+        log.info("portfolio history: close of %s recorded (%d points)", day, len(new.history))
 
     async def publish(self, now_ms: int | None = None) -> None:
         now = self._clock() if now_ms is None else now_ms
@@ -316,6 +442,7 @@ class PortfolioService:
             fired = []
         if fired:
             data["alerts"] = [f.to_json() for f in fired]
+        data["alert_rules"] = _rules_json(self.portfolio.alerts)
         await self._publish(panel(data, now))
         if self._publish_figures is not None:
             await self._publish_figures(per_holding)
@@ -325,7 +452,7 @@ class PortfolioService:
 
 
 class MarketServer:
-    """``/run/atlas/market.sock``: one request per connection, ``{"op": "portfolio.unlock", "passphrase": ...}``."""
+    """``/run/atlas/market.sock``: one request per connection, ``{"op": ..., ...}``; operations in services.md 1.7.2."""
 
     def __init__(self, service: PortfolioService, peers: PeerAuthenticator) -> None:
         self._service = service
@@ -410,7 +537,45 @@ class MarketServer:
             else:
                 code, message = await self._service.import_discard(import_id), None
             return {"ok": True} if code is None else _refusal(code, message)
+        if op == "portfolio.alert_rule":
+            change = _alert_change(req)
+            if change is None:
+                return {"ok": False, "code": "INVALID_MESSAGE"}
+            code, message = await self._service.alert_rule(change)
+            return {"ok": True} if code is None else _refusal(code, message)
         return {"ok": False, "code": "INVALID_MESSAGE"}
+
+
+def _rules_json(rules: AlertRules) -> Json:
+    """events.v1 ``PortfolioData.alert_rules``."""
+    return {
+        "move_pct": None if rules.move_pct is None else quantity_text(rules.move_pct),
+        "rules": [
+            {"rule_id": r.id, "symbol": r.symbol, "kind": r.kind, "value": quantity_text(r.value)} for r in rules.rules
+        ],
+    }
+
+
+def _alert_change(req: Json) -> Json | None:
+    """The ``PortfolioAlertRule`` in a ``market.sock`` request, or None if it isn't one (``INVALID_MESSAGE``)."""
+    change = req.get("change")
+
+    def decimal(v: Any) -> bool:
+        return isinstance(v, str) and DECIMAL_RE.fullmatch(v) is not None
+
+    if change == "add" and set(req) == {"op", "change", "symbol", "kind", "value"}:
+        symbol, kind, value = req["symbol"], req["kind"], req["value"]
+        if isinstance(symbol, str) and SYMBOL_RE.fullmatch(symbol) and kind in RULE_KINDS and decimal(value):
+            return {"change": "add", "symbol": symbol, "kind": kind, "value": value}
+    elif change == "remove" and set(req) == {"op", "change", "rule_id"}:
+        rule_id = req["rule_id"]
+        if isinstance(rule_id, str) and RULE_ID_RE.fullmatch(rule_id):
+            return {"change": "remove", "rule_id": rule_id}
+    elif change == "default" and set(req) == {"op", "change", "move_pct"}:
+        move = req["move_pct"]
+        if move is None or decimal(move):
+            return {"change": "default", "move_pct": move}
+    return None
 
 
 def _refusal(code: str, message: str | None) -> Json:

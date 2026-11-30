@@ -3,7 +3,7 @@
   "$id": "urn:atlas:contracts:events:v1",
   "title": "ATLAS backend <-> HUD event stream, v1",
   "description": "Every WebSocket text frame on /ws/events is one JSON envelope. Validate server->client frames against #/$defs/ServerMessage and client->server frames against #/$defs/ClientMessage. Source: PLAN.md §4.5. Versioning rules: contracts/README.md.",
-  "x-atlas-schema-revision": "1.6.0",
+  "x-atlas-schema-revision": "1.7.0",
   "oneOf": [
     { "$ref": "#/$defs/ServerMessage" },
     { "$ref": "#/$defs/ClientMessage" }
@@ -74,7 +74,7 @@
                 "text.input", "ptt.start", "ptt.stop", "action.decide", "task.kill",
                 "killswitch.all", "privacy.set", "portfolio.unlock", "layout.save",
                 "clock.ping", "sync.request", "stepup.verify", "activity.ping", "ptt.audio",
-                "portfolio.import", "portfolio.import.decide"
+                "portfolio.import", "portfolio.import.decide", "portfolio.alert_rule"
               ]
             }
           }
@@ -94,7 +94,8 @@
         { "if": { "properties": { "type": { "const": "stepup.verify" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/StepupVerify" } } } },
         { "if": { "properties": { "type": { "const": "activity.ping" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/Empty" } } } },
         { "if": { "properties": { "type": { "const": "portfolio.import" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PortfolioImport" } } } },
-        { "if": { "properties": { "type": { "const": "portfolio.import.decide" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PortfolioImportDecide" } } } }
+        { "if": { "properties": { "type": { "const": "portfolio.import.decide" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PortfolioImportDecide" } } } },
+        { "if": { "properties": { "type": { "const": "portfolio.alert_rule" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PortfolioAlertRule" } } } }
       ]
     },
 
@@ -208,6 +209,8 @@
           }
         },
         "unchanged": { "type": "integer", "minimum": 0, "description": "Positions whose quantity stays the same." },
+        "changes_total": { "type": "integer", "minimum": 0, "description": "Since 1.7.0. How many changes there are before the list was cut to 300; the HUD shows \"and N more\" when larger than the list." },
+        "skipped_total": { "type": "integer", "minimum": 0, "description": "Since 1.7.0. How many rows were skipped before the list was cut to 50." },
         "skipped": {
           "type": "array", "maxItems": 50,
           "items": {
@@ -601,6 +604,25 @@
                   "cost_basis": { "$ref": "#/$defs/Decimal" }
                 }
               }
+            },
+            "alert_rules": {
+              "type": "object", "additionalProperties": false, "required": ["move_pct", "rules"],
+              "description": "Since 1.7.0. The alert rules kept in the encrypted portfolio file (§2.16), changed with portfolio.alert_rule. Never sent to a kiosk device (atlas-ui removes it); absent in the redacted shape (privacy mode).",
+              "properties": {
+                "move_pct": { "oneOf": [{ "$ref": "#/$defs/Decimal" }, { "type": "null" }], "description": "The default rule for every stock and ETF held: a move of at least this % in a day. null: off." },
+                "rules": {
+                  "type": "array", "maxItems": 50,
+                  "items": {
+                    "type": "object", "additionalProperties": false, "required": ["rule_id", "symbol", "kind", "value"],
+                    "properties": {
+                      "rule_id": { "$ref": "#/$defs/AlertRuleId" },
+                      "symbol": { "$ref": "#/$defs/Symbol" },
+                      "kind": { "$ref": "#/$defs/AlertRuleKind" },
+                      "value": { "$ref": "#/$defs/Decimal", "description": "move: a percentage; above/below: a price." }
+                    }
+                  }
+                }
+              }
             }
           }
         }
@@ -902,6 +924,33 @@
         "csv": { "type": "string", "minLength": 1, "maxLength": 200000, "x-atlas-sensitive": true, "description": "The Fidelity Positions export's text, read in the browser. Goes from atlas-ui straight to atlas-market (market.sock), never through atlas-core; held in memory only, never logged or written anywhere but the encrypted portfolio file (§2.16)." }
       },
       "description": "Since 1.4.0. Only from a device with can_unlock_portfolio, not in privacy mode, while the portfolio is unlocked. Answered by request.result; when ok, a portfolio.preview follows to this device only. At most 10 in 10 minutes (RATE_LIMITED)."
+    },
+    "AlertRuleId": { "type": "string", "pattern": "^r[1-9][0-9]{0,5}$" },
+    "AlertRuleKind": { "enum": ["move", "above", "below"], "description": "move: the symbol moves at least value % in a day, either way; above/below: its price reaches value." },
+    "PortfolioAlertRule": {
+      "description": "Since 1.7.0. One change to the alert rules. Only from a device with can_unlock_portfolio, not in privacy mode, while the portfolio is unlocked; no step-up. Goes from atlas-ui to atlas-market only. Answered by request.result (codes RULE_INVALID, UNKNOWN_RULE, FORBIDDEN_DEVICE, PRIVACY_MODE, PORTFOLIO_LOCKED, RATE_LIMITED, NOT_AVAILABLE); after ok the Portfolio panel republishes. At most 30 in 10 minutes.",
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["change", "symbol", "kind", "value"],
+          "properties": {
+            "change": { "const": "add" },
+            "symbol": { "$ref": "#/$defs/Symbol" },
+            "kind": { "$ref": "#/$defs/AlertRuleKind" },
+            "value": { "$ref": "#/$defs/Decimal", "description": "move: 0 < value <= 100 (%); above/below: 0 < value < 10^9. Checked by atlas-market (RULE_INVALID)." }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["change", "rule_id"],
+          "properties": { "change": { "const": "remove" }, "rule_id": { "$ref": "#/$defs/AlertRuleId" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["change", "move_pct"],
+          "properties": {
+            "change": { "const": "default" },
+            "move_pct": { "oneOf": [{ "$ref": "#/$defs/Decimal" }, { "type": "null" }], "description": "0 < value <= 100; null turns the default off." }
+          }
+        }
+      ]
     },
     "PortfolioImportDecide": {
       "type": "object", "additionalProperties": false, "required": ["import_id", "decision"],

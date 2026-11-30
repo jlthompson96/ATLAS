@@ -18,6 +18,11 @@
   const expired = $derived(remaining <= 0);
   const added = $derived(preview.changes.filter((c) => c.before === null).length);
   const removed = $derived(preview.changes.filter((c) => c.after === null).length);
+  // events.v1 1.7.0: the lists stop at 300 changes and 50 skipped rows; the totals say how many there really are.
+  const changesTotal = $derived(Math.max(preview.changes_total ?? 0, preview.changes.length));
+  const skippedTotal = $derived(Math.max(preview.skipped_total ?? 0, preview.skipped.length));
+  const moreChanges = $derived(changesTotal - preview.changes.length);
+  const moreSkipped = $derived(skippedTotal - preview.skipped.length);
 
   function quantity(q: string | null): string {
     return q === null ? '—' : safeText(q, 24);
@@ -65,7 +70,7 @@
 
     {#if preview.changes.length}
       <p class="sub">
-        {preview.changes.length} change{preview.changes.length === 1 ? '' : 's'}{added ? ` · ${added} new` : ''}{removed ? ` · ${removed} gone` : ''}
+        {changesTotal} change{changesTotal === 1 ? '' : 's'}{!moreChanges && added ? ` · ${added} new` : ''}{!moreChanges && removed ? ` · ${removed} gone` : ''}
         · {preview.unchanged} unchanged. Quantities:
       </p>
       <table>
@@ -81,18 +86,20 @@
           {/each}
         </tbody>
       </table>
+      {#if moreChanges}<p class="sub more">…and {moreChanges} more change{moreChanges === 1 ? '' : 's'} not listed here.</p>{/if}
     {:else}
       <p class="sub">No quantities change ({preview.unchanged} positions). Saving still updates prices and cost basis from the file.</p>
     {/if}
 
     {#if preview.skipped.length}
       <details>
-        <summary class="sub">{preview.skipped.length} row{preview.skipped.length === 1 ? '' : 's'} left out</summary>
+        <summary class="sub">{skippedTotal} row{skippedTotal === 1 ? '' : 's'} left out</summary>
         <ul class="skipped">
           {#each preview.skipped as s, i (i)}
             <li><span class="mono untrusted">{safeText(s.what, 40)}</span>: {safeText(s.why, 200)}</li>
           {/each}
         </ul>
+        {#if moreSkipped}<p class="sub more">…and {moreSkipped} more not listed here.</p>{/if}
       </details>
     {/if}
 
@@ -116,6 +123,9 @@
   .sub,
   .note {
     margin: 6px 0;
+  }
+  .more {
+    color: var(--warn);
   }
   .note {
     font-size: 0.85rem;

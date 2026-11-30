@@ -12,6 +12,10 @@ Format (one JSON object, UTF-8)::
 * KDF parameters are bounds-checked **before** deriving (t <= 4, m <= 256 MiB, p <= 4), so a tampered file can make
   an unlock cost at most about a second and 256 MiB (review S1).
 * Writes are atomic (temporary file, fsync, rename) and 0600.
+* **Compare and swap** (review B1 of the holdings/history review): ``save`` writes only over the exact file this
+  object last read or wrote (SHA-256 of its bytes). If something else changed it in between (a terminal ``passwd``,
+  ``import`` or ``alerts`` while atlas-market holds the portfolio unlocked), ``save`` raises ``VaultChanged`` and
+  locks, so a long-running process can never put back an old document or an old passphrase.
 * Nothing here logs; the passphrase and key never appear in an exception message.
 
 ``lock()`` overwrites the key buffer this class holds. That is best effort: the ``bytes`` Argon2 returns, the
@@ -24,6 +28,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import json
 import os
 import secrets
@@ -61,6 +66,10 @@ class KdfParams:
 
 class VaultError(Exception):
     """The file is missing, unreadable, malformed or out of bounds. Never says anything about the passphrase."""
+
+
+class VaultChanged(VaultError):
+    """The file changed since this object read or wrote it; nothing was written, and the vault is now locked."""
 
 
 class BadPassphrase(VaultError):
@@ -111,6 +120,7 @@ class Vault:
         self._params = params or KdfParams()
         self._key: bytearray | None = None
         self._kdf: dict[str, Any] | None = None
+        self._digest: bytes | None = None  # SHA-256 of the file as last read or written (None: no file yet)
 
     @property
     def exists(self) -> bool:
@@ -131,7 +141,7 @@ class Vault:
 
     def unlock(self, passphrase: str) -> dict[str, Any]:
         """Derive the key, decrypt, keep the key. Raises ``BadPassphrase`` or ``VaultError``."""
-        header, nonce, ct = self._read()
+        header, nonce, ct, digest = self._read()
         kdf = header["kdf"]
         params = KdfParams(kdf["t"], kdf["m"], kdf["p"])
         params.check()
@@ -143,7 +153,7 @@ class Vault:
             _wipe(key)
             raise BadPassphrase("wrong passphrase") from None
         self.lock()
-        self._key, self._kdf = key, kdf
+        self._key, self._kdf, self._digest = key, kdf, digest
         return _document(plain)
 
     def save(self, document: dict[str, Any]) -> None:
@@ -153,7 +163,12 @@ class Vault:
         plain = json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8")
         ct = AESGCM(bytes(self._key)).encrypt(nonce, plain, _aad(self._kdf))
         body = {"format": FORMAT, "v": VERSION, "kdf": self._kdf, "nonce": _b64(nonce), "ct": _b64(ct)}
-        _atomic_write(self.path, json.dumps(body, sort_keys=True).encode("utf-8"))
+        data = json.dumps(body, sort_keys=True).encode("utf-8")
+        if self._on_disk() != self._digest:
+            self.lock()
+            raise VaultChanged("the portfolio file changed since it was unlocked; unlock it again")
+        _atomic_write(self.path, data)
+        self._digest = hashlib.sha256(data).digest()
 
     def change_passphrase(self, new: str, document: dict[str, Any]) -> None:
         """Re-encrypt under a new passphrase and a new salt (needs the vault unlocked)."""
@@ -165,7 +180,16 @@ class Vault:
     def lock(self) -> None:
         if self._key is not None:
             _wipe(self._key)
-        self._key, self._kdf = None, None
+        self._key, self._kdf, self._digest = None, None, None
+
+    def _on_disk(self) -> bytes | None:
+        """SHA-256 of the file now (None: there is none). Unreadable counts as changed."""
+        try:
+            return hashlib.sha256(self.path.read_bytes()).digest()
+        except FileNotFoundError:
+            return None
+        except OSError:
+            return b"unreadable"
 
     # --- internals ---
 
@@ -174,15 +198,18 @@ class Vault:
             raise VaultError(f"the passphrase must be {MIN_PASSPHRASE} to {MAX_PASSPHRASE} characters")
         salt = secrets.token_bytes(SALT_BYTES)
         key = _derive(passphrase, salt, self._params)
+        digest = self._digest  # a new key for the same file: the compare-and-swap still applies
         self.lock()
         p = self._params
+        self._digest = digest
         self._key, self._kdf = key, {"alg": "argon2id", "t": p.t, "m": p.m, "p": p.p, "salt": _b64(salt)}
 
-    def _read(self) -> tuple[dict[str, Any], bytes, bytes]:
+    def _read(self) -> tuple[dict[str, Any], bytes, bytes, bytes]:
         try:
             if self.path.stat().st_size > MAX_FILE:
                 raise VaultError("the portfolio file is too large")
-            doc = json.loads(self.path.read_bytes())
+            raw = self.path.read_bytes()
+            doc = json.loads(raw)
         except FileNotFoundError:
             raise VaultError("no portfolio file yet") from None
         except (OSError, ValueError):
@@ -201,7 +228,7 @@ class Vault:
         ct = _unb64(doc.get("ct"))
         if len(ct) < 16:
             raise VaultError("malformed portfolio file")
-        return doc, nonce, ct
+        return doc, nonce, ct, hashlib.sha256(raw).digest()
 
 
 def _document(plain: bytes) -> dict[str, Any]:

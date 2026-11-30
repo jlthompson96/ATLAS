@@ -403,6 +403,11 @@ class UiServer:
             return "NOT_AVAILABLE", "There's no portfolio service"
         return await MarketClient(self.cfg.market_socket).import_decide(import_id, decision)
 
+    async def portfolio_alert_rule(self, change: Json) -> tuple[str | None, str | None]:
+        if self.cfg.market_socket is None:
+            return "NOT_AVAILABLE", "There's no portfolio service"
+        return await MarketClient(self.cfg.market_socket).alert_rule(change)
+
     async def _deliver_to_device(self, device_id: str, type_: str, payload: Json) -> None:
         for slot in list(self._slots.values()):
             if slot.session.device.device_id == device_id:

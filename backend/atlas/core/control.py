@@ -141,7 +141,7 @@ PANEL_SENSITIVITY: Final[dict[str, str]] = {
 }
 PANEL_KEYS: Final = frozenset({"panel_id", "sensitivity", "redacted", "updated_at", "stale_since", "data"})
 PANEL_REQUIRED: Final = frozenset({"panel_id", "sensitivity", "redacted", "updated_at", "data"})
-MAX_PANEL_BYTES: Final = 64 * 1024
+MAX_PANEL_BYTES: Final = 128 * 1024  # a worst-case portfolio panel is ~70 KB (tests/test_portfolio_alert_rules.py, N4)
 
 _DROP_ON: Final = frozenset({"denied", "expired", "executed", "failed", "withdrawn"})
 

@@ -8,11 +8,13 @@ apply to state -> privacy filter -> envelope -> schema validation -> stream chec
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import logging
 import secrets
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Final
 
 from atlas.ui_server import privacy
@@ -337,6 +339,8 @@ class Session:
                     {"account": "\u20260002", "symbol": "OLDCO", "before": "3", "after": None},
                 ],
                 "unchanged": 2,
+                "changes_total": 3,
+                "skipped_total": 1,
                 "skipped": [
                     {
                         "what": "OPT123C45",
@@ -345,6 +349,38 @@ class Session:
                 ],
             },
         )
+
+    async def _on_portfolio_alert_rule(self, seq: int, p: Json) -> None:
+        """events.v1 1.7.0: the rules live in the mock's copy of the panel; no step-up (as atlas-ui)."""
+        if await self._import_refused(seq):
+            return
+        panel = copy.deepcopy(self.model.panels["portfolio"])
+        rules = panel["data"].setdefault("alert_rules", {"move_pct": "5", "rules": []})
+        if p["change"] == "add":
+            if (p["kind"] == "move" and Decimal(p["value"]) > 100) or Decimal(p["value"]) <= 0:
+                await self._result(seq, False, "RULE_INVALID", "alert value out of range")
+                return
+            if len(rules["rules"]) >= 50:
+                await self._result(seq, False, "RULE_INVALID", "too many alert rules")
+                return
+            used = {int(r["rule_id"][1:]) for r in rules["rules"]}
+            rule_id = f"r{next(n for n in range(1, 52) if n not in used)}"
+            rules["rules"].append({"rule_id": rule_id, "symbol": p["symbol"], "kind": p["kind"], "value": p["value"]})
+        elif p["change"] == "remove":
+            kept = [r for r in rules["rules"] if r["rule_id"] != p["rule_id"]]
+            if len(kept) == len(rules["rules"]):
+                await self._result(seq, False, "UNKNOWN_RULE", "There is no such rule")
+                return
+            rules["rules"] = kept
+        else:
+            move = p["move_pct"]
+            if move is not None and not 0 < Decimal(move) <= 100:
+                await self._result(seq, False, "RULE_INVALID", "move % out of range")
+                return
+            rules["move_pct"] = move
+        panel["updated_at"] = self.clock.now()
+        await self.emit("panel.update", panel)
+        await self._result(seq, True)
 
     async def _on_portfolio_import_decide(self, seq: int, p: Json) -> None:
         if await self._import_refused(seq, discard=p["decision"] == "discard"):

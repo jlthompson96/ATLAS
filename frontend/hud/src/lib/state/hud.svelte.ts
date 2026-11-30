@@ -9,6 +9,7 @@ import type {
   LayoutProfile,
   LayoutSlots,
   PanelUpdate,
+  PortfolioAlertRule,
   PortfolioData,
   PortfolioPreview,
   PrivacyMode,
@@ -59,6 +60,9 @@ export const MAX_IMPORT_CHARS = 200_000;
 export const MAX_IMPORT_FRAME_BYTES = 240_000;
 /** A positions export is tens of KB: refuse anything bigger before reading it into memory. */
 export const MAX_IMPORT_FILE_BYTES = 1_000_000;
+/** events.v1 `Symbol` and a non-negative `Decimal`, checked before sending (atlas-market checks again). */
+const SYMBOL_RE = /^[A-Z0-9.^-]{1,12}$/;
+const RULE_VALUE_RE = /^(0|[1-9][0-9]{0,11})(\.[0-9]{1,8})?$/;
 
 /** Recordings end on their own just before the server's 30 s limit. */
 export const MAX_TALK_MS = 29_000;
@@ -529,6 +533,22 @@ export class HudStore {
     const r = await this.ask('portfolio.import.decide', { import_id: preview.import_id, decision, step_up_token: token }, { silent: true });
     if (r.ok || r.code === 'UNKNOWN_IMPORT') this.importPreview = null;
     return r;
+  }
+
+  /**
+   * One alert-rule change (events.v1 1.7.0): add, remove, or the default for every holding. No PIN; atlas-market
+   * checks the values (RULE_INVALID) and the Portfolio panel republishes with the new rules.
+   */
+  async changeAlertRule(change: PortfolioAlertRule): Promise<Outcome> {
+    if (change.change === 'add') {
+      if (!SYMBOL_RE.test(change.symbol)) return fail('RULE_INVALID', 'Enter a ticker symbol, like NVDA.');
+      if (!RULE_VALUE_RE.test(change.value) || Number(change.value) <= 0) return fail('RULE_INVALID', 'Enter a number above 0.');
+    } else if (change.change === 'default' && change.move_pct !== null) {
+      if (!RULE_VALUE_RE.test(change.move_pct) || Number(change.move_pct) <= 0 || Number(change.move_pct) > 100) {
+        return fail('RULE_INVALID', 'Enter a percentage from 0 to 100.');
+      }
+    }
+    return this.ask('portfolio.alert_rule', change, { silent: true });
   }
 
   /** Verify the step-up PIN. On success `stepUp` holds the token (valid 60 s). */

@@ -2,11 +2,11 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.6.0" as const;
+export const SCHEMA_REVISION = "1.7.0" as const;
 
 export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
-export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide"] as const;
+export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule"] as const;
 export type ClientType = (typeof CLIENT_TYPES)[number];
 
 /** Fields that must never be logged (x-atlas-sensitive). */
@@ -133,6 +133,10 @@ export type PortfolioPreview = {
   })[];
   /** Positions whose quantity stays the same. */
   unchanged: number;
+  /** Since 1.7.0. How many changes there are before the list was cut to 300; the HUD shows "and N more" when larger than the list. */
+  changes_total?: number;
+  /** Since 1.7.0. How many rows were skipped before the list was cut to 50. */
+  skipped_total?: number;
   skipped: ({
     /** A symbol or "row N" from the file. */
     what: UntrustedText;
@@ -372,6 +376,18 @@ export type PortfolioData = {
     value: Decimal;
     cost_basis?: Decimal;
   })[];
+  /** Since 1.7.0. The alert rules kept in the encrypted portfolio file (§2.16), changed with portfolio.alert_rule. Never sent to a kiosk device (atlas-ui removes it); absent in the redacted shape (privacy mode). */
+  alert_rules?: {
+    /** The default rule for every stock and ETF held: a move of at least this % in a day. null: off. */
+    move_pct: Decimal | null;
+    rules: ({
+      rule_id: AlertRuleId;
+      symbol: Symbol;
+      kind: AlertRuleKind;
+      /** move: a percentage; above/below: a price. */
+      value: Decimal;
+    })[];
+  };
 };
 
 export type PortfolioRedacted = {
@@ -591,6 +607,28 @@ export type PortfolioImport = {
   csv: string;
 };
 
+export type AlertRuleId = string;
+
+/** move: the symbol moves at least value % in a day, either way; above/below: its price reaches value. */
+export const AlertRuleKindValues = ["move","above","below"] as const;
+export type AlertRuleKind = (typeof AlertRuleKindValues)[number];
+
+/** Since 1.7.0. One change to the alert rules. Only from a device with can_unlock_portfolio, not in privacy mode, while the portfolio is unlocked; no step-up. Goes from atlas-ui to atlas-market only. Answered by request.result (codes RULE_INVALID, UNKNOWN_RULE, FORBIDDEN_DEVICE, PRIVACY_MODE, PORTFOLIO_LOCKED, RATE_LIMITED, NOT_AVAILABLE); after ok the Portfolio panel republishes. At most 30 in 10 minutes. */
+export type PortfolioAlertRule = {
+  change: "add";
+  symbol: Symbol;
+  kind: AlertRuleKind;
+  /** move: 0 < value <= 100 (%); above/below: 0 < value < 10^9. Checked by atlas-market (RULE_INVALID). */
+  value: Decimal;
+} | {
+  change: "remove";
+  rule_id: AlertRuleId;
+} | {
+  change: "default";
+  /** 0 < value <= 100; null turns the default off. */
+  move_pct: Decimal | null;
+};
+
 /** Since 1.4.0. Save replaces the holdings (alert rules kept) and the Portfolio panel updates as usual; codes UNKNOWN_IMPORT, STEP_UP_REQUIRED, PRIVACY_MODE, PORTFOLIO_LOCKED. */
 export type PortfolioImportDecide = {
   import_id: Id;
@@ -656,4 +694,5 @@ export interface ClientPayloads {
   "activity.ping": Empty;
   "portfolio.import": PortfolioImport;
   "portfolio.import.decide": PortfolioImportDecide;
+  "portfolio.alert_rule": PortfolioAlertRule;
 }

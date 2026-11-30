@@ -145,6 +145,13 @@
           { "symbol": "NEWCO", "kind": "equity", "quantity": "50", "price": "40", "priced": "cost", "value": "2000.00", "weight_pct": 1.1, "day_change": "0.00", "day_change_pct": 0, "cost_basis": "2000.00", "gain": "0.00", "gain_pct": 0 },
           { "symbol": "CASH", "kind": "cash", "quantity": "45212.82", "price": "1", "priced": "export", "value": "45212.82", "weight_pct": 24.5, "day_change": "0.00", "day_change_pct": 0 }
         ],
+        "alert_rules": {
+          "move_pct": "5",
+          "rules": [
+            { "rule_id": "r1", "symbol": "NVDA", "kind": "move", "value": "3" },
+            { "rule_id": "r2", "symbol": "SPY", "kind": "below", "value": "500" }
+          ]
+        },
         "history": [
           { "date": "2026-10-05", "value": "172465.00", "cost_basis": "152424.77" },
           { "date": "2026-10-06", "value": "172764.00", "cost_basis": "152424.77" },
