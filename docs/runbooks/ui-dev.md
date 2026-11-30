@@ -47,7 +47,7 @@ cd backend
   - The next request that reaches the model delivers the saved ones first.
 - Add `--idle-sleep` to let ATLAS put the desktop back to sleep after 20 idle minutes.
 - No sample panels and no sample system status: a sample would contradict the real desktop (the first run showed the desktop "asleep" while it answered). The panels wait for real sources (`atlas-hostd`, the Pi, Phase 4). `--demo-panels` brings the sample panels back for layout work; the sample host status never comes back with a real model.
-- The demo inbox (Dana's fake email) and the recipient allowlist (`dana@example.org`) stay the same, so `send an email to Dana` still produces an approval card if the model proposes it. The model decides, so the wording varies.
+- The demo inbox (Dana's fake email) and the recipient allowlist (`dana@example.org`) stay the same, so `send an email to Dana` still produces an approval card if the model proposes it. The model decides, so the wording varies. `--google` leaves Dana's message out and uses the real inbox instead (google-dev.md).
 - The same caveats as the CLI apply. The LAN link is plain HTTP until WireGuard exists, so type only fake content.
 
 ## Check it in a real browser (UI-SEC-3/4)

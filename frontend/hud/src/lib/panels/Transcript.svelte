@@ -12,7 +12,8 @@
   let sending = $state(false);
   let log: HTMLElement | undefined = $state();
 
-  const entries = $derived(dock ? store.transcript.slice(-4) : store.transcript.slice(-30));
+  // The whole kept history (the store keeps the last 50), scrollable; the dock just starts out shorter.
+  const entries = $derived(store.transcript);
   const hidden = $derived(store.privacy.on);
   const live = $derived(store.connection === 'open');
   const listening = $derived(store.pttActive);
@@ -23,11 +24,16 @@
       : known(store.host?.voice.status, ['ok', 'unavailable'] as const, 'ok') === 'unavailable'
   );
 
+  /** Follow new lines only while you're at the bottom: scrolling up to read history isn't yanked back. */
+  let pinned = true;
+  function onScroll(): void {
+    if (log) pinned = log.scrollHeight - log.scrollTop - log.clientHeight < 24;
+  }
+
   $effect(() => {
-    // Keep the newest line in view as text streams in.
     void entries.length;
     void store.streaming?.text;
-    if (log) log.scrollTop = log.scrollHeight;
+    if (log && pinned) log.scrollTop = log.scrollHeight;
   });
 
   async function send(e: SubmitEvent): Promise<void> {
@@ -47,7 +53,7 @@
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <!-- A scrollable region must be keyboard-focusable (WCAG 2.1.1). -->
-    <div class="log" bind:this={log} tabindex="0" role="log" aria-label="Conversation transcript" aria-live="polite" aria-relevant="additions">
+    <div class="log" bind:this={log} onscroll={onScroll} tabindex="0" role="log" aria-label="Conversation transcript" aria-live="polite" aria-relevant="additions">
       {#if entries.length === 0 && !store.streaming && !store.partial}
         <p class="empty">No conversation yet. Say "Hey Atlas" or type below.</p>
       {/if}
@@ -103,6 +109,7 @@
   .log {
     max-height: 9.5rem;
     overflow-y: auto;
+    overscroll-behavior: contain;
     display: grid;
     gap: 2px;
     margin-bottom: 6px;

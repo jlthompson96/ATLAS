@@ -137,6 +137,25 @@ class PlannerContext:
     def add_user(self, text: TrustedText) -> None:
         self._entries.append(_Entry(Role.USER, check_parts([text])))
 
+    def add_exchange(self, user: str, reply: Sequence[PromptPart]) -> None:
+        """One earlier turn, ahead of the new request.
+
+        The reply is the planner's parts, never the text shown to the user. A ``VarRef`` renders as its
+        description, so untrusted content does not re-enter the prompt (PLAN §2.9 rule 1). A part whose
+        variable has expired, or whose trusted text now matches the taint index, is replaced with a fixed
+        placeholder rather than failing the new request.
+        """
+        self.add_user(TrustedText(user))
+        safe: list[PromptPart] = []
+        for part in reply:
+            if isinstance(part, VarRef):
+                safe.append(part if self._store.lookup(part.name) is not None else t("[expired reference]"))
+            elif isinstance(part, TrustedText):
+                safe.append(t("[omitted]") if self._store.index.contains(part.text) else part)
+            else:
+                raise TypeError(f"history accepts TrustedText and VarRef only, not {type(part).__name__}")
+        self._entries.append(_Entry(Role.ASSISTANT, tuple(safe) if safe else (t("(no reply)"),)))
+
     def add_assistant(self, text: TrustedText, tool_calls: Sequence[ToolCall] = ()) -> None:
         for call in tool_calls:
             if not isinstance(call, ToolCall):

@@ -513,3 +513,35 @@ def test_a_scope_change_on_refresh_counts_as_a_dead_grant(monkeypatch: pytest.Mo
     monkeypatch.setattr(oauth, "_post", lambda url, form: {"access_token": "a", "expires_in": 3600, "scope": "openid"})
     with pytest.raises(oauth.GrantExpired):
         oauth.refresh(oauth.Client.from_json(CLIENT), oauth.Grant("r", NOW), NOW)
+
+
+# --- replies: untrusted values shown to the user, flagged (PLAN §2.9 rule 1) ----------------------------------
+
+
+def test_a_reply_shows_short_values_in_quotes_items_by_label_and_carries_provenance() -> None:
+    from atlas.core.control import Reply, reply_text
+    from atlas.core.prompt import TrustedText
+    from atlas.core.taint import Provenance, Source, TaintedStr, VariableStore
+
+    store = VariableStore(lambda: NOW)
+    src = Source(SourceKind.EMAIL, "gmail:msg/18c0aa0000000001", NOW)
+    subject = store.bind_text("SUBJECT", TaintedStr("Re:   Saturday\nplans?", Provenance.of(src)), "subject")
+    mail = store.bind_item("EMAIL", check_item(item()), "email item")
+    reply = reply_text(
+        (TrustedText("The newest is "), mail, TrustedText(", subject "), subject, TrustedText(".")), store
+    )
+    assert reply.text == "The newest is [email item], subject “Re: Saturday plans?”."
+    assert reply.provenance == {"tainted": True, "sources": [{"kind": "email", "ref": "gmail:msg/18c0aa0000000001"}]}
+    CONTRACT.validate("server", {"v": 1, "type": "transcript.final", "seq": 0, "ts": NOW, "payload": {
+        "utterance_id": "a1", "role": "assistant", "text": reply.text, "source": "text", "provenance": reply.provenance}})  # fmt: skip
+    long = store.bind_text("SUBJECT", TaintedStr("x" * 500, Provenance.of(src)), "subject")
+    assert reply_text((long,), store).text == "“" + "x" * 200 + "…”"
+    assert reply_text((TrustedText("hi"),), store) == Reply("hi", None)
+    # The model copies the planner's "$NAME [tainted …]" phrase (and often wraps it in brackets).
+    from atlas.core.orchestrator import reply_parts
+
+    copied = f"I found one listed as [{store.describe(mail)}]. The subject is {store.describe(subject)}."
+    assert reply_text(reply_parts(copied, store), store).text == (
+        "I found one listed as [email item]. The subject is “Re: Saturday plans?”."
+    )
+    assert reply_text(reply_parts("Subject: [$SUBJECT_1].", store), store).text == "Subject: “Re: Saturday plans?”."

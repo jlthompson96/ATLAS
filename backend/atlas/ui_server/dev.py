@@ -164,8 +164,10 @@ def build_core(
     hub: EventHub | None = None,
     audit: RecordingAuditSink | None = None,
     text_hooks: TextHooks | None = None,
+    demo_mail: bool = True,
 ) -> CoreStack:
-    """atlas-core with the given (default: scripted) model, demo mail, a throwaway approval key and executor."""
+    """atlas-core with the given (default: scripted) model, demo mail (unless real mail is on), a throwaway approval
+    key and executor."""
     hub = hub or EventHub()
     audit = audit or RecordingAuditSink("atlas-core")
     runtime = build_runtime(
@@ -177,14 +179,15 @@ def build_core(
         contacts={DEMO_CONTACT: "Dana"},
     )
     t0 = clock_ms()
-    runtime.index.add(
-        UntrustedContent(
-            b"Hi! Saturday works for me. How about 2pm at the park?",
-            source=Source(SourceKind.EMAIL, "gmail:msg/demo1", t0 - 60_000),
-            sender=f"Dana <{DEMO_CONTACT}>",
-            subject="Re: Saturday plans?",
+    if demo_mail:
+        runtime.index.add(
+            UntrustedContent(
+                b"Hi! Saturday works for me. How about 2pm at the park?",
+                source=Source(SourceKind.EMAIL, "gmail:msg/demo1", t0 - 60_000),
+                sender=f"Dana <{DEMO_CONTACT}>",
+                subject="Re: Saturday plans?",
+            )
         )
-    )
     devices, stepups = DeviceDirectory(), StepUpRegistry(clock_ms)
     approvals = ApprovalService(
         runtime.pending, devices, stepups, ApprovalSigner(Ed25519PrivateKey.generate()), audit, hub, clock_ms
@@ -447,6 +450,7 @@ async def run(args: argparse.Namespace) -> int:
         hub=hub,
         audit=audit,
         text_hooks=LinkTextHooks(link) if link is not None else None,
+        demo_mail=not args.google,  # your real mail replaces the sample "Dana" email
     )
     control = core.control
     sleeper = (

@@ -50,7 +50,7 @@ rm ~/Downloads/client_secret_*.json                                             
 
 - **Email panel:** unread count and the latest messages (sender, subject, time), refreshed every 2 minutes. Privacy mode: the count only.
 - **Calendar panel:** the next 7 days, refreshed every 5 minutes. Privacy mode: the next event's time only.
-- **Ask:** "any email from Dana today?", "what's on my calendar tomorrow?". The model lists items as references and reads a message only through the isolated reader; it can't act on what a message says, and nothing is sent.
+- **Ask:** "any unread email?", "what's on my calendar tomorrow?", then "summarize it". With `--google` the sample "Dana" message is left out. A subject or sender the model mentions is shown in quotes and flagged untrusted; a whole message is read only by the isolated reader. The next turn sees that conversation (the references, not the quoted text). Nothing is sent.
 - **Weekly:** from 24 h before the token expires the panels say *expiring*; after, *expired*. Run `authorize` again (two clicks); the running dev server picks it up at its next mail check (within 2 minutes).
 
 ## Revoke
