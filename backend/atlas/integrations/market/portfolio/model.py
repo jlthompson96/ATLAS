@@ -351,6 +351,20 @@ def valuation(portfolio: Portfolio, quotes: Mapping[str, RawQuote], now_ms: int)
     return data
 
 
+def cost_basis_total(portfolio: Portfolio) -> Decimal | None:
+    """The cost basis of the positions that have one (cash never counts); None if none has (review N3)."""
+    total = sum(
+        (
+            p.cost_basis
+            for a in portfolio.accounts
+            for p in a.positions
+            if p.kind != "cash" and p.cost_basis is not None
+        ),
+        Decimal(0),
+    )
+    return total if total > 0 else None
+
+
 MAX_HOLDING_ROWS: Final = 100  # events.v1 PortfolioData.holdings maxItems
 EIGHT: Final = Decimal("0.00000001")
 

@@ -55,6 +55,10 @@ class Backend(Protocol):
         """``save`` or ``discard`` a pending import: (code, message); code None on success."""
         ...
 
+    async def portfolio_alert_rule(self, change: Json) -> tuple[str | None, str | None]:
+        """One alert-rule change to atlas-market (market.sock, never core): (code, message); code None on success."""
+        ...
+
     def device_can_talk(self, device_id: str) -> bool:
         """The device's current voice permission (read live, so ``voice DEVICE off`` applies at once)."""
         ...
@@ -358,6 +362,18 @@ class Session:
                 return
             await self._spend(str(token))  # single use, here and in atlas-core
         code, message = await self._backend.portfolio_import_decide(p["import_id"], p["decision"])
+        await self._result(seq, code is None, code, message)
+
+    async def _on_portfolio_alert_rule(self, seq: int, p: Json) -> None:
+        """events.v1 1.7.0: same device rules as an import, no step-up (owner, 2026-11-30). atlas-market checks the
+        values and the rate limit; the Portfolio panel republishes after an ok."""
+        if not self.device.can_unlock_portfolio:
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't change the portfolio")
+            return
+        if self.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", "Leave privacy mode to change alerts")
+            return
+        code, message = await self._backend.portfolio_alert_rule(dict(p))
         await self._result(seq, code is None, code, message)
 
     async def _on_action_decide(self, seq: int, p: Json) -> None:

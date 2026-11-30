@@ -123,7 +123,10 @@ def _simple(
             skipped.append((raw_symbol, "no average cost (needed until live prices arrive)"))
         else:
             q0, b0, d0 = lots.get(raw_symbol, (Decimal(0), Decimal(0), desc))
-            lots[raw_symbol] = (q0 + qty, b0 + qty * avg, d0 or desc)
+            try:  # review N1: 9e999999 x 9e999999 overflows before Position can bound it
+                lots[raw_symbol] = (q0 + qty, b0 + qty * avg, d0 or desc)
+            except ArithmeticError:
+                skipped.append((raw_symbol, "a value is out of range"))
     out = []
     for sym, (qty, basis, desc) in lots.items():
         try:
@@ -211,6 +214,9 @@ def parse_positions(data: bytes, *, export_date: str | None = None, imported_at:
                 continue
         elif not _TICKER.fullmatch(raw_symbol):
             skipped.append((raw_symbol[:16], "not a stock, ETF or mutual fund (options, bonds and CDs aren't tracked)"))
+            continue
+        elif raw_symbol == "CASH":  # review N2: it would merge with the cash row in the panel
+            skipped.append((raw_symbol, "a holding named CASH can't be told apart from cash"))
             continue
         elif qty is None or price is None or qty <= 0 or price <= 0:
             skipped.append((raw_symbol, "no quantity or price"))

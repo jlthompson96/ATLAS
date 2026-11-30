@@ -17,7 +17,8 @@ from the terminal (``getpass``), never from arguments or the environment.
 with this install's randomly drawn decoys in one unlabelled list (``atlas.integrations.market.requestset``, D22).
 Symbols only, never quantities; they are never removed, so selling something doesn't change what is requested.
 ``alerts add`` does the same for a symbol you don't hold. Alert rules are kept inside the encrypted file, and a
-re-import keeps them. A running atlas-market reads them (and a new import) when the portfolio is next unlocked.
+re-import keeps them. A running atlas-market that has the portfolio unlocked never writes over a file changed here: its
+next save finds the change, locks, and the next unlock reads the new file (``passwd`` included; review B1).
 
 On the Pi (review S3): run it as the service user (``sudo -u atlas-market ...``) so the files stay readable by
 atlas-market, and put the CSV on tmpfs (``/run/user/...`` or ``/dev/shm``), never on the card: the raw export is
@@ -147,7 +148,7 @@ def _alerts(args: argparse.Namespace, vault: Vault) -> int:
     vault.save(doc)
     print(done)
     _show_alerts(rules)
-    print("Takes effect when the portfolio is next unlocked (restart atlas-market, or the dev server, and unlock).")
+    print("A running ATLAS locks the portfolio at its next save; unlock it again to pick this up.")
     return 0
 
 

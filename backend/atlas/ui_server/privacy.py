@@ -19,16 +19,25 @@ WITHHELD_TYPES = frozenset(
 
 
 #: Portfolio fields a kiosk never receives.
-KIOSK_HIDDEN = frozenset({"holdings", "history"})
+#: What a kiosk may see of an unlocked portfolio: an allowlist (review S1 of the holdings/history review), so a field
+#: added to PortfolioData later stays off the wall display until someone decides otherwise. ``KIOSK_HIDDEN`` names the
+#: rest; tests/test_portfolio_alert_rules.py fails when a schema property is in neither.
+KIOSK_SHOWN = frozenset(
+    {
+        "locked", "currency", "total_value", "day_change", "day_change_pct", "as_of", "top_movers",
+        "total_gain", "total_gain_pct", "nav_as_of", "alerts",
+    }
+)  # fmt: skip
+KIOSK_HIDDEN = frozenset({"holdings", "history", "alert_rules"})
 
 
 def for_role(update: Mapping[str, Any], role: str) -> Mapping[str, Any]:
     """A panel as a device of ``role`` may see it outside privacy mode. The kiosk (a wall display) never gets the
-    portfolio's full holdings list or its value history, only the total and top movers (events.v1 1.5.0 and 1.6.0,
-    owner's decisions)."""
+    portfolio's holdings list, value history or alert rules, only the totals, top movers and today's alerts
+    (events.v1 1.5.0 to 1.7.0, owner's decisions)."""
     data = update.get("data", {})
-    if role == "kiosk" and update.get("panel_id") == "portfolio" and any(k in data for k in KIOSK_HIDDEN):
-        return {**update, "data": {k: v for k, v in data.items() if k not in KIOSK_HIDDEN}}
+    if role == "kiosk" and update.get("panel_id") == "portfolio" and any(k not in KIOSK_SHOWN for k in data):
+        return {**update, "data": {k: v for k, v in data.items() if k in KIOSK_SHOWN}}
     return update
 
 
