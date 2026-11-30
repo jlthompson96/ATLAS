@@ -1,0 +1,71 @@
+"""Mac interaction journal (JSONL under .atlas-dev/journal/)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from atlas.core.control import EventHub
+from atlas.journal.store import InteractionJournal
+
+
+def test_journal_records_transcript_and_skips_noise(tmp_path: Path) -> None:
+    import asyncio
+
+    journal = InteractionJournal(tmp_path, clock_ms=lambda: 1_700_000_000_000)
+    hub = EventHub()
+    hub.subscribe(journal.subscriber())
+
+    async def body() -> None:
+        await hub.emit(
+            "transcript.final",
+            {"utterance_id": "utt-1", "role": "user", "text": "research Saturn", "source": "text"},
+        )
+        await hub.emit(
+            "panel.update",
+            {
+                "panel_id": "weather",
+                "sensitivity": "public",
+                "redacted": False,
+                "updated_at": 1,
+                "data": {},
+            },
+        )
+        await hub.emit(
+            "task.progress",
+            {
+                "task_id": "task-1",
+                "kind": "research",
+                "status": "done",
+                "title": "Saturn",
+                "redacted": False,
+                "step": 2,
+                "budget": {"steps": 25, "time_s": 600, "tokens": 1, "bytes": 1},
+                "used": {"steps": 2, "time_s": 1, "tokens": 0, "bytes": 10},
+                "unattended": False,
+            },
+        )
+
+    asyncio.run(body())
+    rows = journal.recent()
+    assert [r.type for r in rows] == ["transcript.final", "task.progress"]
+    assert rows[0].payload["text"] == "research Saturn"
+    # File is valid JSONL.
+    lines = journal.path.read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 2 and all(json.loads(line)["type"] in ("transcript.final", "task.progress") for line in lines)
+
+
+def test_purge_drops_old_lines(tmp_path: Path) -> None:
+    clock = {"t": 1_000_000}
+
+    def now() -> int:
+        return clock["t"]
+
+    journal = InteractionJournal(tmp_path, retention_days=1, clock_ms=now)
+    journal.append("alert", {"alert_id": "a1", "level": "info", "code": "KILLSWITCH", "message": "old"})
+    clock["t"] = 1_000_000 + 2 * 86_400_000  # two days later
+    journal.append("alert", {"alert_id": "a2", "level": "info", "code": "KILLSWITCH", "message": "new"})
+    removed = journal.purge_expired()
+    assert removed == 1
+    rows = journal.recent()
+    assert len(rows) == 1 and rows[0].payload["alert_id"] == "a2"
