@@ -18,6 +18,7 @@ import hashlib
 import http.client
 import http.server
 import json
+import re
 import secrets
 import time
 import urllib.error
@@ -79,20 +80,34 @@ class Client:
 class Grant:
     refresh_token: str = field(repr=False)
     consented_at: int = 0  # epoch ms
+    account: str | None = None  # SHA-256 hex of the mailbox address (account pinning); None: not recorded yet
 
     @property
     def expires_at(self) -> int:
         return self.consented_at + GRANT_TTL_MS
 
     def to_json(self) -> Json:
-        return {"refresh_token": self.refresh_token, "consented_at": self.consented_at, "scopes": list(SCOPES)}
+        doc: Json = {"refresh_token": self.refresh_token, "consented_at": self.consented_at, "scopes": list(SCOPES)}
+        if self.account is not None:
+            doc["account_sha256"] = self.account
+        return doc
 
     @classmethod
     def from_json(cls, d: Json) -> Grant:
-        token, at = d.get("refresh_token"), d.get("consented_at")
+        token, at, account = d.get("refresh_token"), d.get("consented_at"), d.get("account_sha256")
         if not isinstance(token, str) or not token or not isinstance(at, int) or isinstance(at, bool):
             raise OAuthError("the stored grant is unreadable; run authorize again")
-        return cls(token, at)
+        if account is not None and (not isinstance(account, str) or not _SHA256_HEX.fullmatch(account)):
+            raise OAuthError("the stored grant is unreadable; run authorize again")
+        return cls(token, at, account)
+
+
+_SHA256_HEX: Final = re.compile(r"^[0-9a-f]{64}$")
+
+
+def account_hash(address: str) -> str:
+    """Account pinning (proposal 2026-11-30-google-reauth §4): the mailbox address is never kept, only this."""
+    return hashlib.sha256(address.strip().lower().encode("utf-8")).hexdigest()
 
 
 def auth_status(grant: Grant | None, now_ms: int, *, revoked: bool = False) -> Json:
@@ -259,10 +274,20 @@ FAIL_PAGE: Final = (
 )
 
 
+REAUTH_DONE_PAGE: Final = (
+    b"<!doctype html><meta charset=utf-8><title>ATLAS</title>"
+    b"<p style='font:16px system-ui;margin:3em'>Google is reconnected. You can close this tab and go back to ATLAS.</p>"
+)
+REAUTH_FAIL_PAGE: Final = (
+    b"<!doctype html><meta charset=utf-8><title>ATLAS</title>"
+    b"<p style='font:16px system-ui;margin:3em'>That didn't complete. Go back to ATLAS and start the reconnect again.</p>"
+)
+
+
 class LoopbackReceiver:
     """A one-shot HTTP listener on 127.0.0.1 for Google's redirect."""
 
-    def __init__(self, state: str) -> None:
+    def __init__(self, state: str, *, done_page: bytes = DONE_PAGE, fail_page: bytes = FAIL_PAGE) -> None:
         self.state = state
         self.code: str | None = None
         self.error: str | None = None
@@ -286,7 +311,7 @@ class LoopbackReceiver:
                     receiver.code = query["code"][0]
                 else:
                     receiver.error = "no code in the redirect"
-                page = DONE_PAGE if receiver.code else FAIL_PAGE
+                page = done_page if receiver.code else fail_page
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(page)))
@@ -304,6 +329,11 @@ class LoopbackReceiver:
     @property
     def redirect_uri(self) -> str:
         return f"http://127.0.0.1:{self.server.server_address[1]}/"
+
+    def stop(self) -> None:
+        """Ends ``wait`` within a second (the flow finished another way, was cancelled or replaced)."""
+        if self.code is None and self.error is None:
+            self.error = "stopped"
 
     def wait(self, timeout_s: float = 300.0) -> str:
         deadline = time.monotonic() + timeout_s

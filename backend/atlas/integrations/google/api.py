@@ -120,6 +120,16 @@ def fit(text: str, max_bytes: int) -> str:
 # --- Gmail ---------------------------------------------------------------------------------------------------
 
 
+def mailbox_address(token: str) -> str:
+    """``GET users/me/profile``: the account's address, for account pinning only (hashed at once, never kept or
+    logged). Allowed by ``gmail.readonly``."""
+    doc = get_json(f"{GMAIL}/profile", token)
+    address = doc.get("emailAddress")
+    if not isinstance(address, str) or "@" not in address or not 3 <= len(address) <= 320:
+        raise ApiError("profile has no address")
+    return address
+
+
 def unread_count(token: str) -> int:
     doc = get_json(f"{GMAIL}/labels/INBOX", token)
     n = doc.get("messagesUnread")

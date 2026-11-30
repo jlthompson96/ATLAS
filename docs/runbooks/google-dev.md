@@ -51,7 +51,12 @@ rm ~/Downloads/client_secret_*.json                                             
 - **Email panel:** unread count and the latest messages (sender, subject, time), refreshed every 2 minutes. Privacy mode: the count only.
 - **Calendar panel:** the next 7 days, refreshed every 5 minutes. Privacy mode: the next event's time only.
 - **Ask:** "any unread email?", "what's on my calendar tomorrow?", then "summarize it". With `--google` the sample "Dana" message is left out. A subject or sender the model mentions is shown in quotes and flagged untrusted; a whole message is read only by the isolated reader. The next turn sees that conversation (the references, not the quoted text). Nothing is sent.
-- **Weekly:** from 24 h before the token expires the panels say *expiring*; after, *expired*. Run `authorize` again (two clicks); the running dev server picks it up at its next mail check (within 2 minutes).
+- **Weekly: Reconnect in the HUD** (events.v1 1.8.0). From 24 h before the token expires the Email and Calendar panels say *expiring* (after, *expired*), ATLAS raises a "Google sign-in due" alert, and the panels show **Reconnect** on any device that may approve actions (not the kiosk).
+  1. Press **Reconnect**, then **Open Google sign-in**. Check it asks only to **read** email and **see** calendars; allow.
+  2. **On this Mac:** the tab says "Google is reconnected" and the HUD shows *Google is reconnected … until …*. Done.
+  3. **On a phone or another computer:** the tab ends on a page that won't load (`http://127.0.0.1:…`). Copy that tab's whole address, paste it into the HUD, press **Finish** and enter your PIN.
+  - It must be the **same Google account**: a different one is refused and revoked (to switch accounts: `revoke`, then `authorize` in the terminal). The flow lasts 10 minutes; the pasted address is single-use and useless without the secret ATLAS holds for that flow.
+  - The terminal still works too: `authorize` (two clicks); a running dev server picks it up at its next mail check (within 2 minutes).
 
 ## Revoke
 
@@ -63,7 +68,7 @@ Or at <https://myaccount.google.com/permissions> → ATLAS → Remove access. Pa
 
 ## Not done yet
 
-- The HUD re-authorization flow (§2.10) and its redirect on the Pi (no browser on the Pi: needs a spike and an events proposal).
+- On the Pi: where the weekly-renewed token lives (systemd-creds are written at provisioning; atlas-google needs a writable, encrypted store; a services.md proposal before atlas-google moves there).
 - atlas-google on the Pi: unit, systemd-creds, egress through `atlas-egress` (allowlist in services.md §3), packet capture for the final host list.
 - RT-1..7 red-team runs against real-looking mail.
 - Mail that leaves the 7-day window and cancelled events stay in atlas-core's in-memory index until a restart (there's no `items.remove` yet), so ATLAS could still mention a cancelled meeting that day.

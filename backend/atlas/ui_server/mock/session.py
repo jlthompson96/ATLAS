@@ -132,6 +132,7 @@ class Session:
         self._lock = asyncio.Lock()
         self._tokens: dict[str, int] = {}  # step-up token -> expires_at
         self._import_id: str | None = None  # the pending portfolio.import (canned)
+        self._reauth: tuple[str, str, int] | None = None  # (flow_id, state, port) of the canned Google reconnect
         self._failures = {"pin": 0, "passphrase": 0}
         self._client_seq = -1
         self.last_activity_ms: int | None = None
@@ -398,6 +399,55 @@ class Session:
             await self.emit("panel.update", unlocked)
         self._import_id = None
         await self._result(seq, True)
+
+    async def _on_google_reauth(self, seq: int, p: Json) -> None:
+        """Canned Google reconnect (events.v1 1.8.0): any http://127.0.0.1:<port>/?state=<state>&code=... with this
+        flow's port and state succeeds; the Email and Calendar panels then show a fresh 7-day grant."""
+        if not self.device["can_approve"]:
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't reconnect Google")
+            return
+        if p["step"] == "start":
+            flow_id, state, port = (
+                f"gr-{secrets.token_hex(8)}",
+                secrets.token_urlsafe(12),
+                49152 + secrets.randbelow(16000),
+            )
+            self._reauth = (flow_id, state, port)
+            url = (
+                "https://accounts.google.com/o/oauth2/v2/auth?client_id=mock.apps.googleusercontent.com"
+                f"&redirect_uri=http%3A%2F%2F127.0.0.1%3A{port}%2F&state={state}&response_type=code"
+            )
+            await self._result(seq, True)
+            await self.emit(
+                "google.reauth.state",
+                {"flow_id": flow_id, "state": "consent", "consent_url": url, "expires_at": self.clock.now() + 600_000},
+            )
+            return
+        if self._reauth is None or p["flow_id"] != self._reauth[0]:
+            await self._result(seq, False, "UNKNOWN_FLOW", "That reconnect has ended; start again")
+            return
+        if p["step"] == "cancel":
+            self._reauth = None
+            await self._result(seq, True)
+            return
+        if not self._step_up_ok(p.get("step_up_token")):
+            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to reconnect Google")
+            return
+        self._tokens.pop(str(p.get("step_up_token")), None)
+        flow_id, state, port = self._reauth
+        url = str(p["redirect_url"]).strip()
+        if not url.startswith(f"http://127.0.0.1:{port}/") or f"state={state}" not in url or "code=" not in url:
+            await self._result(seq, False, "REAUTH_INVALID", "That isn't the address this reconnect sent you to")
+            return
+        self._reauth = None
+        expires = self.clock.now() + 7 * 24 * 3600 * 1000
+        await self._result(seq, True)
+        await self.emit("google.reauth.state", {"flow_id": flow_id, "state": "done", "expires_at": expires})
+        for panel_id in ("email", "calendar"):
+            panel = self.model.panels.get(panel_id)
+            if panel is not None:
+                data = {**panel["data"], "auth": {"status": "ok", "expires_at": expires}}
+                await self.emit("panel.update", {**panel, "updated_at": self.clock.now(), "data": data})
 
     async def _on_action_decide(self, seq: int, p: Json) -> None:
         action = self.model.actions.get(p["action_id"])

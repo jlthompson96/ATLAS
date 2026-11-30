@@ -8,6 +8,17 @@
   const { store, ticker } = useHud();
   const status = $derived(known(auth.status, ['ok', 'expiring', 'expired', 'missing'] as const, 'missing'));
   const left = $derived(auth.expires_at ? auth.expires_at - store.toServer(ticker.now) : null);
+  // Weekly re-authorization (PLAN §2.10, events.v1 1.8.0): only devices that may approve (not the kiosk).
+  const canReconnect = $derived(store.canApprove && (status === 'expiring' || status === 'expired'));
+  let starting = $state(false);
+
+  async function reconnect(): Promise<void> {
+    if (starting) return;
+    starting = true;
+    const r = await store.startReauth();
+    starting = false;
+    if (!r.ok) store.notify('error', r.message);
+  }
 </script>
 
 {#if status === 'expiring'}
@@ -16,4 +27,7 @@
   <span class="chip" data-tone="danger"><span aria-hidden="true">✗</span> GOOGLE SIGN-IN EXPIRED</span>
 {:else if status === 'missing'}
   <span class="chip" data-tone="danger"><span aria-hidden="true">✗</span> NOT SIGNED IN</span>
+{/if}
+{#if canReconnect}
+  <button class="btn small" type="button" disabled={starting} onclick={reconnect}>{starting ? 'Starting…' : 'Reconnect'}</button>
 {/if}

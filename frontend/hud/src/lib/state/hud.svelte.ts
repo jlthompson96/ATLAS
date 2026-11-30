@@ -5,6 +5,7 @@ import type {
   ClientPayloads,
   ClientType,
   Device,
+  GoogleReauthState,
   HostStatus,
   LayoutProfile,
   LayoutSlots,
@@ -62,6 +63,10 @@ export const MAX_IMPORT_FRAME_BYTES = 240_000;
 export const MAX_IMPORT_FILE_BYTES = 1_000_000;
 /** events.v1 `Symbol` and a non-negative `Decimal`, checked before sending (atlas-market checks again). */
 const SYMBOL_RE = /^[A-Z0-9.^-]{1,12}$/;
+/** events.v1 GoogleReauthState.consent_url: Google's consent page and nothing else. */
+export const CONSENT_URL_RE = /^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?/;
+/** What the browser lands on after consent: a loopback redirect carrying state and code. */
+const REDIRECT_RE = /^http:\/\/127\.0\.0\.1:\d{1,5}\/?\?\S*\bstate=\S*$/;
 const RULE_VALUE_RE = /^(0|[1-9][0-9]{0,11})(\.[0-9]{1,8})?$/;
 
 /** Recordings end on their own just before the server's 30 s limit. */
@@ -124,6 +129,8 @@ export class HudStore {
   stepUp = $state<{ token: string; expiresAt: number } | null>(null);
   /** The pending CSV import's preview (events.v1 1.4.0): this device only, gone on reconnect and in privacy mode. */
   importPreview = $state<PortfolioPreview | null>(null);
+  /** The Google reconnect flow this device started (events.v1 1.8.0): this device only, gone on reconnect. */
+  reauth = $state<GoogleReauthState | null>(null);
   pttActive = $state(false);
   /** Frame counters for diagnostics (no content). */
   unknownEnumSeen = $state(0);
@@ -271,6 +278,10 @@ export class HudStore {
       case 'portfolio.preview':
         if (!this.privacy.on) this.importPreview = msg.payload;
         break;
+      case 'google.reauth.state':
+        // Only Google's own consent page is ever offered as a link (it is built by atlas-google, never from mail).
+        if (msg.payload.state !== 'consent' || CONSENT_URL_RE.test(msg.payload.consent_url)) this.reauth = msg.payload;
+        break;
       case 'tts.audio':
         if (!this.privacy.on) this.voiceIO?.play(msg.payload);
         break;
@@ -338,6 +349,7 @@ export class HudStore {
     this.panels = Object.fromEntries(s.panels.map((p) => [p.panel_id, p]));
     this.onPortfolioAlerts(this.panels.portfolio, false); // what was already there on (re)connect doesn't chime
     this.importPreview = null; // never part of a snapshot: a reconnect (or a privacy change) closes it
+    this.reauth = null; // likewise; the flow runs out on its own after 10 minutes
     this.actions = [...s.actions];
     const live = s.actions.map((a) => a.action_id);
     this.approved = Object.fromEntries(Object.entries(this.approved).filter(([id]) => live.includes(id)));
@@ -549,6 +561,36 @@ export class HudStore {
       }
     }
     return this.ask('portfolio.alert_rule', change, { silent: true });
+  }
+
+  /**
+   * Reconnect Google (events.v1 1.8.0, PLAN §2.10): start a flow; `reauth` then holds Google's consent link. After
+   * consent the browser lands on a 127.0.0.1 page that won't load (unless it's the machine ATLAS runs on, which
+   * finishes on its own); `finishReauth` sends that address with the PIN.
+   */
+  async startReauth(): Promise<Outcome> {
+    this.reauth = null;
+    return this.ask('google.reauth', { step: 'start' }, { silent: true });
+  }
+
+  /** The pasted address and the step-up token (consumed: one finish per PIN entry). */
+  async finishReauth(address: string): Promise<Outcome> {
+    const flow = this.reauth;
+    if (!flow || flow.state !== 'consent') return fail('UNKNOWN_FLOW', REQUEST_RESULT_MESSAGES.UNKNOWN_FLOW ?? 'Start again.');
+    const url = address.trim();
+    if (!REDIRECT_RE.test(url) || url.length > 2048) {
+      return fail('REAUTH_INVALID', REQUEST_RESULT_MESSAGES.REAUTH_INVALID ?? 'Paste the address from the browser.');
+    }
+    if (!this.stepUp || !this.stepUpValid) return fail('STEP_UP_REQUIRED', REQUEST_RESULT_MESSAGES.STEP_UP_REQUIRED ?? 'Enter your PIN.');
+    const token = this.stepUp.token;
+    this.stepUp = null;
+    return this.ask('google.reauth', { step: 'finish', flow_id: flow.flow_id, redirect_url: url, step_up_token: token }, { silent: true });
+  }
+
+  async cancelReauth(): Promise<void> {
+    const flow = this.reauth;
+    this.reauth = null;
+    if (flow && flow.state === 'consent') await this.ask('google.reauth', { step: 'cancel', flow_id: flow.flow_id }, { silent: true });
   }
 
   /** Verify the step-up PIN. On success `stepUp` holds the token (valid 60 s). */

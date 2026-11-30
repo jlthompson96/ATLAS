@@ -49,6 +49,9 @@ Operations for atlas-google (read grant only; PLAN §2.10, §2.15)::
                                  ``UntrustedContent`` (``check_item``), so the model sees metadata as tainted
                                  references and the text only through the quarantined reader. Memory only.
 
+    alert.publish    {payload}   events.v1 ``Alert``, code ``GOOGLE_REAUTH_DUE`` only (``PEER_ALERT_CODES``; services.md 1.8.0):
+                                 the weekly reconnect reminder.
+
 Operations for atlas-discord (reader bot only; PLAN §2.11)::
 
     panel.publish    {payload}   ``discord`` (secret: atlas-ui redacts it per device)
@@ -123,7 +126,7 @@ UI_OPS: Final = frozenset(
 PEER_OPS: Final[dict[str, frozenset[str]]] = {
     "atlas-ui": UI_OPS,
     "atlas-voice": frozenset({"ping"}),
-    "atlas-google": frozenset({"ping", "panel.publish", "items.publish"}),
+    "atlas-google": frozenset({"ping", "panel.publish", "items.publish", "alert.publish"}),
     "atlas-discord": frozenset({"ping", "panel.publish", "items.publish"}),
     "atlas-panels": frozenset({"ping", "panel.publish"}),
     "atlas-market": frozenset({"ping", "panel.publish", "portfolio.figures"}),
@@ -145,6 +148,11 @@ PEER_ITEM_KINDS: Final[dict[str, frozenset[str]]] = {
     "atlas-google": frozenset({"email", "calendar"}),
     "atlas-discord": frozenset({"discord"}),
 }
+#: ``alert.publish``: the alert codes each peer may raise (services.md 1.8.0).
+PEER_ALERT_CODES: Final[dict[str, frozenset[str]]] = {
+    "atlas-google": frozenset({"GOOGLE_REAUTH_DUE"}),
+}
+_ALERT_ID: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
 PANEL_SENSITIVITY: Final[dict[str, str]] = {
     "weather": "public",
     "markets": "personal",
@@ -550,6 +558,9 @@ class ControlServer:
             if op == "items.publish":
                 result = await self._op_items_publish(peer, req)
                 return {"id": rid, **result}, False
+            if op == "alert.publish":
+                await self._hub.emit("alert", check_alert(peer, req.get("payload")))
+                return {"id": rid, "ok": True}, False
             handler = getattr(self, "_op_" + op.replace(".", "_"))
             result = await handler(req)
         except _Refuse as refusal:
@@ -956,6 +967,25 @@ def check_item(payload: Any) -> UntrustedContent:
         subject=payload.get("subject"),
         unread=unread,
     )
+
+
+def check_alert(peer: str, payload: Any) -> Json:
+    """An events.v1 ``Alert`` a peer may raise (``PEER_ALERT_CODES``), or raise ``_Refuse``."""
+    if not isinstance(payload, dict) or set(payload) != {"alert_id", "level", "code", "message"}:
+        raise _Refuse("INVALID_MESSAGE")
+    if payload["code"] not in PEER_ALERT_CODES.get(peer, frozenset()):
+        log.warning("peer %s may not raise this alert", peer)
+        raise _Refuse("FORBIDDEN_PEER")
+    alert_id, level, message = payload["alert_id"], payload["level"], payload["message"]
+    if (
+        not isinstance(alert_id, str)
+        or not _ALERT_ID.fullmatch(alert_id)
+        or level not in ("info", "warn", "critical")
+        or not isinstance(message, str)
+        or not 1 <= len(message) <= 200
+    ):
+        raise _Refuse("INVALID_MESSAGE")
+    return dict(payload)
 
 
 def check_peer_items(peer: str, items: Any) -> list[UntrustedContent]:

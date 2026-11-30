@@ -63,6 +63,7 @@ from atlas.core.control import (
     PeerAuthenticator,
     SameUserPeers,
     TextHooks,
+    check_alert,
     check_panel_update,
     check_peer_items,
 )
@@ -73,6 +74,7 @@ from atlas.core.macmetrics import MacMetrics
 from atlas.core.runtime import CoreRuntime, build_runtime
 from atlas.core.taint import Source, SourceKind, UntrustedContent
 from atlas.executor.approval_record import ApprovalSigner
+from atlas.integrations.google.reauth import GoogleServer, ReauthFlows
 from atlas.integrations.market import requestset
 from atlas.integrations.market.poller import MarketPoller
 from atlas.integrations.market.portfolio.__main__ import vault_path
@@ -484,7 +486,7 @@ async def run(args: argparse.Namespace) -> int:
     weather = asyncio.ensure_future(WeatherPoller(location, publish_weather).run()) if location is not None else None
 
     # --- atlas-google's reader (read grant only; docs/runbooks/google-dev.md), through the same checks as core.sock ---
-    google, google_note = None, ""
+    google, google_note, google_server = None, "", None
     if args.google:
         from atlas.integrations.google.keychain import KeychainStore
         from atlas.integrations.google.reader import GoogleReader
@@ -497,8 +499,18 @@ async def run(args: argparse.Namespace) -> int:
             for item in checked:
                 core.runtime.index.add(item)
 
-        reader = GoogleReader(KeychainStore(), publish_google_panel, publish_google_items)
+        async def publish_google_alert(alert: dict[str, Any]) -> None:
+            await hub.emit("alert", check_alert("atlas-google", alert))  # as alert.publish on core.sock
+
+        google_store = KeychainStore()
+        reader = GoogleReader(
+            google_store, publish_google_panel, publish_google_items, publish_alert=publish_google_alert
+        )
         google = asyncio.ensure_future(reader.run())
+        # Reconnect from the HUD (events.v1 1.8.0): google.sock, atlas-ui only. listen=True: a browser on this Mac
+        # finishes on its own through the loopback redirect (never on the Pi; services.md 1.8.0).
+        google_server = GoogleServer(ReauthFlows(google_store, on_granted=reader.granted, listen=True), SameUserPeer())
+        await google_server.start(sock_dir / "google.sock")
         google_note = (
             "Google: read-only Gmail every 2 min, Calendar every 5 min (Keychain grant; "
             "`python -m atlas.integrations.google status`)."
@@ -599,6 +611,7 @@ async def run(args: argparse.Namespace) -> int:
         core_socket=sock,
         voice_socket=voice_sock if voice is not None else None,
         market_socket=sock_dir / "market.sock",
+        google_socket=sock_dir / "google.sock" if google_server is not None else None,
         hosts=("127.0.0.1", lan[0]) if lan else ("127.0.0.1",),
         extra_origins=tuple(f"https://{name}:{args.port}" for name in lan) if lan else (),
     )
@@ -655,6 +668,8 @@ async def run(args: argparse.Namespace) -> int:
             task.cancel()
     await server.stop()
     await market_server.stop()
+    if google_server is not None:
+        await google_server.stop()
     await control.stop()
     if voice is not None and voice.returncode is None:
         voice.terminate()

@@ -62,6 +62,11 @@ def authorize(store: SecretStore, *, open_browser: bool = True) -> int:
         print(f"Open this address in a browser on this Mac:\n{url}")
     code = receiver.wait()
     grant = oauth.exchange(client, code, verifier, receiver.redirect_uri, _now())
+    try:  # account pinning: a HUD reconnect must be for this same account (only the hash is kept)
+        token, _ = oauth.refresh(client, grant, _now())
+        grant = oauth.Grant(grant.refresh_token, grant.consented_at, oauth.account_hash(api.mailbox_address(token)))
+    except (oauth.OAuthError, api.ApiError):
+        print("(Couldn't read which account this is; the first reconnect from the HUD will record it.)")
     store.put(GRANT_ITEM, grant.to_json())
     print(f"Authorized, read-only, until about {_date(grant.expires_at)} (Google's 7-day Testing limit).")
     print("A running dev server picks this up at its next mail check (within 2 minutes).")

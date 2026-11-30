@@ -7,6 +7,9 @@
   is picked up within 2 minutes, without a restart.
 * Nothing a sender controls can stop the loop (google-read review B1): every poll catches everything, an item the
   core refuses is skipped (and logged by class), and an item counts as delivered only once the core took it.
+* Weekly re-authorization (§2.10): ``GOOGLE_REAUTH_DUE`` is raised once when the grant enters its last 24 h and
+  once when it has expired (per grant); a reconnect from the HUD (``atlas.integrations.google.reauth``) calls
+  ``granted``, which republishes both panels at once.
 * Logs carry counts, sizes and error classes only.
 """
 
@@ -30,6 +33,7 @@ log = logging.getLogger("atlas.google")
 Json = dict[str, Any]
 PublishPanel = Callable[[Json], Awaitable[None]]
 PublishItems = Callable[[list[Json]], Awaitable[None]]
+PublishAlert = Callable[[Json], Awaitable[None]]
 Pending = tuple[str, str, Json]  # (key, fingerprint, item)
 
 MAIL_EVERY_S: Final = 120.0
@@ -62,10 +66,13 @@ class GoogleReader:
         publish_items: PublishItems,
         *,
         clock: Callable[[], int] = _now_ms,
+        publish_alert: PublishAlert | None = None,
     ) -> None:
         self._store = store
         self._publish_panel = publish_panel
         self._publish_items = publish_items
+        self._publish_alert = publish_alert
+        self._alerted: set[tuple[int, str]] = set()  # (consented_at, status) already announced
         self._clock = clock
         self._client: oauth.Client | None = None
         self._grant: oauth.Grant | None = None
@@ -94,6 +101,38 @@ class GoogleReader:
 
     def auth(self) -> Json:
         return oauth.auth_status(self._grant if self._client else None, self._clock(), revoked=self._revoked)
+
+    async def granted(self, grant: oauth.Grant) -> None:
+        """A reconnect stored a new grant: use it now and republish both panels (not at the next check)."""
+        self._load()
+        await self.poll_mail()
+        await self.poll_calendar()
+
+    async def reauth_alert(self) -> None:
+        """``GOOGLE_REAUTH_DUE`` once per grant when it enters its last 24 h, and once when it has expired."""
+        if self._publish_alert is None or self._grant is None or self._client is None:
+            return
+        status = self.auth()["status"]
+        key = (self._grant.consented_at, status)
+        if status not in ("expiring", "expired") or key in self._alerted:
+            return
+        self._alerted.add(key)
+        message = (
+            "Google sign-in ends within 24 h: Reconnect in the Email panel."
+            if status == "expiring"
+            else "Google sign-in has ended: Reconnect in the Email panel."
+        )
+        alert = {
+            "alert_id": f"google-reauth-{self._grant.consented_at}-{status}",
+            "level": "warn",
+            "code": "GOOGLE_REAUTH_DUE",
+            "message": message,
+        }
+        try:
+            await self._publish_alert(alert)
+        except Exception as exc:
+            self._alerted.discard(key)  # try again at the next check
+            log.error("google: reconnect alert not published: %s", type(exc).__name__)
 
     async def _token(self) -> str | None:
         if self._client is None or self._grant is None or self._revoked:
@@ -293,6 +332,7 @@ class GoogleReader:
                     await poll()
                 except Exception as exc:  # belt and braces: the loop never ends on its own
                     log.error("google: poll failed: %s", type(exc).__name__)
+            await self.reauth_alert()
             if time.monotonic() >= next_cal:
                 next_cal = time.monotonic() + CALENDAR_EVERY_S
             await asyncio.sleep(MAIL_EVERY_S)
