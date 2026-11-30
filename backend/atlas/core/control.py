@@ -49,6 +49,12 @@ Operations for atlas-google (read grant only; PLAN §2.10, §2.15)::
                                  ``UntrustedContent`` (``check_item``), so the model sees metadata as tainted
                                  references and the text only through the quarantined reader. Memory only.
 
+Operations for atlas-discord (reader bot only; PLAN §2.11)::
+
+    panel.publish    {payload}   ``discord`` (secret: atlas-ui redacts it per device)
+    items.publish    {items}     up to 60 Discord messages for the same index (``kind: "discord"``). Channel
+                                 allowlist is enforced by the reader before publish (threat T2).
+
 ``decide`` is forwarded to ``ApprovalService``, which enforces the approval rules itself (device policy,
 step-up token, hash, expiry, replay), so a confused or compromised atlas-ui cannot widen what a kiosk or
 an unverified request can do beyond what step-up tokens it registered.
@@ -118,7 +124,7 @@ PEER_OPS: Final[dict[str, frozenset[str]]] = {
     "atlas-ui": UI_OPS,
     "atlas-voice": frozenset({"ping"}),
     "atlas-google": frozenset({"ping", "panel.publish", "items.publish"}),
-    "atlas-discord": frozenset({"ping"}),
+    "atlas-discord": frozenset({"ping", "panel.publish", "items.publish"}),
     "atlas-panels": frozenset({"ping", "panel.publish"}),
     "atlas-market": frozenset({"ping", "panel.publish", "portfolio.figures"}),
     "atlas-research": frozenset({"ping"}),
@@ -131,6 +137,7 @@ PEER_PANELS: Final[dict[str, frozenset[str]]] = {
     "atlas-panels": frozenset({"weather"}),
     "atlas-market": frozenset({"markets", "portfolio"}),
     "atlas-google": frozenset({"email", "calendar"}),
+    "atlas-discord": frozenset({"discord"}),
 }
 PANEL_SENSITIVITY: Final[dict[str, str]] = {
     "weather": "public",
@@ -138,6 +145,7 @@ PANEL_SENSITIVITY: Final[dict[str, str]] = {
     "portfolio": "secret",
     "email": "secret",
     "calendar": "secret",
+    "discord": "secret",
 }
 PANEL_KEYS: Final = frozenset({"panel_id", "sensitivity", "redacted", "updated_at", "stale_since", "data"})
 PANEL_REQUIRED: Final = frozenset({"panel_id", "sensitivity", "redacted", "updated_at", "data"})
@@ -871,22 +879,42 @@ MAX_ITEM_BODY: Final = 64 * 1024
 MAX_ITEM_TEXT: Final = 500
 _GMAIL_ID: Final = re.compile(r"^[0-9a-f]{6,32}$")
 _EVENT_ID: Final = re.compile(r"^[A-Za-z0-9_@.-]{1,1024}$")
+_DISCORD_ID: Final = re.compile(r"^[0-9]{5,20}/[0-9]{5,20}$")  # channel_id/message_id snowflakes
+_KIND_SOURCE: Final = {
+    "email": SourceKind.EMAIL,
+    "calendar": SourceKind.CALENDAR,
+    "discord": SourceKind.DISCORD,
+}
 
 
 def item_resource_id(kind: str, provider_id: str) -> str:
-    """``gmail:msg/<hex id>`` or ``gcal:event/h<hash>``. Calendar event IDs are **always** hashed: whoever creates an
-    event may choose its ID, and an invite keeps it, so it could carry words into the planner's view (review F4;
-    google-read review B2). Gmail IDs are assigned by Gmail (hex)."""
+    """``gmail:msg/<hex id>``, ``discord:msg/<channel>/<message>``, or ``gcal:event/h<hash>``.
+
+    Calendar event IDs are **always** hashed: whoever creates an event may choose its ID, and an invite keeps it,
+    so it could carry words into the planner's view (review F4; google-read review B2). Gmail and Discord IDs are
+    provider-assigned opaque digits/hex.
+    """
     if kind == "email":
         return f"gmail:msg/{provider_id}"
+    if kind == "discord":
+        return f"discord:msg/{provider_id}"
     return f"gcal:event/h{hashlib.sha256(provider_id.encode()).hexdigest()[:40]}"
 
 
-def check_item(payload: Any) -> UntrustedContent:
-    """An item atlas-google delivers, as ``UntrustedContent``, or raise ``_Refuse("INVALID_MESSAGE")``.
+def _id_ok(kind: str, pid: str) -> bool:
+    if kind == "email":
+        return _GMAIL_ID.fullmatch(pid) is not None
+    if kind == "discord":
+        return _DISCORD_ID.fullmatch(pid) is not None
+    return _EVENT_ID.fullmatch(pid) is not None
 
-    ``{kind: "email"|"calendar", id, observed_at, unread, sender?, subject?, media_type, body}``: ``id`` is Google's
-    opaque ID; ``observed_at`` is the receive time (mail) or the start (events); ``body`` is text, at most 64 KiB.
+
+def check_item(payload: Any) -> UntrustedContent:
+    """An item atlas-google or atlas-discord delivers, as ``UntrustedContent``, or raise ``_Refuse("INVALID_MESSAGE")``.
+
+    ``{kind: "email"|"calendar"|"discord", id, observed_at, unread, sender?, subject?, media_type, body}``:
+    ``id`` is the provider's opaque ID (Gmail hex; Discord ``channel/message`` snowflakes; Calendar event id);
+    ``observed_at`` is the receive/start time; ``body`` is text, at most 64 KiB.
     """
     keys = {"kind", "id", "observed_at", "unread", "sender", "subject", "media_type", "body"}
     if (
@@ -897,9 +925,9 @@ def check_item(payload: Any) -> UntrustedContent:
     kind, pid, at, unread = payload["kind"], payload["id"], payload["observed_at"], payload["unread"]
     media, body = payload["media_type"], payload["body"]
     ok = (
-        kind in ("email", "calendar")
+        kind in _KIND_SOURCE
         and isinstance(pid, str)
-        and (_GMAIL_ID if kind == "email" else _EVENT_ID).fullmatch(pid) is not None
+        and _id_ok(kind, pid)
         and isinstance(at, int)
         and not isinstance(at, bool)
         and 0 <= at < 10**14
@@ -913,7 +941,7 @@ def check_item(payload: Any) -> UntrustedContent:
         ok = ok and (value is None or (isinstance(value, str) and len(value) <= MAX_ITEM_TEXT))
     if not ok:
         raise _Refuse("INVALID_MESSAGE")
-    source = Source(SourceKind.EMAIL if kind == "email" else SourceKind.CALENDAR, item_resource_id(kind, pid), at)
+    source = Source(_KIND_SOURCE[kind], item_resource_id(kind, pid), at)
     return UntrustedContent(
         body.encode("utf-8", errors="replace"),
         source=source,

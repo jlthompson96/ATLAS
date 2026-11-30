@@ -326,7 +326,7 @@ def item(**over: Any) -> Json:
 @pytest.mark.parametrize(
     "bad",
     [
-        item(kind="discord"),
+        item(kind="web"),
         item(id="../../etc"),
         item(id="ABCDEF0123456789"),  # Gmail ids are lower-case hex
         item(kind="calendar", id="has space"),
