@@ -26,7 +26,7 @@ The owner merged C's branch at `68d3945` before the second fix round. The review
 | ID | Severity | Blocks | Where | Problem | Agreed fix |
 |---|---|---|---|---|---|
 | DR-N6 | Low | atlas-discord on the Pi | `backend/atlas/core/index.py`, `backend/atlas/integrations/discord/reader.py` | Items stay in atlas-core's index after their channel leaves the allowlist, the message is deleted in Discord, or `revoke` runs, until evicted or restart. The allowlist is the T2 control, so a channel removed for privacy stays answerable through `read_index`. Gmail has the same gap. | A core.sock op for integrations to retain/remove their own items (scoped by `PEER_ITEM_KINDS`); needs a services.md note. Until then: restart after narrowing the allowlist (runbook). |
-| DR-N7 | Low | — | `backend/atlas/integrations/discord/api.py` | A 429's `Retry-After` is ignored; at one request per channel every 2 minutes (≤ 20 channels) that's within Discord's limits. | Honour `Retry-After` if 429s show up in logs. |
+| DR-N7 | Low | — | `backend/atlas/integrations/discord/api.py` | A 429's `Retry-After` is ignored; at one request per channel every 30 seconds (≤ 20 channels, so ≤ 0.7 requests a second) that's within Discord's limits. | Honour `Retry-After` if 429s show up in logs. |
 | DR-N10 | Low | — | `backend/atlas/core/control.py` `check_item` | atlas-core doesn't check that a Discord channel ID is allowlisted; only the reader does. Adds nothing while atlas-discord holds both the token and the list. | Check in core if the allowlist moves into core's config on the Pi. |
 
 ### Accepted (no fix planned)

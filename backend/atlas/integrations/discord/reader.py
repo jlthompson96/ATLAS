@@ -1,10 +1,10 @@
-"""atlas-discord's loop: allowlisted channels every 2 minutes, into the Discord panel and the core index.
+"""atlas-discord's loop: allowlisted channels every 30 seconds, into the Discord panel and the core index.
 
 * Read-only. Bodies and usernames live in memory only (here and in atlas-core's index), never on disk (§2.7).
 * Panels: events.v1 ``DiscordData`` (``secret``; atlas-ui redacts per device). Items: what ``atlas.core.control.check_item``
   accepts for ``kind: "discord"``, delivered only when new or changed.
 * The token and allowlist are re-read from the store at every poll, so running ``setup`` again is picked up within
-  2 minutes without a restart.
+  30 seconds without a restart.
 * Nothing a Discord user controls can stop the loop: every poll catches everything, a channel that fails (a server
   admin removed the bot's access) keeps its last rows and marks the panel stale without stopping the other
   channels (review S2), an item the core refuses is skipped (and logged by class), and an item counts as
@@ -33,7 +33,7 @@ PublishPanel = Callable[[Json], Awaitable[None]]
 PublishItems = Callable[[list[Json]], Awaitable[None]]
 Pending = tuple[str, str, Json]  # (key, fingerprint, item)
 
-POLL_EVERY_S: Final = 120.0
+POLL_EVERY_S: Final = 30.0  # one GET per channel per poll: <= 20 requests / 30 s, far inside Discord limits
 PANEL_ITEMS: Final = 25  # events.v1 DiscordData.items maxItems
 BATCH: Final = 60  # core.sock items.publish
 MAX_ITEM_BODY: Final = 64 * 1024  # atlas.core.control.check_item
@@ -198,7 +198,7 @@ class DiscordReader:
                     for ch, m in panel_rows
                 ],
             }
-            log.info(
+            (log.info if items else log.debug)(  # a line only when something new arrived (every 30 s otherwise)
                 "discord: %d channels, %d messages, %d to the index",
                 len(self._channels),
                 len(found),

@@ -521,7 +521,7 @@ async def run(args: argparse.Namespace) -> int:
         discord_reader = DiscordReader(DiscordKeychain(), publish_discord_panel, publish_discord_items)
         discord = asyncio.ensure_future(discord_reader.run())
         discord_note = (
-            "Discord: read-only allowlisted channels every 2 min (Keychain token; "
+            "Discord: read-only allowlisted channels every 30 s (Keychain token; "
             "`python -m atlas.integrations.discord status`)."
         )
 
