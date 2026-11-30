@@ -82,6 +82,7 @@ from atlas.integrations.market.twelvedata import Watchlist, fetch_quotes, read_k
 from atlas.integrations.panels.poller import WeatherPoller
 from atlas.integrations.panels.weather import Location
 from atlas.llm.interface import LLMBackend, Message, Role, ToolSpec
+from atlas.memory.retention import run_retention
 from atlas.policy.engine import Allowlists
 from atlas.power.controller import HostPowerController
 from atlas.ui_server.app import build_server
@@ -581,6 +582,7 @@ async def run(args: argparse.Namespace) -> int:
             f"Markets: Twelve Data for {shown} (+{extra} decoys and holdings, never shown), every 30 min while open."
         )
     stop = asyncio.Event()
+    retention = asyncio.ensure_future(run_retention(core.runtime.memory, stop))  # PT-12, as atlas-core
     host_status = (
         mac_host_status(hub, link, stop, voice_sock if voice is not None else None) if link is not None else None
     )
@@ -650,7 +652,7 @@ async def run(args: argparse.Namespace) -> int:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
     await stop.wait()
-    for task in (sleeper, weather, host_status, markets, google, discord):
+    for task in (sleeper, weather, host_status, markets, google, discord, retention):
         if task is not None:
             task.cancel()
     await server.stop()

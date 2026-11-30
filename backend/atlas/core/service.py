@@ -45,7 +45,7 @@ from atlas.core.executor_link import SocketExecutorLink
 from atlas.core.fallback import LocalResponder, parse_intent
 from atlas.core.hoststatus import HostMetrics, HostStatusPublisher, PiMetrics
 from atlas.core.link import Link, LinkTextHooks, add_link_arguments, build_link
-from atlas.core.runtime import build_runtime
+from atlas.core.runtime import CoreRuntime, build_runtime
 from atlas.executor.approval_record import ApprovalKeyError, ApprovalSigner, load_signing_key
 from atlas.llm.interface import (
     BackendUnreachable,
@@ -60,6 +60,7 @@ from atlas.llm.interface import (
     Ready,
     ToolSpec,
 )
+from atlas.memory.retention import run_retention
 from atlas.policy.engine import Allowlists
 
 log = logging.getLogger("atlas.core")
@@ -169,6 +170,19 @@ def load_signer(credentials: Path) -> ApprovalSigner:
         raise ServiceError(str(exc)) from None
 
 
+def core_runtime(
+    backend: LLMBackend, hub: EventHub, audit: AuditSink, state_dir: Path, clock_ms: Callable[[], int] = now_ms
+) -> CoreRuntime:
+    return build_runtime(
+        backend,
+        audit=audit,
+        events=hub,
+        clock_ms=clock_ms,
+        memory_path=state_dir / "memory.sqlite3",
+        allowlists=Allowlists(),
+    )
+
+
 def build_control(
     *,
     backend: LLMBackend,
@@ -180,15 +194,10 @@ def build_control(
     executor_socket: Path,
     state_dir: Path,
     clock_ms: Callable[[], int] = now_ms,
+    runtime: CoreRuntime | None = None,
 ) -> ControlServer:
-    runtime = build_runtime(
-        backend,
-        audit=audit,
-        events=hub,
-        clock_ms=clock_ms,
-        memory_path=state_dir / "memory.sqlite3",
-        allowlists=Allowlists(),
-    )
+    if runtime is None:
+        runtime = core_runtime(backend, hub, audit, state_dir, clock_ms)
     devices, stepups = DeviceDirectory(), StepUpRegistry(clock_ms)
     approvals = ApprovalService(runtime.pending, devices, stepups, signer, audit, hub, clock_ms)
     return ControlServer(
@@ -250,7 +259,9 @@ async def run(args: argparse.Namespace) -> int:
     else:
         backend, hooks = UnlinkedBackend(), UnlinkedHooks(hub)
         log.info("no desktop linked: local answers only")
+    runtime = core_runtime(backend, hub, audit, Path(args.state_dir))
     control = build_control(
+        runtime=runtime,
         backend=backend,
         hooks=hooks,
         hub=hub,
@@ -271,7 +282,9 @@ async def run(args: argparse.Namespace) -> int:
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
     status = start_host_status(hub, link, stop)
+    retention = asyncio.ensure_future(run_retention(runtime.memory, stop))  # PT-12
     await stop.wait()
+    await retention
     if status is not None:
         await status
     await control.stop()

@@ -11,6 +11,12 @@ Trusted rows (things the user said) come back as plain text.
 
 Retention defaults follow §2.12 (30 days; pinned rows are kept until deleted). ``forget`` deletes the
 row and its FTS entry (PT-12). The database lives in atlas-core's state directory on the Pi.
+
+Deleted means gone from the file, not just unlisted (PT-12 is checked by reading the database file directly,
+and the card is not encrypted, §2.7): ``secure_delete`` zeroes freed content, the FTS index runs with
+``secure-delete`` (or is optimized after a delete on an SQLite without it), and the WAL is checkpointed and
+truncated after every delete, so old page copies don't linger in ``-wal``. ``purge_expired`` runs on a
+schedule (``atlas.memory.retention``).
 """
 
 from __future__ import annotations
@@ -75,12 +81,21 @@ class MemoryStore:
         self._db = sqlite3.connect(str(path))
         self._db.execute("PRAGMA journal_mode=WAL" if str(path) != ":memory:" else "PRAGMA journal_mode=MEMORY")
         self._db.execute("PRAGMA synchronous=FULL")
+        self._db.execute("PRAGMA secure_delete=ON")  # freed pages are zeroed, not left readable (PT-12)
+        self._file = str(path) != ":memory:"
         self._db.executescript(_SCHEMA)
         self.fts = self._has_fts5()
+        self._fts_secure = False
         if self.fts:
             self._db.execute(
                 "CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(text, content='memories', content_rowid='id')"
             )
+            try:  # SQLite >= 3.44: deleted tokens are removed from the index at once
+                with self._db:
+                    self._db.execute("INSERT INTO memories_fts (memories_fts, rank) VALUES ('secure-delete', 1)")
+                self._fts_secure = True
+            except sqlite3.OperationalError:
+                self._fts_secure = False
 
     def _has_fts5(self) -> bool:
         try:
@@ -156,6 +171,12 @@ class MemoryStore:
         return hits
 
     def forget(self, row_id: int) -> bool:
+        if not self._delete(row_id):
+            return False
+        self._scrub()
+        return True
+
+    def _delete(self, row_id: int) -> bool:
         with self._db:
             row = self._db.execute("SELECT text FROM memories WHERE id = ?", (row_id,)).fetchone()
             if row is None:
@@ -167,6 +188,14 @@ class MemoryStore:
             self._db.execute("DELETE FROM memories WHERE id = ?", (row_id,))
         return True
 
+    def _scrub(self) -> None:
+        """After deletes: drop leftover index segments and old page copies in the WAL (PT-12)."""
+        if self.fts and not self._fts_secure:
+            with self._db:
+                self._db.execute("INSERT INTO memories_fts (memories_fts) VALUES ('optimize')")
+        if self._file:
+            self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
     def purge_expired(self) -> int:
         now = self._clock()
         ids = [
@@ -176,7 +205,9 @@ class MemoryStore:
             )
         ]
         for row_id in ids:
-            self.forget(int(row_id))
+            self._delete(int(row_id))
+        if ids:
+            self._scrub()
         return len(ids)
 
     def count(self) -> int:
