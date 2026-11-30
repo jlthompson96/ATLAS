@@ -163,5 +163,5 @@ On the Mac, the dev runner starts atlas-voice itself (`.venv-voice/bin/python -m
 - **Voice health on the Pi:** `host.status.voice` comes from atlas-core, which can't reach `voice.sock` (atlas-ui only). The dev runner probes it directly. The Pi needs another signal (for example atlas-ui reporting it to core).
 - **Benchmarks:** B1 (STT on the Pi, utterances recorded through the browser), B3 (Piper vs Kokoro on the Pi), B9 (A/V sync on the client device), LT-1..4 over 100 utterances.
 - **Streaming STT** (Moonshine streaming, `transcript.partial`). End of turn on silence is energy-based in the HUD (above); a model VAD (Silero) on atlas-voice could come later if it cuts people off.
-- **iOS Safari:** `--lan` makes it possible from the phone, but it hasn't been tried on a real iPhone yet (permission prompt, playback after the press, screen lock).
+- **iOS Safari:** worked end to end on the owner's iPhone over `--lan` on 2026-11-30 (Talk, speak, answer played on the phone). Not measured yet: latency from the phone, how often Talk ends too early or too late, and what happens when the screen locks mid-turn.
 - **Review:** the new atlas-ui and atlas-voice surface (audio limits, the socket, `can_talk`) hasn't had the reviewer pass yet.
