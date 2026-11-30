@@ -18,6 +18,14 @@ WITHHELD_TYPES = frozenset(
 )
 
 
+def for_role(update: Mapping[str, Any], role: str) -> Mapping[str, Any]:
+    """A panel as a device of ``role`` may see it outside privacy mode. The kiosk (a wall display) never gets the
+    portfolio's full holdings list, only the total and top movers (events.v1 1.5.0, owner's decision)."""
+    if role == "kiosk" and update.get("panel_id") == "portfolio" and "holdings" in update.get("data", {}):
+        return {**update, "data": {k: v for k, v in update["data"].items() if k != "holdings"}}
+    return update
+
+
 def redact_panel(update: Mapping[str, Any], now_ms: int) -> Json:
     """Return the privacy-mode version of a ``panel.update`` payload."""
     panel_id, data = update["panel_id"], update["data"]

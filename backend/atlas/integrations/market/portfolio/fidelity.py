@@ -127,7 +127,7 @@ def _simple(
     out = []
     for sym, (qty, basis, desc) in lots.items():
         try:
-            out.append(Position(sym, desc, "equity", qty, basis / qty, basis))
+            out.append(Position(sym, desc, "equity", qty, basis / qty, basis, "cost"))
         except (ValueError, ArithmeticError):
             skipped.append((sym, "a value is out of range"))
     if cash > 0:

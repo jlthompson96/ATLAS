@@ -9,7 +9,8 @@ Document, version 1 (inside the vault only)::
     {"v": 1, "export_date": "YYYY-MM-DD", "imported_at": <ms>,
      "accounts": [{"number": "...", "name": "...",
                    "positions": [{"symbol": "NVDA", "description": "...", "kind": "equity|fund|cash",
-                                  "quantity": "<dec>", "price": "<dec>", "cost_basis": "<dec>"|null}]}],
+                                  "quantity": "<dec>", "price": "<dec>", "cost_basis": "<dec>"|null,
+                                  "price_from": "cost" (optional; absent: the export's price)}]}],
      "alerts": {"move_pct": "<dec>"|null, "rules": [{"id": "r1", "symbol": "SPY", "kind": "move|above|below",
                                                      "value": "<dec>"}]}}
 
@@ -38,6 +39,7 @@ MAX_PRICE: Final = Decimal(10) ** 9
 MAX_MONEY: Final = Decimal(10) ** 15
 SIGNED_PCT: Final = (-1000.0, 100000.0)  # events.v1 SignedPct
 Kind = Literal["equity", "fund", "cash"]
+PriceFrom = Literal["export", "cost"]
 
 
 def bounded(value: Decimal, limit: Decimal, what: str, *, allow_zero: bool = False) -> Decimal:
@@ -61,8 +63,9 @@ class Position:
     description: str
     kind: Kind
     quantity: Decimal
-    price: Decimal  # the export's last price (NAV for funds, 1 for cash)
+    price: Decimal  # the export's last price (NAV for funds, 1 for cash), or the average cost (``price_from``)
     cost_basis: Decimal | None
+    price_from: PriceFrom = "export"  # "cost": a simple holdings list has no price, only your average cost
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "quantity", bounded(self.quantity, MAX_QUANTITY, "quantity"))
@@ -79,7 +82,7 @@ class Position:
             "quantity": str(self.quantity),
             "price": str(self.price),
             "cost_basis": None if self.cost_basis is None else str(self.cost_basis),
-        }
+        } | ({"price_from": "cost"} if self.price_from == "cost" else {})
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> Position:
@@ -87,6 +90,9 @@ class Position:
         if kind not in ("equity", "fund", "cash"):
             raise ValueError("bad position kind")
         basis = d.get("cost_basis")
+        price_from = d.get("price_from", "export")
+        if price_from not in ("export", "cost"):
+            raise ValueError("bad price_from")
         return cls(
             str(d["symbol"]),
             str(d.get("description", "")),
@@ -94,6 +100,7 @@ class Position:
             Decimal(d["quantity"]),
             Decimal(d["price"]),
             None if basis is None else Decimal(basis),
+            price_from,
         )
 
 
@@ -295,7 +302,62 @@ def valuation(portfolio: Portfolio, quotes: Mapping[str, RawQuote], now_ms: int)
         data["total_gain_pct"] = pct(gain_total, basis_total)
     if has_funds and portfolio.export_date:
         data["nav_as_of"] = portfolio.export_date
+    data["holdings"] = holdings(portfolio, quotes, total)
     return data
+
+
+MAX_HOLDING_ROWS: Final = 100  # events.v1 PortfolioData.holdings maxItems
+EIGHT: Final = Decimal("0.00000001")
+
+
+def plain(value: Decimal) -> str:
+    """events.v1 ``Decimal`` for quantities and prices: up to 8 places, no exponent, no trailing zeros."""
+    return format(value.quantize(EIGHT).normalize(), "f")
+
+
+def holdings(portfolio: Portfolio, quotes: Mapping[str, RawQuote], total: Decimal) -> list[dict[str, Any]]:
+    """events.v1 ``PortfolioData.holdings``: one row per symbol across accounts, largest value first. Never sent to
+    the kiosk (atlas-ui removes it) nor in privacy mode (the redacted shape has no holdings)."""
+    rows: dict[str, dict[str, Any]] = {}
+    for account in portfolio.accounts:
+        for p in account.positions:
+            key = "CASH" if p.kind == "cash" else p.symbol
+            if not SYMBOL_RE.fullmatch(key):
+                continue
+            price, prev, live = _price(p, quotes)
+            r = rows.setdefault(
+                key,
+                {"kind": p.kind, "qty": Decimal(0), "price": price, "value": Decimal(0), "change": Decimal(0),
+                 "basis": Decimal(0), "has_basis": p.kind != "cash", "priced": "export"},
+            )  # fmt: skip
+            r["qty"] += p.quantity
+            r["value"] += p.quantity * price
+            r["change"] += p.quantity * (price - prev)
+            r["has_basis"] = r["has_basis"] and p.cost_basis is not None
+            r["basis"] += p.cost_basis or Decimal(0)
+            if live:
+                r["priced"], r["price"] = "live", price
+            elif r["priced"] != "live" and p.price_from == "cost":
+                r["priced"] = "cost"
+    out = []
+    for sym, r in sorted(rows.items(), key=lambda kv: (-kv[1]["value"], kv[0]))[:MAX_HOLDING_ROWS]:
+        row: dict[str, Any] = {
+            "symbol": sym,
+            "kind": r["kind"],
+            "quantity": plain(r["qty"]),
+            "price": plain(r["price"]),
+            "priced": r["priced"],
+            "value": money(r["value"]),
+            "weight_pct": pct(r["value"], total, (0.0, 100.0)),
+            "day_change": money(r["change"]),
+            "day_change_pct": pct(r["change"], r["value"] - r["change"]),
+        }
+        if r["has_basis"]:
+            row["cost_basis"] = money(r["basis"])
+            row["gain"] = money(r["value"] - r["basis"])
+            row["gain_pct"] = pct(r["value"] - r["basis"], r["basis"])
+        out.append(row)
+    return out
 
 
 def _movers(lines: dict[str, _Line], total: Decimal) -> list[dict[str, Any]]:

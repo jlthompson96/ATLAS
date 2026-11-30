@@ -147,6 +147,8 @@ class Session:
 
     async def _emit_locked(self, type_: str, payload: Json) -> None:
         self.model.apply(type_, payload)
+        if type_ == "panel.update":
+            payload = dict(privacy.for_role(payload, self.device["role"]))
         out = privacy.filter_outgoing(type_, payload, self.model.privacy["on"], self.clock.now())
         if out is None:
             return
@@ -172,7 +174,10 @@ class Session:
             "state": m.state,
             "host": m.host,
             "privacy": m.privacy,
-            "panels": [privacy.redact_panel(p, now) if on else p for p in m.panels.values()],
+            "panels": [
+                privacy.redact_panel(p, now) if on else privacy.for_role(p, self.device["role"])
+                for p in m.panels.values()
+            ],
             "actions": [privacy.redact_action(a) if on else a for a in m.actions.values()],
             "tasks": [privacy.redact_task(t) if on else t for t in list(m.tasks.values())[-50:]],
             "alerts": m.alerts,

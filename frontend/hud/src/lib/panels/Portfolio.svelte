@@ -1,6 +1,7 @@
 <script lang="ts">
   import Panel from '../ui/Panel.svelte';
   import ImportDialog from './ImportDialog.svelte';
+  import HoldingsDialog from './HoldingsDialog.svelte';
   import { useHud } from '../ctx';
   import { decimalSign, formatClock, formatDecimal, formatPct, safeText, trendGlyph } from '../format/text';
   import { portfolioUnlocked, typed, type PortfolioPanel } from './data';
@@ -26,6 +27,7 @@
   }
 
   // --- CSV import (events.v1 1.4.0): the file is read here and sent over the WebSocket; never stored. ---
+  let showAll = $state(false);
   let importing = $state(false);
   let importError = $state('');
   let dragging = $state(false);
@@ -117,6 +119,11 @@
       </p>
     {/if}
     <p class="sub">As of {formatClock(d.as_of)}{d.nav_as_of ? ` · fund NAV as of ${d.nav_as_of}` : ''}</p>
+    {#if d.holdings?.length}
+      {@const waiting = d.holdings.filter((h) => h.kind === 'equity' && h.priced !== 'live').length}
+      {#if waiting}<p class="sub warn">{waiting} not priced live yet: gain and day change update at the next market round.</p>{/if}
+      <button class="btn" type="button" onclick={() => (showAll = true)}>View all {d.holdings.length} holdings</button>
+    {/if}
     {#if d.top_movers.length}
       <h3 class="sub">Top movers</h3>
       <ul class="list">
@@ -148,6 +155,10 @@
     {/if}
   {/if}
 </Panel>
+
+{#if showAll && p && !p.redacted && portfolioUnlocked(p.data) && p.data.holdings?.length}
+  <HoldingsDialog data={p.data} onclose={() => (showAll = false)} />
+{/if}
 
 {#if store.importPreview && canImport}
   <ImportDialog preview={store.importPreview} />
@@ -200,5 +211,8 @@
   }
   .hidden {
     display: none;
+  }
+  .warn {
+    color: var(--warn);
   }
 </style>

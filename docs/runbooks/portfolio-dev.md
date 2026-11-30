@@ -61,6 +61,7 @@ Start the dev server as usual (with markets on, so prices are live):
 It prints `Portfolio: locked; unlock it in the HUD's Portfolio panel.` In the HUD, type the passphrase into the Portfolio panel. It stays unlocked until the dev server stops.
 
 - **Panel:** total value, day change, total gain (where Fidelity gave a cost basis), top movers with weights. The figures refresh with every market round (every 30 min while the market is open).
+- **View all holdings:** the button under the panel opens every position (quantity, price, value, weight, day change, cost basis, gain), sortable by any column, with the panel's totals. Positions not priced live yet are marked ("at cost", "export price"; funds show "NAV"): their gain and day change stay at 0 until the next market round while the market is open. Never shown on the kiosk; hidden in privacy mode (events.v1 1.5.0).
 - **Privacy mode:** the panel shows only the day change in %, never amounts.
 - **Ask, quick:** "how's my portfolio?" / "how are my investments doing today?" (typed or spoken) is answered on the spot from the figures, in **percentages only** (D23), without the model.
 - **Ask, anything else:** "which holding is my biggest?", "did any of my stocks go down today?", "how is NVDA doing in my portfolio?" go to the model with the read-only `get_portfolio` tool. ATLAS computes every figure; the model only words them.
