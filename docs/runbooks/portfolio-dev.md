@@ -55,6 +55,29 @@ It prints `Portfolio: locked; unlock it in the HUD's Portfolio panel.` In the HU
 - **Wrong passphrase:** after 5 wrong tries, unlocking is refused for 5 minutes (enforced in atlas-market, which holds the key).
 - The kiosk can't unlock (§4.5).
 
+## Alerts
+
+Out of the box, **every stock and ETF you hold raises an alert when it moves 5% or more in a day** (up or down). Change that, or add your own rules, in your terminal (each command asks for the passphrase; the rules are stored inside the encrypted file, since they say what you hold and watch):
+
+```sh
+cd backend
+P=".venv/bin/python -m atlas.integrations.market.portfolio"
+$P alerts --dir .atlas-dev                                 # list
+$P alerts --dir .atlas-dev add NVDA --move 3                # NVDA ±3% in a day (replaces the default for NVDA)
+$P alerts --dir .atlas-dev add SPY --below 500              # a price level; a symbol you don't hold is fine
+$P alerts --dir .atlas-dev add QQQ --above 550
+$P alerts --dir .atlas-dev remove r2                        # ids from the list
+$P alerts --dir .atlas-dev default 4                        # the rule for every holding; `default off` turns it off
+```
+
+- **When it takes effect:** at the next unlock. Restart the dev server and unlock again (the same is true after an import). A re-import keeps your rules.
+- **A symbol you don't hold** is added to the market request set, mixed in with the decoys like your holdings (D22), and never shown in the Markets panel.
+- **When an alert fires:** it appears in the Portfolio panel (today's alerts, newest 10), the HUD plays a short two-note chime once per alert (only after you've clicked or tapped the page once; browsers block sound before that), and at your next turn, typed or spoken, ATLAS says it first: "Portfolio alert. NVDA: Up 6.21% today (your ±3% alert)." Each alert is mentioned once, even if that turn came from a device in privacy mode (which withholds it): the panel still lists it.
+- **What alerts say:** percentages, and for price levels the symbol's public price. Never quantities, values or account numbers. In privacy mode the panel hides them, there's no chime, and the spoken notice is withheld like any reply.
+- **When they fire:** each rule at most once a day, and only on a quote from today (US Eastern), so Friday's last price can't alert on Saturday. A price-level rule has to come back across its level before it can fire again. Funds and cash never alert (one price a day, from the export).
+- **Alerts never do anything.** No trades, no messages; there are no such tools.
+- State is in memory: a restart can repeat that day's alerts once. The list starts empty each day.
+
 ## How it's protected
 
 | What | How |
@@ -64,13 +87,14 @@ It prints `Portfolio: locked; unlock it in the HUD's Portfolio panel.` In the HU
 | The passphrase | HUD → atlas-ui (TLS) → `market.sock` → atlas-market. Never through atlas-core, never to the model, never logged (`x-atlas-sensitive`) |
 | The figures | Computed in `Decimal` in atlas-market; published as a `secret` panel that atlas-ui redacts per device |
 | The provider | Holdings mixed into this install's random decoys in one unlabelled list, the same set every poll; the poller refuses to run without at least 25 (D22) |
+| Alerts | Rules inside the encrypted file; messages carry percentages and public prices only; the HUD chime and the spoken notice follow privacy mode. Atlas-core speaks atlas-market's alert text (validated against events.v1, at most 3 × 120 characters): a compromised atlas-market could make ATLAS say a short sentence, but that text never reaches the model or any action |
 
 ## Not done yet
 
 - Checking the importer against your real export (`--dry-run` on your Mac), then a redacted fixture from it (CLAUDE.md: no account numbers, no real quantities).
 - Activity/history import (dividends, trades) and the transaction ledger; positions are a snapshot per import for now.
 - Importing from the HUD (drag and drop) needs an events.v1 proposal; the terminal is the path for now.
-- Threshold alerts ("a holding moves ±5%").
+- Setting alerts from the HUD (needs an events.v1 proposal for a new client message); a whole-portfolio rule ("down 2% today"); picking up rule changes without a re-unlock.
 - On the Pi: atlas-market as a service with its runtime lock (a `market` extra: `cryptography`, `argon2-cffi`), unit and `market.sock`; `MemoryMax=` for the unit (Argon2id needs 64 MiB per unlock, more than §3.1's 100 MB budget allows with Python around it: settle the budget then).
 - On the Pi, run the CLI as the service user (`sudo -u atlas-market ...`; it refuses a state directory owned by someone else) and copy the CSV to tmpfs (`/run/user/...` or `/dev/shm`), never to the card (it warns otherwise).
 - Twelve Data's display terms for the free tier (D19) are still to confirm.

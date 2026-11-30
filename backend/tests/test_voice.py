@@ -65,6 +65,7 @@ def test_speakable_strips_markdown() -> None:
     text = "## Today\n\n- **Rain** at *3 pm*\n- Use `umbrella`\n1. done"
     assert speakable(text) == "Today Rain at 3 pm Use umbrella done"
     assert speakable("```\nrm -rf /\n```") == "(code on screen)"
+    assert speakable("NVDA: Up 6.21% today (your ±3% alert).") == "NVDA: Up 6.21% today (your plus or minus 3% alert)."
 
 
 def test_speakable_cuts_long_replies_at_a_sentence() -> None:

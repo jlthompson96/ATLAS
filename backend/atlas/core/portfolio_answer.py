@@ -46,3 +46,28 @@ def portfolio_answer(text: str, panel: Mapping[str, Any] | None) -> str | None:
     if panel.get("stale_since"):
         reply += " Prices may be out of date."
     return reply
+
+
+MAX_NOTICE: Final = 3
+
+
+def alert_notice(panel: Mapping[str, Any] | None, announced: set[str]) -> str | None:
+    """Portfolio alerts you haven't been told about yet, as one sentence, or None (PLAN.md §2.16: "a spoken notice at
+    the next interaction"). Marks them in ``announced``, and drops ids no longer on the panel, so it stays small.
+
+    The messages come from atlas-market (percentages and public prices only, D23) and were validated against
+    events.v1 on their way in. Privacy mode withholds this like any reply (atlas-ui, per device).
+    """
+    data = (panel or {}).get("data") or {}
+    alerts = [a for a in data.get("alerts") or [] if isinstance(a, Mapping)] if not data.get("locked", True) else []
+    current = {str(a.get("alert_id")) for a in alerts}
+    announced &= current
+    new = [a for a in alerts if str(a.get("alert_id")) not in announced]
+    if not new:
+        return None
+    announced |= {str(a.get("alert_id")) for a in new}
+    parts = [f"{a.get('symbol')}: {str(a.get('message', '')).rstrip('.')}" for a in new[-MAX_NOTICE:]]
+    more = len(new) - len(parts)
+    head = "Portfolio alert" if len(new) == 1 else "Portfolio alerts"
+    tail = f" And {more} more on the Portfolio panel." if more > 0 else ""
+    return f"{head}. " + ". ".join(parts) + "." + tail

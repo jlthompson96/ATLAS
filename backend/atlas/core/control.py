@@ -66,7 +66,7 @@ from atlas.audit.peercred import KernelPeerCredentials, PasswdDirectory, PeerCre
 from atlas.core.approvals import ApprovalService, DeviceDirectory, ExecutorLink, StepUpRegistry
 from atlas.core.orchestrator import Orchestrator, Phase
 from atlas.core.pending import PendingActionStore
-from atlas.core.portfolio_answer import portfolio_answer
+from atlas.core.portfolio_answer import alert_notice, portfolio_answer
 from atlas.core.portfolio_figures import FiguresRefused
 from atlas.core.prompt import PromptPart, TrustedText
 from atlas.core.taint import VariableStore
@@ -319,6 +319,7 @@ class ControlServer:
         self._server: asyncio.Server | None = None
         self._busy = False
         self._utterance = 0
+        self._announced_alerts: set[str] = set()  # portfolio alert ids already mentioned (RAM only)
         self._listening: str | None = None  # device recording right now (voice.start .. voice.input/cancel)
         self._voice_rest: Json | None = None  # the resting state a voice turn returns to
         self._speaking: asyncio.Task[None] | None = None  # leaves `speaking` if voice.spoken never comes
@@ -587,6 +588,9 @@ class ControlServer:
             if voice:  # listening -> thinking first: listening -> speaking is not a legal transition
                 await emit("state.changed", {"state": "thinking"})
             hooks = self._text_hooks
+            notice = alert_notice(self._hub.model.panels.get("portfolio"), self._announced_alerts)
+            if notice is not None:  # §2.16: new portfolio alerts are mentioned first, once
+                spoken += await self._say(f"a{self._utterance}n", notice, source)
             local = portfolio_answer(text, self._hub.model.panels.get("portfolio"))  # % only (D23); no model
             if local is None and hooks is not None:
                 local = await hooks.local_answer(text)

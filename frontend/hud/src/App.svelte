@@ -37,7 +37,8 @@
     stopMic: () => mic.stop(),
     unlock: () => player.unlock(),
     play: (p) => player.enqueue(p),
-    stopPlayback: () => player.stop()
+    stopPlayback: () => player.stop(),
+    chime: () => player.chime()
   });
 
   /** Hold Space to talk (not while typing or on a focused control), Escape to cancel. */

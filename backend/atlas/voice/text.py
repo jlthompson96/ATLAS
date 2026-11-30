@@ -25,7 +25,7 @@ def speakable(text: str, limit: int = MAX_SPOKEN) -> str:
     out = _LINE_MARK.sub("", out)
     for _ in range(3):  # nested emphasis
         out = _EMPH.sub(r"\2", out)
-    out = out.replace("`", "")
+    out = out.replace("`", "").replace("±", " plus or minus ")  # portfolio alerts say "±5%" (review N3)
     out = _SPACE.sub(" ", out).strip()
     if len(out) <= limit:
         return out

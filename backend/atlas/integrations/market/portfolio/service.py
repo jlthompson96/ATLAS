@@ -10,7 +10,8 @@ SECURITY-CRITICAL (portfolio encryption, PLAN.md §2.16 D21): reviewer agent bef
   single further failure locks again. In RAM: a restart resets it, which Argon2id's cost per guess makes acceptable.
 * The panel is published ``secret`` and unredacted; atlas-ui redacts it per device (privacy mode, §4.6).
 * After unlocking, the holdings' symbols are handed to ``on_holdings`` so the market poller requests them as hidden
-  symbols (D22); they are never shown in the Markets panel.
+  symbols (D22); they are never shown in the Markets panel. Symbols that only have alert rules go the same way.
+* Alert rules (``alerts``) are checked on every publish; what fired today goes in the panel's ``alerts``.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from atlas.audit.peercred import PeerCredentialError
+from atlas.integrations.market.portfolio.alerts import AlertEngine
 from atlas.integrations.market.portfolio.link import CALL_TIMEOUT_S, MarketClient
 from atlas.integrations.market.portfolio.model import Portfolio, figures, panel, valuation
 from atlas.integrations.market.portfolio.vault import BadPassphrase, Vault
@@ -85,6 +87,7 @@ class PortfolioService:
         self._lock = asyncio.Lock()
         self.portfolio: Portfolio | None = None
         self._quotes: dict[str, RawQuote] = {}
+        self._alerts = AlertEngine()
 
     @property
     def unlocked(self) -> bool:
@@ -121,7 +124,7 @@ class PortfolioService:
             log.info("portfolio unlocked: %d accounts, %d positions", len(portfolio.accounts), n)
         try:
             if self._on_holdings is not None:
-                self._on_holdings(portfolio.priced_symbols)
+                self._on_holdings(tuple(sorted({*portfolio.priced_symbols, *portfolio.alerts.symbols})))
             await self.publish()
         except Exception as exc:  # unlocked is unlocked; the panel catches up on the next market round
             log.error("portfolio publish after unlock failed: %s", type(exc).__name__)
@@ -143,6 +146,13 @@ class PortfolioService:
         except Exception as exc:  # a bad quote must not take the market loop down (review S2); log no values
             log.error("portfolio valuation failed: %s", type(exc).__name__)
             return
+        try:
+            fired = self._alerts.check(self.portfolio, self._quotes, now)
+        except Exception as exc:  # alerts are extra: the panel still publishes without them
+            log.error("portfolio alerts failed: %s", type(exc).__name__)
+            fired = []
+        if fired:
+            data["alerts"] = [f.to_json() for f in fired]
         await self._publish(panel(data, now))
         if self._publish_figures is not None:
             await self._publish_figures(per_holding)
