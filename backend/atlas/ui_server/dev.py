@@ -210,15 +210,19 @@ async def _idle_sleep_loop(controller: HostPowerController) -> None:
             log.info("idle sleep: %s", type(answer).__name__)
 
 
+# RFC 1918 only. (``is_private`` also accepts documentation, benchmarking and other special ranges.)
+_HOME_NETWORKS = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
 def lan_identity() -> tuple[str, str] | None:
-    """(this Mac's LAN IPv4 address, its Bonjour name ``<host>.local``), or None without a private LAN address.
+    """(this Mac's LAN IPv4 address, its Bonjour name ``<host>.local``), or None without an RFC 1918 address.
 
     The UDP "connect" sends nothing; it only asks the OS which local address would route outward.
     """
     with contextlib.suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.connect(("192.0.2.1", 9))  # TEST-NET-1: never contacted
         ip = s.getsockname()[0]
-        if ipaddress.ip_address(ip).is_private and not ipaddress.ip_address(ip).is_loopback:
+        if any(ipaddress.ip_address(ip) in net for net in _HOME_NETWORKS):
             host = socket.gethostname().split(".")[0].lower()
             return ip, f"{host}.local"
     return None
@@ -394,6 +398,9 @@ async def start_voice(args: argparse.Namespace, directory: Path, sock: Path) -> 
 
 async def run(args: argparse.Namespace) -> int:
     directory = Path(args.dir)
+    if args.lan and args.port == 0:
+        print("--lan needs a fixed --port: the phone's origin (https://<host>.local:PORT) is allowed before binding.")
+        return 2
     lan = lan_identity() if args.lan else None
     if args.lan and lan is None:
         print("--lan: this Mac has no private LAN address right now; serving on localhost only.")

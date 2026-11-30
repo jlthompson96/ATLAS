@@ -51,11 +51,51 @@ cd backend
 
 Open https://localhost:8443 and pair as in [ui-dev.md](ui-dev.md). Then:
 
-- **Hold Space** (anywhere except a text box or a button), speak, let go. Or press **Talk**, speak, press **Stop**. **Esc** throws the recording away.
+- **Press Talk** and speak. ATLAS notices when you stop (about 0.7 s of quiet) and answers; you can also press **Stop** yourself. If it hears nothing that sounds like speech within 6 s, it gives up quietly.
+- **Or hold Space** (anywhere except a text box or a button), speak, let go. Holding never ends on silence, so a long pause mid-sentence is fine. **Esc** throws the recording away.
 - The first time, the browser asks for the microphone. Allow it. The page sends `Permissions-Policy: microphone=(self)`, so only the HUD itself can ask.
 - The orb goes listening → thinking → speaking → idle. The reply plays in the same tab, and the orb's speaking animation follows the audio's own loudness envelope.
 - Speaking interrupts ATLAS while it talks (barge-in). Typing does too.
 - Recordings stop on their own at 29 s.
+
+How Talk decides you've finished (`frontend/hud/src/lib/voice/endpoint.ts`): the first 160 ms learn the room's noise, a frame counts as speech when it is clearly louder than that, and after at least 250 ms of speech, 700 ms of quiet ends the turn (PLAN §3.3 allows 700 ms at most). It uses the loudness the microphone code already measures: no model, no new dependency. In a loud room (TV, fan right next to the mic) hold Space instead.
+
+## From your phone (same Wi-Fi)
+
+The microphone only works on an HTTPS page the phone trusts, so the phone needs the dev CA once.
+
+```sh
+cd backend
+.venv/bin/python -m atlas.ui_server.dev --voice --lan \
+  --backend lmstudio --base-url http://127.0.0.1:1234 --model google/gemma-4-e4b --reasoning-effort none --no-hostd
+```
+
+The startup lines add `On your home network (phone): https://<your-mac>.local:8443 or https://192.168.x.y:8443`.
+
+What `--lan` changes:
+
+- atlas-ui also listens on the Mac's home-network address (10.x, 172.16–31.x or 192.168.x only; never on every address, and not at all if the Mac has no such address, in which case it says so and stays on localhost).
+- It allows those two origins as well as localhost.
+- It uses its own certificate in `backend/.atlas-dev/tls-lan/`, naming `<your-mac>.local`, the IP address, and localhost. When the Mac's IP address changes (a new DHCP lease, another network), the next start makes a **new** CA and certificate, and the phone has to trust the new `ca.pem` again. The CA's private key is never saved: it signs that one certificate and is thrown away, so a phone that trusts it can't be fooled about any other site.
+- `--lan` needs a fixed `--port` (the default 8443 is fine).
+
+Once per certificate, on an iPhone:
+
+1. Send `backend/.atlas-dev/tls-lan/ca.pem` to the phone with AirDrop (or open it from Files). iOS says "Profile Downloaded".
+2. **Settings → General → VPN & Device Management**: tap the "ATLAS dev" profile, **Install**.
+3. **Settings → General → About → Certificate Trust Settings**: turn on full trust for it. Without this step Safari still refuses the page.
+4. When the Mac's IP changes and a new CA is made, delete the old profile in the same place and install the new one.
+
+On Android: **Settings → Security → Encryption & credentials → Install a certificate → CA certificate**, pick `ca.pem`.
+
+Then:
+
+- The first `--lan` start, macOS may ask whether Python may accept incoming network connections. Allow it, or the phone can't connect (System Settings → Network → Firewall, if you said no).
+- On the phone, open the printed `https://<your-mac>.local:8443` (or the IP address if `.local` doesn't resolve on your network) and pair with the printed code. Pairing is per browser, so the phone is its own device; revoke it with `python -m atlas.ui_server devices` / `revoke` like any other ([ui-dev.md](ui-dev.md)).
+- Press **Talk**. Allow the microphone. Speak, stop, and the answer plays on the phone. Keep the screen on and Safari in front: iOS stops the microphone when the page goes to the background or the screen locks.
+- When you're done, stop the dev server (Ctrl-C). Nothing keeps listening on the LAN afterwards.
+
+Anyone on your Wi-Fi can reach the pairing page while `--lan` is running, but without a pairing code (10 minutes, single use) they get nothing: every request and the WebSocket need a paired device's cookie, and the server checks the `Origin`. Don't use `--lan` on a network you don't trust (café, hotel).
 
 Turn voice off for one device (it takes effect at the next press, no reconnect needed):
 
@@ -114,6 +154,6 @@ On the Mac, the dev runner starts atlas-voice itself (`.venv-voice/bin/python -m
 - **atlas-voice on the Pi:** a Linux aarch64 lock (resolved in the ARM64 VM), the unit (`deploy/systemd/atlas-voice.service` exists from C0; `atlas-voice.socket` was added with this change), models placed at deploy with their SHA-256, `MemoryMax=` from §3.1, and atlas-ui started with `--voice-socket /run/atlas/voice.sock`.
 - **Voice health on the Pi:** `host.status.voice` comes from atlas-core, which can't reach `voice.sock` (atlas-ui only). The dev runner probes it directly. The Pi needs another signal (for example atlas-ui reporting it to core).
 - **Benchmarks:** B1 (STT on the Pi, utterances recorded through the browser), B3 (Piper vs Kokoro on the Pi), B9 (A/V sync on the client device), LT-1..4 over 100 utterances.
-- **Streaming STT** (Moonshine streaming, `transcript.partial`), and VAD to end a tap-to-start turn on silence. Today it is hold-to-talk or press/press.
-- **iOS Safari:** not tried yet (permission prompt, playback after the press, screen lock).
+- **Streaming STT** (Moonshine streaming, `transcript.partial`). End of turn on silence is energy-based in the HUD (above); a model VAD (Silero) on atlas-voice could come later if it cuts people off.
+- **iOS Safari:** `--lan` makes it possible from the phone, but it hasn't been tried on a real iPhone yet (permission prompt, playback after the press, screen lock).
 - **Review:** the new atlas-ui and atlas-voice surface (audio limits, the socket, `can_talk`) hasn't had the reviewer pass yet.

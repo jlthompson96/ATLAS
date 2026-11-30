@@ -69,3 +69,63 @@ def test_the_mac_host_profile_is_served_from_a_copy_never_the_build(tmp_path: Pa
 def test_no_host_profile_without_a_built_hud(tmp_path: Path) -> None:
     assert with_host_profile(tmp_path, tmp_path / "copy") == tmp_path
     assert not (tmp_path / "copy").exists()
+
+
+class _FakeSocket:
+    def __init__(self, ip: str) -> None:
+        self.ip = ip
+        self.connected: tuple[str, int] | None = None
+
+    def __enter__(self) -> _FakeSocket:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def connect(self, addr: tuple[str, int]) -> None:
+        self.connected = addr
+
+    def getsockname(self) -> tuple[str, int]:
+        return self.ip, 50000
+
+
+@pytest.mark.parametrize(
+    ("ip", "expected"),
+    [
+        ("192.168.1.20", ("192.168.1.20", "atlas-mac.local")),
+        ("10.0.0.5", ("10.0.0.5", "atlas-mac.local")),
+        ("172.20.0.4", ("172.20.0.4", "atlas-mac.local")),
+        ("203.0.113.9", None),  # not a home network (Python calls documentation ranges "private")
+        ("100.64.0.7", None),  # carrier-grade NAT: shared with strangers
+        ("172.32.0.1", None),
+        ("127.0.0.1", None),
+    ],
+)
+def test_lan_identity(monkeypatch: pytest.MonkeyPatch, ip: str, expected: tuple[str, str] | None) -> None:
+    import socket
+
+    from atlas.ui_server import dev
+
+    made: list[_FakeSocket] = []
+
+    def fake_socket(*_: object) -> _FakeSocket:
+        made.append(_FakeSocket(ip))
+        return made[-1]
+
+    monkeypatch.setattr(socket, "socket", fake_socket)
+    monkeypatch.setattr(socket, "gethostname", lambda: "Atlas-Mac.example.org")
+    assert dev.lan_identity() == expected
+    assert made[0].connected is not None and made[0].connected[0] == "192.0.2.1"  # TEST-NET-1, nothing sent
+
+
+def test_lan_identity_without_a_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    import socket
+
+    from atlas.ui_server import dev
+
+    class Offline(_FakeSocket):
+        def connect(self, addr: tuple[str, int]) -> None:
+            raise OSError("Network is unreachable")
+
+    monkeypatch.setattr(socket, "socket", lambda *_: Offline(""))
+    assert dev.lan_identity() is None
