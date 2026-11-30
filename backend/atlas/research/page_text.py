@@ -2,19 +2,28 @@
 
 Fetched bytes are untrusted. The runner only stores text that passes these checks, so a Cloudflare
 interstitial (or similar) never becomes a source or citation snippet.
+
+When the optional ``research`` extra is installed, HTML is extracted with **trafilatura**
+(main content only: nav/footer/chrome dropped). Without it, or if trafilatura finds nothing,
+we fall back to ``atlas.core.sanitize`` visible text. Plain text never goes through trafilatura.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from typing import Final
 
 from atlas.core.sanitize import sanitize
 
+log = logging.getLogger("atlas.research.page_text")
+
 # Visible-text floor: below this, the page is noise even without explicit challenge markers.
 _MIN_WORDS: Final = 12
 _MIN_ALPHA_CHARS: Final = 40
+# Cap stored body so one page cannot dominate the journal / evidence pack.
+_MAX_TEXT_CHARS: Final = 12_000
 
 _TITLE_RE: Final = re.compile(r"<title\b[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 _TAG_RE: Final = re.compile(r"<[^>]+>")
@@ -67,11 +76,10 @@ def extract_research_text(body: bytes, *, status: int = 200) -> PageText | None:
     htmlish = _looks_like_html(raw)
 
     if htmlish:
-        visible = sanitize(body, media_type="text/html").text.strip()
+        text = _html_body_text(raw, body)
         # Never fall back to a raw HTML dump: that surfaces ``<!DOCTYPE…>`` as a "citation".
-        if not visible:
+        if not text:
             return None
-        text = visible
     else:
         text = sanitize(body, media_type="text/plain").text.strip()
         if not text:
@@ -84,9 +92,44 @@ def extract_research_text(body: bytes, *, status: int = 200) -> PageText | None:
     if _looks_like_markup_dump(text):
         return None
 
+    text = text[:_MAX_TEXT_CHARS]
     # Prefer a real title at the front when the body does not already lead with it.
     combined = f"{title}\n{text}" if title and not _title_already_leads(title, text) else text
     return PageText(title=title, text=combined)
+
+
+def _html_body_text(raw: str, body: bytes) -> str:
+    """Main-content text from HTML: trafilatura when available, else sanitize visible text."""
+    extracted = _trafilatura_text(raw)
+    if extracted:
+        return extracted
+    return sanitize(body, media_type="text/html").text.strip()
+
+
+def _trafilatura_text(raw: str) -> str:
+    """Extract main article text only. Never fetches; returns '' if unavailable or empty."""
+    try:
+        import trafilatura
+    except ImportError:
+        return ""
+    try:
+        # favor_precision drops chrome; include_links=False keeps citation text clean.
+        out = trafilatura.extract(
+            raw,
+            include_comments=False,
+            include_tables=True,
+            include_links=False,
+            include_images=False,
+            favor_precision=True,
+            output_format="txt",
+        )
+    except Exception as exc:
+        # Untrusted HTML + optional library: never let extract kill a research task.
+        log.warning("trafilatura extract failed: %s", type(exc).__name__)
+        return ""
+    if not isinstance(out, str):
+        return ""
+    return _WS_RE.sub(" ", out).strip()
 
 
 def _html_title(raw: str) -> str:

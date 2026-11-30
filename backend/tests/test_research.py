@@ -437,6 +437,29 @@ def test_extract_research_text_keeps_real_html_and_title() -> None:
     assert "<!DOCTYPE" not in got.text and "<html" not in got.text.lower()
 
 
+def test_extract_research_text_prefers_main_content_over_chrome() -> None:
+    """Trafilatura (research extra) should drop nav/footer noise when present."""
+    pytest.importorskip("trafilatura")
+    body = b"""<!DOCTYPE html><html><head><title>NC economy</title></head><body>
+<nav><a href="/">Home</a><a href="/login">Sign in</a><a href="/cart">Cart</a>
+<a href="/a">A</a><a href="/b">B</a><a href="/c">C</a></nav>
+<header><p>Subscribe to our newsletter for deals and spam every day of the year.</p></header>
+<article>
+<h1>North Carolina economy</h1>
+<p>North Carolina's economy includes banking in Charlotte, research in the Triangle,
+and agriculture across the Coastal Plain. Manufacturing and tourism also matter.</p>
+<p>The state capital is Raleigh, and the largest city by population is Charlotte.</p>
+</article>
+<footer><p>Copyright 2026 Example Co. Privacy Policy. Terms of Service. Cookie Settings.
+Careers. Press. Investors. All rights reserved worldwide forever.</p></footer>
+</body></html>"""
+    got = extract_research_text(body)
+    assert got is not None
+    assert "banking in Charlotte" in got.text
+    assert "Sign in" not in got.text
+    assert "Cookie Settings" not in got.text
+
+
 def test_extract_research_text_never_uses_raw_html_dump() -> None:
     """Head-only / empty-body HTML must not become a doctype citation via text/plain fallback."""
     body = b"<!DOCTYPE html><html><head><title>Empty</title><meta name='x' content='y'></head><body></body></html>"
