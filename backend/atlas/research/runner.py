@@ -1,7 +1,9 @@
-"""Run one interactive research task: search → fetch → extractive cited summary (PLAN §2.13).
+"""Run one interactive research task: search → fetch → cited LLM summary (PLAN §2.13).
 
 No private data enters this path: the only input is the user's question string. The gateway enforces
 budgets, provenance and the private-address block. Kill sets ``stop`` and revokes the capability.
+Verified quotes are summarized by the same Mac LLM path the core uses; chat never gets a raw
+title/snippet dump.
 """
 
 from __future__ import annotations
@@ -9,11 +11,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
-from atlas.core.sanitize import sanitize
 from atlas.egress.research_api import (
     BUDGET_INTERACTIVE,
     BUDGET_UNATTENDED,
@@ -22,8 +24,11 @@ from atlas.egress.research_api import (
     ResearchGateway,
     SearchRequest,
 )
+from atlas.llm.interface import LLMBackend
 from atlas.research.citations import Source, collapse_ws, extractive_claims, verify
+from atlas.research.page_text import extract_research_text
 from atlas.research.store import ResearchResult, ResultStore
+from atlas.research.summarize import SUMMARIZE_DEADLINE_S, short_fallback, summarize_findings
 
 log = logging.getLogger("atlas.research")
 
@@ -49,6 +54,7 @@ async def run_task(
     progress: ProgressFn,
     stop: asyncio.Event,
     clock_ms: Callable[[], int],
+    llm: LLMBackend | None = None,
 ) -> str:
     """Drive one task to ``done``, ``failed`` or ``killed``. Returns that final status."""
     budget = dict(BUDGET_UNATTENDED if spec.unattended else BUDGET_INTERACTIVE)
@@ -118,10 +124,16 @@ async def run_task(
             await emit("running", step=step)
             continue
         used["bytes"] = min(emit_budget["bytes"], used["bytes"] + len(page.body))
-        text = sanitize(page.body, media_type="text/html").text
-        if not text.strip():
-            text = sanitize(page.body, media_type="text/plain").text
-        text = collapse_ws(text)
+        extracted = extract_research_text(page.body, status=page.status)
+        if extracted is None:
+            log.info("research fetch skipped %s: non_content", hit.url.split("?", 1)[0][:60])
+            await emit("running", step=step)
+            continue
+        text = collapse_ws(extracted.text)
+        if not text:
+            log.info("research fetch skipped %s: empty_text", hit.url.split("?", 1)[0][:60])
+            await emit("running", step=step)
+            continue
         sid = f"src-{len(sources) + 1}"
         sources.append(
             Source(
@@ -134,8 +146,9 @@ async def run_task(
         )
         await emit("running", step=step)
 
-    if not sources:
+    if len(sources) < LOW_COVERAGE_HITS:
         flags.append("low_source_coverage")
+    if not sources:
         await emit("failed", step=step, extra_flags=flags)
         return "failed"
 
@@ -143,13 +156,35 @@ async def run_task(
     report = verify(claims, {s.source_id: s for s in sources})
     if report.failures:
         flags.append("citation_failures")
+
+    if stop.is_set():
+        await emit("killed", step=step)
+        return "killed"
+
+    # Chat-facing body: LLM narrative over verified quotes, else a short non-raw fallback.
+    narrative = await summarize_findings(
+        llm,
+        question=spec.question,
+        claims=report.claims,
+        sources=sources,
+        flags=flags,
+        deadline=time.monotonic() + SUMMARIZE_DEADLINE_S,
+    )
+    if stop.is_set():
+        await emit("killed", step=step)
+        return "killed"
+    if narrative is None:
+        summary = short_fallback(spec.question, n_sources=len(sources), flags=flags)
+    else:
+        summary = f"Research finished: {spec.question[:120]}\n\n{narrative}"
+
     result_id = "res-" + secrets.token_hex(6)
     store.put(
         ResearchResult(
             result_id=result_id,
             task_id=spec.task_id,
             question=spec.question,
-            summary=report.summary,
+            summary=summary[:4000],
             sources=tuple(
                 {
                     "source_id": s.source_id,
@@ -162,8 +197,5 @@ async def run_task(
             flags=tuple(flags),
         )
     )
-    if stop.is_set():
-        await emit("killed", step=step, result_ref=result_id)
-        return "killed"
     await emit("done", step=step, result_ref=result_id, extra_flags=flags)
     return "done"

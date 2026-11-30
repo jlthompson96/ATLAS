@@ -44,7 +44,7 @@ from atlas.core.taint import (
     size_bucket,
 )
 from atlas.egress.research_api import BUDGET_INTERACTIVE, ResearchGateway
-from atlas.llm.interface import ToolSpec
+from atlas.llm.interface import LLMBackend, ToolSpec
 from atlas.memory.store import MemoryStore
 from atlas.policy.engine import Allowlists, ArgTaint, Decision, ProposedAction
 from atlas.policy.types import Context, ToolTag
@@ -469,12 +469,14 @@ class ResearchQueue:
         store: ResultStore | None = None,
         core_audit: AuditSink | None = None,
         clock_ms: Callable[[], int] | None = None,
+        llm: LLMBackend | None = None,
     ) -> None:
         self._events = events
         self._gateway = gateway
         self.store = store or ResultStore()
         self._core_audit = core_audit
         self._clock = clock_ms or (lambda: int(time.time() * 1000))
+        self._llm = llm
         self.tasks: list[ResearchTask] = []
         self._active: dict[str, _ActiveResearch] = {}
 
@@ -520,6 +522,7 @@ class ResearchQueue:
                 progress=lambda payload: self._events.emit("task.progress", payload),
                 stop=stop,
                 clock_ms=self._clock,
+                llm=self._llm,
             )
             await self._announce(task, status=status, result=self.store.for_task(task.task_id))
         except asyncio.CancelledError:
@@ -560,18 +563,22 @@ class ResearchQueue:
             self._gateway.revoke(token)
 
     async def _announce(self, task: ResearchTask, *, status: str, result: object | None) -> None:
-        """Put the research outcome in the chat (transcript) so it is not only a panel chip."""
+        """Put the research outcome in the chat (transcript) so it is not only a panel chip.
+
+        On success ``result.summary`` is already an LLM narrative (or a short non-raw fallback)
+        from the runner — never the extractive host/snippet bullet list.
+        """
         from atlas.research.store import ResearchResult
 
         uid = "utt-res-" + secrets.token_hex(6)
         if isinstance(result, ResearchResult) and status == "done":
-            lines = [f"Research finished: {task.question[:120]}", "", result.summary[:3500]]
+            lines = [result.summary[:3500]]
             if result.sources:
                 lines.append("")
                 lines.append("Sources:")
                 for src in result.sources[:8]:
                     lines.append(f"- {src.get('url', '')}"[:200])
-            if result.flags:
+            if result.flags and "Flags:" not in result.summary:
                 lines.append("")
                 lines.append("Flags: " + ", ".join(result.flags))
             text = "\n".join(lines)[:4000]
@@ -588,9 +595,10 @@ class ResearchQueue:
         else:
             text = (
                 f"Research found no usable sources for: {task.question[:120]}\n\n"
-                "With the Mac fake corpus, only a few demo topics are indexed "
-                "(try: solar panels, hiking boots, TTS voices, Saturn). "
-                "Or start with --searx-url for a real private SearXNG."
+                "If you started with --searx-url, check SearXNG is up on loopback "
+                "(deploy/searxng; docs/runbooks/research-dev.md) and that search.formats "
+                "includes json. Without --searx-url the Mac fake corpus only covers "
+                "solar panels, hiking boots, TTS voices, and Saturn."
             )[:4000]
             provenance = {"tainted": False, "sources": [{"kind": "system", "ref": task.task_id}]}
         await self._events.emit(

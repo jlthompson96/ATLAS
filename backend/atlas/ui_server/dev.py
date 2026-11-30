@@ -114,6 +114,13 @@ def dev_responder(
     messages: Sequence[Message], tools: Sequence[ToolSpec] | None, schema: Mapping[str, Any] | None
 ) -> Turn:
     """The CLI's demo model plus two requests that exercise approvals and the research queue."""
+    if (
+        schema is None
+        and messages
+        and messages[0].role is Role.SYSTEM
+        and "summarize verified web research" in messages[0].content
+    ):
+        return demo_responder(messages, tools, schema)
     if schema is None:
         last = messages[-1]
         if last.role is Role.TOOL and "pending the user's approval" in last.content:
@@ -454,15 +461,31 @@ async def run(args: argparse.Namespace) -> int:
     journal_note = f"Journal: {journal.path}" + (f" (purged {purged} old line(s))" if purged else "")
     research_gateway = None
     research_note = ""
+    if args.searx_url and not args.research:
+        args.research = True
+        print("Note: --searx-url implies --research.")
     if args.research:
-        from atlas.egress.gateway import LocalResearchGateway, fake_search, searx_search
+        from atlas.egress.gateway import (
+            LocalResearchGateway,
+            fake_search,
+            live_http_fetch,
+            normalize_searx_base_url,
+            searx_search,
+        )
 
         egress_audit = RecordingAuditSink("atlas-egress")
-        search = searx_search(args.searx_url) if args.searx_url else fake_search
-        research_gateway = LocalResearchGateway(egress_audit, search=search)
-        research_note = (
-            f"Research: on ({'SearXNG ' + args.searx_url if args.searx_url else 'fake corpus'}; kill switch live)."
-        )
+        if args.searx_url:
+            try:
+                searx_base = normalize_searx_base_url(args.searx_url)
+            except ValueError as exc:
+                raise SystemExit(f"--searx-url: {exc}") from exc
+            search = searx_search(searx_base)
+            # Real hits need a real GET; fake_fetch only knows the demo corpus.
+            research_gateway = LocalResearchGateway(egress_audit, search=search, fetch=live_http_fetch)
+            research_note = f"Research: on (SearXNG {searx_base} + live fetch; kill switch live)."
+        else:
+            research_gateway = LocalResearchGateway(egress_audit, search=fake_search)
+            research_note = "Research: on (fake corpus; kill switch live)."
     link: Link | None = None
     if args.backend == "lmstudio":
         link = await build_link(args, audit, sys.stdout, events=hub)
@@ -755,7 +778,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--searx-url",
         default=None,
-        help="private SearXNG base URL (e.g. http://127.0.0.1:8888); default with --research is the fake corpus",
+        help=(
+            "private SearXNG base URL on loopback (e.g. http://127.0.0.1:8888); "
+            "implies --research, enables live page fetch; default without this is the fake corpus"
+        ),
     )
     parser.add_argument(
         "--lan", action="store_true", help="also serve on this Mac's home-network address, for a phone (voice-dev.md)"

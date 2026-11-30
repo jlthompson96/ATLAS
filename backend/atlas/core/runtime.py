@@ -66,6 +66,7 @@ def build_runtime(
         store=research_store,
         core_audit=audit if research_gateway is not None else None,
         clock_ms=clock_ms,
+        llm=backend if research_gateway is not None else None,
     )
     proposer = ActionProposer(pending, audit, events, clock_ms)
     # Same model, separate context (§2.8 two-model policy): the reader gets its own backend handle.

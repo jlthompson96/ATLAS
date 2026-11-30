@@ -1,0 +1,27 @@
+# Private Mac/dev SearXNG for ATLAS interactive research (docs/runbooks/research-dev.md).
+# Not the Pi atlas-search unit — that arrives in Phase 5 with egress CONNECT + nftables.
+#
+# use_default_settings keeps upstream engines; we only override bind / formats / limiter.
+use_default_settings: true
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  formats:
+    - html
+    - json
+
+server:
+  # Container listens on all interfaces inside the network namespace; compose publishes
+  # 127.0.0.1:8888 only on the host (contracts/services.md SearXNG port).
+  bind_address: "0.0.0.0"
+  port: 8080
+  secret_key: "atlas-dev-searx-not-a-secret"
+  limiter: false
+  public_instance: false
+  image_proxy: false
+
+# Mac path: engines talk to the internet directly. On the Pi this becomes
+# outgoing.proxies → atlas-egress CONNECT (PLAN §2.13).
+outgoing:
+  request_timeout: 10.0
