@@ -9,6 +9,7 @@ import type {
   LayoutProfile,
   LayoutSlots,
   PanelUpdate,
+  PortfolioData,
   PrivacyMode,
   StateChanged,
   SyncSnapshot,
@@ -47,6 +48,8 @@ export interface VoiceIO {
   unlock(): void;
   play(p: TtsAudio): void;
   stopPlayback(): void;
+  /** The alert earcon (optional: a device without audio just doesn't chime). */
+  chime?(): void;
 }
 
 /** Recordings end on their own just before the server's 30 s limit. */
@@ -215,6 +218,7 @@ export class HudStore {
       }
       case 'panel.update':
         this.panels[msg.payload.panel_id] = msg.payload;
+        if (msg.payload.panel_id === 'portfolio') this.onPortfolioAlerts(msg.payload, true);
         break;
       case 'host.status':
         this.host = msg.payload;
@@ -290,6 +294,21 @@ export class HudStore {
     // Unknown outcomes (newer MINOR revision) change nothing and are ignored.
   }
 
+  /** Portfolio alert ids already seen on this page (the chime and the announcement are once per id). */
+  private seenPortfolioAlerts: readonly string[] = []; // at most 10 (events.v1)
+
+  /** New portfolio alerts: chime and announce (PLAN.md §2.16). The redacted panel (privacy mode) has none. */
+  private onPortfolioAlerts(p: PanelUpdate | undefined, live: boolean): void {
+    const data = p && !p.redacted ? (p.data as PortfolioData) : null;
+    const alerts = data && !data.locked ? (data.alerts ?? []) : [];
+    const fresh = alerts.filter((a) => !this.seenPortfolioAlerts.includes(a.alert_id));
+    this.seenPortfolioAlerts = alerts.map((a) => a.alert_id);
+    const newest = fresh.at(-1);
+    if (!live || !newest || this.privacy.on) return;
+    this.voiceIO?.chime?.();
+    this.announce(`Portfolio alert: ${safeText(newest.symbol, 12)} ${safeText(newest.message, 120)}`);
+  }
+
   /** A sync.snapshot is a full reset of everything the server owns. */
   applySnapshot(s: SyncSnapshot): void {
     this.server = s.server;
@@ -299,6 +318,7 @@ export class HudStore {
     this.host = s.host;
     this.privacy = s.privacy;
     this.panels = Object.fromEntries(s.panels.map((p) => [p.panel_id, p]));
+    this.onPortfolioAlerts(this.panels.portfolio, false); // what was already there on (re)connect doesn't chime
     this.actions = [...s.actions];
     const live = s.actions.map((a) => a.action_id);
     this.approved = Object.fromEntries(Object.entries(this.approved).filter(([id]) => live.includes(id)));

@@ -9,13 +9,19 @@ Document, version 1 (inside the vault only)::
     {"v": 1, "export_date": "YYYY-MM-DD", "imported_at": <ms>,
      "accounts": [{"number": "...", "name": "...",
                    "positions": [{"symbol": "NVDA", "description": "...", "kind": "equity|fund|cash",
-                                  "quantity": "<dec>", "price": "<dec>", "cost_basis": "<dec>"|null}]}]}
+                                  "quantity": "<dec>", "price": "<dec>", "cost_basis": "<dec>"|null}]}],
+     "alerts": {"move_pct": "<dec>"|null, "rules": [{"id": "r1", "symbol": "SPY", "kind": "move|above|below",
+                                                     "value": "<dec>"}]}}
+
+``alerts`` is optional (a document without it gets the default: every holding, ±5% in a day). The rules live in
+here because they say what you hold and what you watch (``atlas.integrations.market.portfolio.alerts``).
 
 Account numbers live only in here (encrypted) and are shown masked (``mask``).
 """
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal
@@ -99,11 +105,88 @@ class Account:
         return cls(str(d["number"]), str(d.get("name", "")), tuple(Position.from_json(p) for p in d["positions"]))
 
 
+RuleKind = Literal["move", "above", "below"]
+DEFAULT_MOVE_PCT: Final = Decimal(5)
+MAX_RULES: Final = 50
+MAX_MOVE_PCT: Final = Decimal(100)
+RULE_ID_RE: Final = re.compile(r"^r[1-9][0-9]{0,5}$")
+
+
+@dataclass(frozen=True)
+class AlertRule:
+    """``move``: the symbol moves at least ``value`` % in a day (either way). ``above``/``below``: its price reaches
+    ``value``. Symbols you don't hold are allowed (an index, a watchlist name): ``alerts add`` requests them."""
+
+    id: str
+    symbol: str
+    kind: RuleKind
+    value: Decimal
+
+    def __post_init__(self) -> None:
+        if not RULE_ID_RE.fullmatch(self.id) or not SYMBOL_RE.fullmatch(self.symbol):
+            raise ValueError("bad alert rule id or symbol")
+        if self.kind not in ("move", "above", "below"):
+            raise ValueError("bad alert rule kind")
+        limit = MAX_MOVE_PCT + 1 if self.kind == "move" else MAX_PRICE
+        object.__setattr__(self, "value", bounded(self.value, limit, "alert value"))
+
+    def to_json(self) -> dict[str, Any]:
+        return {"id": self.id, "symbol": self.symbol, "kind": self.kind, "value": str(self.value)}
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> AlertRule:
+        return cls(str(d["id"]), str(d["symbol"]), d["kind"], Decimal(d["value"]))
+
+
+@dataclass(frozen=True)
+class AlertRules:
+    """``move_pct``: the default rule for every stock and ETF you hold (None: off). ``rules``: your own."""
+
+    move_pct: Decimal | None = DEFAULT_MOVE_PCT
+    rules: tuple[AlertRule, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.move_pct is not None:
+            object.__setattr__(self, "move_pct", bounded(self.move_pct, MAX_MOVE_PCT + 1, "move %"))
+        if len(self.rules) > MAX_RULES:
+            raise ValueError("too many alert rules")
+        if len({r.id for r in self.rules}) != len(self.rules):
+            raise ValueError("duplicate alert rule id")
+
+    def to_json(self) -> dict[str, Any]:
+        return {
+            "move_pct": None if self.move_pct is None else str(self.move_pct),
+            "rules": [r.to_json() for r in self.rules],
+        }
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any] | None) -> AlertRules:
+        if d is None:
+            return cls()
+        move = d.get("move_pct")
+        return cls(None if move is None else Decimal(move), tuple(AlertRule.from_json(r) for r in d.get("rules", [])))
+
+    def add(self, symbol: str, kind: RuleKind, value: Decimal) -> tuple[AlertRules, AlertRule]:
+        used = {int(r.id[1:]) for r in self.rules}
+        rule = AlertRule(f"r{next(n for n in range(1, MAX_RULES + 2) if n not in used)}", symbol, kind, value)
+        return AlertRules(self.move_pct, (*self.rules, rule)), rule
+
+    def remove(self, rule_id: str) -> AlertRules | None:
+        """None if there is no such rule."""
+        kept = tuple(r for r in self.rules if r.id != rule_id)
+        return None if len(kept) == len(self.rules) else AlertRules(self.move_pct, kept)
+
+    @property
+    def symbols(self) -> tuple[str, ...]:
+        return tuple(sorted({r.symbol for r in self.rules}))
+
+
 @dataclass(frozen=True)
 class Portfolio:
     accounts: tuple[Account, ...] = ()
     export_date: str | None = None
     imported_at: int | None = None
+    alerts: AlertRules = AlertRules()
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -111,6 +194,7 @@ class Portfolio:
             "export_date": self.export_date,
             "imported_at": self.imported_at,
             "accounts": [a.to_json() for a in self.accounts],
+            "alerts": self.alerts.to_json(),
         }
 
     @classmethod
@@ -118,7 +202,10 @@ class Portfolio:
         if d.get("v") != DOC_VERSION:
             raise ValueError("unknown portfolio document version")
         return cls(
-            tuple(Account.from_json(a) for a in d.get("accounts", [])), d.get("export_date"), d.get("imported_at")
+            tuple(Account.from_json(a) for a in d.get("accounts", [])),
+            d.get("export_date"),
+            d.get("imported_at"),
+            AlertRules.from_json(d.get("alerts")),
         )
 
     @property

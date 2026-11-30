@@ -54,6 +54,31 @@ export class Player {
     src.start(when);
   }
 
+  /**
+   * The alert earcon (PLAN.md §2.16): two short soft notes, made here (no audio file). Silent until the page has
+   * had a user gesture (browsers block audio before that), and never over a reply that is playing.
+   */
+  chime(): void {
+    if (!Player.supported || this.playing) return;
+    this.unlock();
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+    const t0 = ctx.currentTime + 0.02;
+    for (const [i, freq] of [880, 1320].entries()) {
+      const start = t0 + i * 0.16;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.12, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.22);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.24);
+    }
+  }
+
   /** Barge-in or a new turn: silence now. */
   stop(): void {
     for (const src of this.sources) {

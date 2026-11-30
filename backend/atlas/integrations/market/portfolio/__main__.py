@@ -4,6 +4,10 @@
     python -m atlas.integrations.market.portfolio import CSV [--dir DIR] [--dry-run]
     python -m atlas.integrations.market.portfolio show      [--dir DIR]
     python -m atlas.integrations.market.portfolio passwd    [--dir DIR]
+    python -m atlas.integrations.market.portfolio alerts    [--dir DIR]                      # list the rules
+    python -m atlas.integrations.market.portfolio alerts add SYMBOL (--move PCT | --above PRICE | --below PRICE)
+    python -m atlas.integrations.market.portfolio alerts remove r3
+    python -m atlas.integrations.market.portfolio alerts default (PCT | off)              # every holding, default 5
 
 ``DIR`` is atlas-market's state directory (default ``/var/lib/atlas/market``; on the Mac ``backend/.atlas-dev``).
 The CSV is read where it is and never copied; only the encrypted portfolio file is written. Passphrases are read
@@ -12,6 +16,8 @@ from the terminal (``getpass``), never from arguments or the environment.
 ``import`` also adds the stocks and ETFs you hold to the market request set (``market.json``, ``extra``), mixed
 with this install's randomly drawn decoys in one unlabelled list (``atlas.integrations.market.requestset``, D22).
 Symbols only, never quantities; they are never removed, so selling something doesn't change what is requested.
+``alerts add`` does the same for a symbol you don't hold. Alert rules are kept inside the encrypted file, and a
+re-import keeps them. A running atlas-market reads them (and a new import) when the portfolio is next unlocked.
 
 On the Pi (review S3): run it as the service user (``sudo -u atlas-market ...``) so the files stay readable by
 atlas-market, and put the CSV on tmpfs (``/run/user/...`` or ``/dev/shm``), never on the card: the raw export is
@@ -21,17 +27,20 @@ unencrypted. The command refuses the first and warns about the second.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import getpass
 import os
 import sys
 import time
 from datetime import date
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from atlas.integrations.market import requestset
 from atlas.integrations.market.portfolio.fidelity import ImportError_, changes, parse_positions
-from atlas.integrations.market.portfolio.model import Portfolio, mask, valuation
+from atlas.integrations.market.portfolio.model import AlertRules, Portfolio, RuleKind, mask, valuation
 from atlas.integrations.market.portfolio.vault import MIN_PASSPHRASE, BadPassphrase, Vault, VaultError
+from atlas.integrations.market.twelvedata import SYMBOL_RE
 
 VAULT_FILE = "portfolio.atlas"
 TMPFS_PREFIXES = ("/run/", "/dev/shm/")  # noqa: S108 - a path check, nothing is written there
@@ -74,15 +83,82 @@ def _show(p: Portfolio) -> None:
         print(f"  {mask(a.number)} {a.name}: {len(a.positions)} positions")
 
 
+def _show_alerts(rules: AlertRules) -> None:
+    default = "off" if rules.move_pct is None else f"±{rules.move_pct}% in a day"
+    print(f"Default (every stock and ETF you hold): {default}")
+    for r in rules.rules:
+        what = f"moves ±{r.value}% in a day" if r.kind == "move" else f"price {r.kind} {r.value}"
+        print(f"  {r.id}  {r.symbol}  {what}")
+    if not rules.rules:
+        print("  no rules of your own")
+
+
+def _number(text: str, what: str) -> Decimal:
+    try:
+        value = Decimal(text)
+    except InvalidOperation:
+        raise SystemExit(f"{what}: not a number: {text!r}") from None
+    return value
+
+
+def _alerts(args: argparse.Namespace, vault: Vault) -> int:
+    portfolio = _unlock(vault)
+    rules = portfolio.alerts
+    added: tuple[str, ...] = ()
+    try:
+        if args.action == "add":
+            symbol = args.symbol.upper()
+            if not SYMBOL_RE.fullmatch(symbol):
+                raise SystemExit(f"Not a ticker symbol: {args.symbol!r}")
+            kind: RuleKind = "move" if args.move is not None else "above" if args.above is not None else "below"
+            text = args.move if args.move is not None else args.above if args.above is not None else args.below
+            rules, rule = rules.add(symbol, kind, _number(text, f"--{kind}"))
+            added = (symbol,)
+            print(f"Added {rule.id}.")
+        elif args.action == "remove":
+            changed = rules.remove(args.rule_id)
+            if changed is None:
+                raise SystemExit(f"No rule {args.rule_id}; see `alerts`.")
+            rules = changed
+        elif args.action == "default":
+            move = None if args.pct.lower() == "off" else _number(args.pct, "default")
+            rules = AlertRules(move, rules.rules)
+        else:
+            _show_alerts(rules)
+            return 0
+    except ValueError as exc:  # out of range, too many rules
+        raise SystemExit(f"Can't change the alerts: {exc}") from None
+    vault.save(dataclasses.replace(portfolio, alerts=rules).to_json())
+    if added:
+        new = requestset.add_extra(args.dir, added)
+        if new:
+            print(f"{new} new symbol added to the market request set.")
+    _show_alerts(rules)
+    print("Takes effect when the portfolio is next unlocked (restart atlas-market, or the dev server, and unlock).")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m atlas.integrations.market.portfolio")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("init", "import", "show", "passwd"):
+    for name in ("init", "import", "show", "passwd", "alerts"):
         p = sub.add_parser(name)
         p.add_argument("--dir", type=Path, default=Path("/var/lib/atlas/market"))
         if name == "import":
             p.add_argument("csv", type=Path)
             p.add_argument("--dry-run", action="store_true", help="parse and show what would change; write nothing")
+        if name == "alerts":
+            acts = p.add_subparsers(dest="action")
+            add = acts.add_parser("add", help="alert on a symbol (held or not)")
+            add.add_argument("symbol")
+            how = add.add_mutually_exclusive_group(required=True)
+            how.add_argument("--move", metavar="PCT", help="moves at least PCT %% in a day, either way")
+            how.add_argument("--above", metavar="PRICE", help="price reaches PRICE or more")
+            how.add_argument("--below", metavar="PRICE", help="price reaches PRICE or less")
+            rm = acts.add_parser("remove", help="remove one of your rules (ids from `alerts`)")
+            rm.add_argument("rule_id")
+            df = acts.add_parser("default", help="the rule for every holding: a %% move in a day, or off")
+            df.add_argument("pct", metavar="PCT|off")
     args = ap.parse_args(argv)
     _owner_check(args.dir)
     vault = Vault(vault_path(args.dir))
@@ -108,16 +184,19 @@ def main(argv: list[str] | None = None) -> int:
                 print("Dry run: nothing written.")
                 return 0
             old = _unlock(vault)
-            diff = changes(old, result.portfolio)
+            imported = dataclasses.replace(result.portfolio, alerts=old.alerts)  # a re-import keeps your rules
+            diff = changes(old, imported)
             print("\n".join(diff) if diff else "No changes in quantities.")
             if input("Save this as your portfolio? [y/N] ").strip().lower() != "y":
                 print("Nothing changed.")
                 return 1
-            vault.save(result.portfolio.to_json())
-            new = requestset.add_extra(args.dir, result.portfolio.priced_symbols)
+            vault.save(imported.to_json())
+            new = requestset.add_extra(args.dir, imported.priced_symbols)
             print(f"Saved. {new} new symbol(s) added to the market request set.")
-            _show(result.portfolio)
+            _show(imported)
             return 0
+        if args.cmd == "alerts":
+            return _alerts(args, vault)
         if args.cmd == "show":
             _show(_unlock(vault))
             return 0
