@@ -168,6 +168,7 @@ def build_core(
     audit: RecordingAuditSink | None = None,
     text_hooks: TextHooks | None = None,
     demo_mail: bool = True,
+    research_gateway: Any | None = None,
 ) -> CoreStack:
     """atlas-core with the given (default: scripted) model, demo mail (unless real mail is on), a throwaway approval
     key and executor."""
@@ -180,6 +181,7 @@ def build_core(
         clock_ms=clock_ms,
         allowlists=Allowlists(recipients=frozenset({DEMO_CONTACT})),
         contacts={DEMO_CONTACT: "Dana"},
+        research_gateway=research_gateway,
     )
     t0 = clock_ms()
     if demo_mail:
@@ -207,6 +209,7 @@ def build_core(
         peers=peers,
         clock_ms=clock_ms,
         text_hooks=text_hooks,
+        research=runtime.research,
     )
     return CoreStack(hub, runtime, approvals, stepups, devices, audit, control)
 
@@ -443,6 +446,17 @@ async def run(args: argparse.Namespace) -> int:
     sock = sock_dir / "core.sock"
 
     hub, audit = EventHub(), RecordingAuditSink("atlas-core")
+    research_gateway = None
+    research_note = ""
+    if args.research:
+        from atlas.egress.gateway import LocalResearchGateway, fake_search, searx_search
+
+        egress_audit = RecordingAuditSink("atlas-egress")
+        search = searx_search(args.searx_url) if args.searx_url else fake_search
+        research_gateway = LocalResearchGateway(egress_audit, search=search)
+        research_note = (
+            f"Research: on ({'SearXNG ' + args.searx_url if args.searx_url else 'fake corpus'}; kill switch live)."
+        )
     link: Link | None = None
     if args.backend == "lmstudio":
         link = await build_link(args, audit, sys.stdout, events=hub)
@@ -455,6 +469,7 @@ async def run(args: argparse.Namespace) -> int:
         audit=audit,
         text_hooks=LinkTextHooks(link) if link is not None else None,
         demo_mail=not args.google,  # your real mail replaces the sample "Dana" email
+        research_gateway=research_gateway,
     )
     control = core.control
     sleeper = (
@@ -655,6 +670,8 @@ async def run(args: argparse.Namespace) -> int:
         print(google_note)
     if discord_note:
         print(discord_note)
+    if research_note:
+        print(research_note)
     if voice is not None:
         print("Voice: on. Press the mic button (or hold Space) and speak; ATLAS answers out loud.")
     print(
@@ -720,6 +737,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--discord",
         action="store_true",
         help="read-only Discord from the Keychain reader bot (discord-dev.md)",
+    )
+    parser.add_argument(
+        "--research",
+        action="store_true",
+        help="run interactive research (fake corpus, or --searx-url; research-dev.md)",
+    )
+    parser.add_argument(
+        "--searx-url",
+        default=None,
+        help="private SearXNG base URL (e.g. http://127.0.0.1:8888); default with --research is the fake corpus",
     )
     parser.add_argument(
         "--lan", action="store_true", help="also serve on this Mac's home-network address, for a phone (voice-dev.md)"

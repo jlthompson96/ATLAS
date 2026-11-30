@@ -43,6 +43,7 @@
           <div class="meta">
             {#if t.unattended}<span class="flag"><span aria-hidden="true">◐</span> unattended</span>{/if}
             {#each t.flags ?? [] as f (f)}<span class="flag"><span aria-hidden="true">▲</span> {FLAGS[f] ?? 'FLAGGED'}</span>{/each}
+            {#if t.result_ref}<span class="flag mono" title="Result id">{safeText(t.result_ref, 32)}</span>{/if}
             {#if active(st)}
               <button class="btn small danger" type="button" onclick={() => store.killTask(t.task_id)} aria-label={`Kill task: ${title}`}>Kill</button>
             {/if}

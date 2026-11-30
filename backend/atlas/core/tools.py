@@ -13,8 +13,12 @@ Write tools do not exist here. They live only in ``atlas.executor.senders`` (UW-
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hashlib
+import logging
 import secrets
+import time
 from abc import ABC, abstractmethod
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -39,10 +43,14 @@ from atlas.core.taint import (
     VarRef,
     size_bucket,
 )
+from atlas.egress.research_api import BUDGET_INTERACTIVE, ResearchGateway
 from atlas.llm.interface import ToolSpec
 from atlas.memory.store import MemoryStore
 from atlas.policy.engine import Allowlists, ArgTaint, Decision, ProposedAction
 from atlas.policy.types import Context, ToolTag
+from atlas.research.store import ResultStore
+
+log = logging.getLogger("atlas.core.tools")
 
 
 class ToolError(Exception):
@@ -436,14 +444,39 @@ class ResearchTask:
     unattended: bool
 
 
+@dataclass
+class _ActiveResearch:
+    task: asyncio.Task[None]
+    stop: asyncio.Event
+    token: str
+
+
 class ResearchQueue:
-    """Phase 1 stand-in for the research task queue (Phase 5). Emits events.v1 ``task.progress``."""
+    """Research task queue (Phase 5). Emits events.v1 ``task.progress``.
 
-    BUDGET_INTERACTIVE: Final = {"steps": 25, "time_s": 600, "tokens": 200_000, "bytes": 20_000_000}
+    Without a gateway this only records ``queued`` (unit tests / planner plumbing). With a gateway
+    (Mac ``--research``) each enqueue starts an interactive run and ``kill`` / ``kill_all`` revoke the
+    capability token and cancel the worker.
+    """
 
-    def __init__(self, events: EventSink) -> None:
+    BUDGET_INTERACTIVE: Final = {k: BUDGET_INTERACTIVE[k] for k in ("steps", "time_s", "tokens", "bytes")}
+
+    def __init__(
+        self,
+        events: EventSink,
+        *,
+        gateway: ResearchGateway | None = None,
+        store: ResultStore | None = None,
+        core_audit: AuditSink | None = None,
+        clock_ms: Callable[[], int] | None = None,
+    ) -> None:
         self._events = events
+        self._gateway = gateway
+        self.store = store or ResultStore()
+        self._core_audit = core_audit
+        self._clock = clock_ms or (lambda: int(time.time() * 1000))
         self.tasks: list[ResearchTask] = []
+        self._active: dict[str, _ActiveResearch] = {}
 
     async def enqueue(self, question: str, *, unattended: bool) -> ResearchTask:
         task = ResearchTask("task-" + secrets.token_hex(6), question, unattended)
@@ -462,7 +495,147 @@ class ResearchQueue:
                 "unattended": unattended,
             },
         )
+        if self._gateway is not None:
+            token = self._gateway.issue(task.task_id, unattended=unattended)
+            stop = asyncio.Event()
+            worker = asyncio.create_task(self._run(task, token, stop), name=f"research-{task.task_id}")
+            self._active[task.task_id] = _ActiveResearch(worker, stop, token)
+
+            def _done(_t: asyncio.Task[None], tid: str = task.task_id) -> None:
+                self._active.pop(tid, None)
+
+            worker.add_done_callback(_done)
         return task
+
+    async def _run(self, task: ResearchTask, token: str, stop: asyncio.Event) -> None:
+        from atlas.research.runner import TaskSpec, run_task
+
+        if self._gateway is None:
+            return
+        try:
+            status = await run_task(
+                TaskSpec(task.task_id, task.question, task.unattended, token),
+                self._gateway,
+                self.store,
+                progress=lambda payload: self._events.emit("task.progress", payload),
+                stop=stop,
+                clock_ms=self._clock,
+            )
+            await self._announce(task, status=status, result=self.store.for_task(task.task_id))
+        except asyncio.CancelledError:
+            await self._events.emit(
+                "task.progress",
+                {
+                    "task_id": task.task_id,
+                    "kind": "research",
+                    "status": "killed",
+                    "title": task.question[:120],
+                    "redacted": False,
+                    "step": 0,
+                    "budget": dict(self.BUDGET_INTERACTIVE),
+                    "used": {"steps": 0, "time_s": 0, "tokens": 0, "bytes": 0},
+                    "unattended": task.unattended,
+                },
+            )
+            await self._announce(task, status="killed", result=None)
+            raise
+        except Exception as exc:
+            log.error("research task %s crashed: %s", task.task_id, type(exc).__name__)
+            await self._events.emit(
+                "task.progress",
+                {
+                    "task_id": task.task_id,
+                    "kind": "research",
+                    "status": "failed",
+                    "title": task.question[:120],
+                    "redacted": False,
+                    "step": 0,
+                    "budget": dict(self.BUDGET_INTERACTIVE),
+                    "used": {"steps": 0, "time_s": 0, "tokens": 0, "bytes": 0},
+                    "unattended": task.unattended,
+                },
+            )
+            await self._announce(task, status="failed", result=None)
+        finally:
+            self._gateway.revoke(token)
+
+    async def _announce(self, task: ResearchTask, *, status: str, result: object | None) -> None:
+        """Put the research outcome in the chat (transcript) so it is not only a panel chip."""
+        from atlas.research.store import ResearchResult
+
+        uid = "utt-res-" + secrets.token_hex(6)
+        if isinstance(result, ResearchResult) and status == "done":
+            lines = [f"Research finished: {task.question[:120]}", "", result.summary[:3500]]
+            if result.sources:
+                lines.append("")
+                lines.append("Sources:")
+                for src in result.sources[:8]:
+                    lines.append(f"- {src.get('url', '')}"[:200])
+            if result.flags:
+                lines.append("")
+                lines.append("Flags: " + ", ".join(result.flags))
+            text = "\n".join(lines)[:4000]
+            provenance = {
+                "tainted": True,
+                "sources": [
+                    {"kind": "web", "ref": f"web:{s.get('source_id', 'src')}", "label": str(s.get("url", ""))[:120]}
+                    for s in result.sources[:20]
+                ],
+            }
+        elif status == "killed":
+            text = f"Research stopped: {task.question[:120]}"
+            provenance = {"tainted": False, "sources": [{"kind": "system", "ref": task.task_id}]}
+        else:
+            text = (
+                f"Research found no usable sources for: {task.question[:120]}\n\n"
+                "With the Mac fake corpus, only a few demo topics are indexed "
+                "(try: solar panels, hiking boots, TTS voices, Saturn). "
+                "Or start with --searx-url for a real private SearXNG."
+            )[:4000]
+            provenance = {"tainted": False, "sources": [{"kind": "system", "ref": task.task_id}]}
+        await self._events.emit(
+            "transcript.final",
+            {
+                "utterance_id": uid,
+                "role": "assistant",
+                "text": text,
+                "source": "text",
+                "provenance": provenance,
+            },
+        )
+
+    async def kill(self, task_id: str) -> bool:
+        """Stop one task. Returns False if it is unknown to the runner (hub may still know it)."""
+        active = self._active.get(task_id)
+        if active is None:
+            return False
+        if self._gateway is not None:
+            self._gateway.revoke(active.token)
+        active.stop.set()
+        active.task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await active.task
+        await self._audit_killed(task_id)
+        return True
+
+    async def kill_all(self) -> int:
+        ids = list(self._active)
+        n = 0
+        for task_id in ids:
+            if await self.kill(task_id):
+                n += 1
+        return n
+
+    async def _audit_killed(self, task_id: str) -> None:
+        if self._core_audit is None:
+            return
+        await self._core_audit.append(
+            {
+                "kind": "system",
+                "context": "system",
+                "system": {"event": "task_killed", "task_id": task_id},
+            }
+        )
 
 
 class QueueResearch(Tool):

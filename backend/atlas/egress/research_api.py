@@ -1,28 +1,35 @@
-"""Interface only (Phase 5, PLAN 2.13): the research fetch/search API on ``/run/atlas/egress-research.sock``.
+"""Research fetch/search API (Phase 5, PLAN §2.13) for ``/run/atlas/egress-research.sock``.
 
-NOT IMPLEMENTED. This module fixes the shape so ``atlas-research`` (a ``PrivateNetwork=yes`` sandbox) and
-``atlas-egress`` can be built against it. Nothing here is imported by the proxy, and no listener exists
-until Phase 5. Binding rules for the implementation:
+The Mac interactive path uses ``atlas.egress.gateway.LocalResearchGateway`` in-process. On the Pi the
+same shapes ride the Unix socket: peer ``atlas-research`` only; budgets, denylist, private-address
+block and provenance are enforced here, never by the caller or the LLM.
 
-* The socket peer must be ``atlas-research`` (peer credentials, as for the audit socket).
-* Budgets (steps, pages, bytes, wall time), the denylist, the private-address block and provenance
-  tagging are enforced here, never by the caller or the LLM.
-* Every request is audited as ``kind=egress`` with ``mode=fetch`` or ``mode=search`` (audit-record.v1:
-  ``url`` for fetches only, ``query_sha256`` for searches, never the query text).
-* Fetches reuse the same address policy as the CONNECT proxy (``atlas.egress.addresses``); port 80 is
-  allowed for research only (contracts/services.md section 3), and redirects are re-checked per hop.
+Every request is audited as ``kind=egress`` with ``mode=fetch`` (``url``) or ``mode=search``
+(``query_sha256`` only; the text goes to the research query log). Fetches reuse
+``atlas.egress.addresses``; port 80 is allowed for research only (contracts/services.md §3).
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from typing import Final
+
+
+class GatewayError(Exception):
+    """A research gateway refusal. ``code`` is UPPER_SNAKE; ``reason`` matches audit ``block_reason``."""
+
+    def __init__(self, code: str, *, reason: str | None = None) -> None:
+        super().__init__(code)
+        self.code = code
+        self.reason = reason
 
 
 @dataclass(frozen=True)
 class FetchRequest:
     task_id: str
     url: str
+    token: str = ""  # capability issued by the gateway; empty only in unit tests that skip tokens
 
 
 @dataclass(frozen=True)
@@ -31,13 +38,14 @@ class FetchResult:
     status: int
     content_sha256: str
     body: bytes
-    tainted: bool = True  # fetched web content is always untrusted (PLAN 2.9)
+    tainted: bool = True  # fetched web content is always untrusted (PLAN §2.9)
 
 
 @dataclass(frozen=True)
 class SearchRequest:
     task_id: str
     query: str  # audited as a hash only; the text goes to the research query log
+    token: str = ""
 
 
 @dataclass(frozen=True)
@@ -47,8 +55,25 @@ class SearchHit:
     snippet: str
 
 
+# Interactive / unattended budgets (PLAN §2.13). Tokens are tracked by the runner, not the gateway.
+BUDGET_INTERACTIVE: Final = {"steps": 25, "time_s": 600, "tokens": 200_000, "bytes": 20_000_000, "pages": 30}
+BUDGET_UNATTENDED: Final = {"steps": 40, "time_s": 1800, "tokens": 400_000, "bytes": 50_000_000, "pages": 60}
+
+
 class ResearchGateway(ABC):
-    """What ``atlas-egress`` will offer ``atlas-research`` in Phase 5."""
+    """What ``atlas-egress`` offers ``atlas-research`` (and the Mac in-process stand-in)."""
+
+    @abstractmethod
+    def issue(self, task_id: str, *, unattended: bool = False) -> str:
+        """Mint a capability token for ``task_id``. Revoked by ``revoke`` / kill switch."""
+
+    @abstractmethod
+    def revoke(self, token: str) -> None:
+        """Invalidate a token; further search/fetch with it fails with ``kill_switch``."""
+
+    @abstractmethod
+    def allow_url(self, task_id: str, url: str) -> None:
+        """Mark a URL as provenance-ok for this task (search hit or link from a fetched page)."""
 
     @abstractmethod
     async def fetch(self, request: FetchRequest) -> FetchResult: ...
