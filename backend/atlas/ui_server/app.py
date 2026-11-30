@@ -11,6 +11,8 @@ Security model (PLAN.md sections 4.5, 5.1, threat T7):
 * ``/api/pair`` redeems a one-time code (header ``X-Atlas-Pairing-Code``; it is a GET because the websockets
   HTTP parser only reads GET requests, and a custom header cannot be sent cross-origin without a CORS
   preflight that this server never answers). Failures are rate limited per client address and globally.
+* ``/api/journal`` (Mac) returns recent interaction-journal rows as JSON for the Settings Activity tab.
+  Same device-token cookie; remote (can_approve) only; not part of events.v1.
 
 atlas-ui holds no secrets about the world: it relays to atlas-core over the control socket.
 """
@@ -29,7 +31,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
+from urllib.parse import parse_qs, urlsplit
+
+if TYPE_CHECKING:
+    from atlas.journal import InteractionJournal
 
 from websockets.asyncio.server import Server, ServerConnection, serve
 from websockets.datastructures import Headers
@@ -41,6 +47,7 @@ from atlas.integrations.google.link import GoogleClient
 from atlas.integrations.market.portfolio.link import MarketClient
 from atlas.ui_server.config import UiConfig
 from atlas.ui_server.devices import (
+    Device,
     DeviceRegistry,
     PairingStore,
     set_cookie_header,
@@ -69,6 +76,7 @@ Json = dict[str, Any]
 
 WS_PATH: Final = "/ws/events"
 PAIR_PATH: Final = "/api/pair"
+JOURNAL_PATH: Final = "/api/journal"
 PAIR_HEADER: Final = "x-atlas-pairing-code"
 WEB_DIR: Final = Path(__file__).resolve().parent / "web"
 PUBLIC_FILES: Final = {"/pair": "pair.html", "/pair.js": "pair.js", "/pair.css": "pair.css"}
@@ -76,6 +84,7 @@ MAX_WS_BYTES: Final = 256 * 1024
 TICK_S: Final = 5.0
 SESSION_QUEUE: Final = 1000
 SERVER_VERSION: Final = "atlas-ui-0.1"
+JOURNAL_MAX_LIMIT: Final = 200
 
 mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("font/woff2", ".woff2")
@@ -140,6 +149,7 @@ class UiServer:
         self._layouts_file = self.cfg.state_dir / "layouts.json"
         self._load_layouts()
         self.voice: VoiceDesk | None = None
+        self.journal: InteractionJournal | None = None
         if self.cfg.voice_socket is not None:
             self.voice = VoiceDesk(
                 VoiceClient(self.cfg.voice_socket),
@@ -206,18 +216,49 @@ class UiServer:
         headers = request.headers
         if not host_allowed(headers.get("Host"), origins):
             return _text(HTTPStatus.MISDIRECTED_REQUEST, "Unknown host")
-        path = request.path.split("?", 1)[0]
+        path = urlsplit(request.path).path
         if path == WS_PATH:
             return self._check_ws(connection, request)
         if path == PAIR_PATH:
             return self._pair(connection, request)
         if path in PUBLIC_FILES:
             return self._file(WEB_DIR / PUBLIC_FILES[path], immutable=False)
-        if self.registry.authenticate_cookie(headers.get("Cookie")) is None:
+        device = self.registry.authenticate_cookie(headers.get("Cookie"))
+        if device is None:
             if "text/html" in (headers.get("Accept") or "") or path == "/":
                 return _response(HTTPStatus.FOUND, extra={"Location": "/pair"})
             return _text(HTTPStatus.UNAUTHORIZED, "Not paired")
+        if path == JOURNAL_PATH:
+            return self._journal(request, device)
         return self._static(path)
+
+    def _journal(self, request: Request, device: Device) -> Response:
+        """Mac-only JSON feed of the interaction journal (paired remote device; not in events.v1)."""
+        from atlas.journal.store import JOURNALED
+
+        if not device.can_approve:
+            return _text(HTTPStatus.FORBIDDEN, "Remote device required")
+        if self.journal is None:
+            return _text(HTTPStatus.NOT_FOUND, "Journal not available")
+        qs = parse_qs(urlsplit(request.path).query)
+        try:
+            limit = int((qs.get("limit") or ["100"])[0])
+        except ValueError:
+            return _text(HTTPStatus.BAD_REQUEST, "Bad limit")
+        limit = max(1, min(JOURNAL_MAX_LIMIT, limit))
+        raw_types = qs.get("type") or []
+        types: frozenset[str] | None = None
+        if raw_types:
+            bad = [t for t in raw_types if t not in JOURNALED]
+            if bad:
+                return _text(HTTPStatus.BAD_REQUEST, f"Unknown type: {bad[0]}")
+            types = frozenset(raw_types)
+        body = json.dumps(
+            {"ok": True, "entries": self.journal.api_rows(limit=limit, types=types)},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        return _response(HTTPStatus.OK, body, "application/json; charset=utf-8")
 
     def _check_ws(self, connection: ServerConnection, request: Request) -> Response | None:
         headers = request.headers

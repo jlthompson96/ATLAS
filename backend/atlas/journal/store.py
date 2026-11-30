@@ -121,6 +121,24 @@ class InteractionJournal:
         items = list(self.iter_entries(types=types))
         return items[-max(1, limit) :]
 
+    def api_rows(self, *, limit: int = 100, types: frozenset[str] | None = None) -> list[Json]:
+        """Newest-first rows for the HUD Activity tab (summary + payload)."""
+        from atlas.journal.summary import summarize_entry
+
+        rows = self.recent(limit=limit, types=types)
+        out: list[Json] = []
+        for row in reversed(rows):
+            payload = dict(row.payload)
+            out.append(
+                {
+                    "ts": row.ts_ms,
+                    "type": row.type,
+                    "summary": summarize_entry(row.type, payload),
+                    "payload": payload,
+                }
+            )
+        return out
+
     def purge_expired(self) -> int:
         """Drop lines older than ``retention_days``. Returns how many lines were removed."""
         if not self.path.is_file():
