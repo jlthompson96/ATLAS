@@ -3,6 +3,7 @@
   import ImportDialog from './ImportDialog.svelte';
   import Sparkline from '../ui/Sparkline.svelte';
   import HoldingsDialog from './HoldingsDialog.svelte';
+  import AlertRules from './AlertRules.svelte';
   import { useHud } from '../ctx';
   import { decimalSign, formatClock, formatDecimal, formatPct, safeText, trendGlyph } from '../format/text';
   import { portfolioUnlocked, typed, type PortfolioPanel } from './data';
@@ -165,6 +166,9 @@
           <li><span class="flag"><span aria-hidden="true">▲</span> {a.symbol}</span> {safeText(a.message, 120)}</li>
         {/each}
       </ul>
+    {/if}
+    {#if d.alert_rules}
+      <AlertRules rules={d.alert_rules} editable={canImport} />
     {/if}
   {/if}
 </Panel>

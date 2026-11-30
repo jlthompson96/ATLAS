@@ -20,6 +20,8 @@ export const REQUEST_RESULT_MESSAGES: Readonly<Record<string, string>> = {
   PRIVACY_MODE: 'Leave privacy mode to do that.',
   IMPORT_INVALID: "That file isn't a Fidelity positions export.",
   UNKNOWN_IMPORT: 'That import has expired. Drop the file again.',
+  RULE_INVALID: "That alert rule can't be saved.",
+  UNKNOWN_RULE: 'That rule is already gone.',
   MOCK_SCENARIO_PLAYING: 'A mock scenario is playing. Run the mock with --scenario interactive to try this.'
 };
 
@@ -68,7 +70,7 @@ export const UNREACHABLE_LABELS: Readonly<Record<string, string>> = {
 };
 
 /** Codes whose server message is the useful part (it names columns or a reason, never a value): shown too. */
-const DETAILED: ReadonlySet<string> = new Set(['IMPORT_INVALID']);
+const DETAILED: ReadonlySet<string> = new Set(['IMPORT_INVALID', 'RULE_INVALID']);
 
 export function resultMessage(code: string | undefined, message: string | undefined): string {
   if (code && message && DETAILED.has(code)) return `${REQUEST_RESULT_MESSAGES[code] ?? 'Request failed.'} (${message})`;
