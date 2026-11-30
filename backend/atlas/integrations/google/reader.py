@@ -1,0 +1,267 @@
+"""atlas-google's loop: mail every 2 minutes, calendar every 5, into the Email and Calendar panels and the core index.
+
+* Read-only. Bodies, subjects and events live in memory only (here and in atlas-core's index), never on disk (§2.7).
+* Panels: events.v1 ``EmailData`` / ``CalendarData`` (``secret``; atlas-ui redacts per device). Items: what
+  ``atlas.core.control.check_item`` accepts, delivered only when new or changed.
+* The grant is re-read from the store when there is none or it failed, so running ``authorize`` again (the weekly
+  re-consent) is picked up without a restart.
+* Logs carry counts, sizes and error classes only.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import datetime as dt
+import hashlib
+import logging
+import re
+import time
+from collections.abc import Awaitable, Callable
+from typing import Any, Final
+
+from atlas.integrations.google import api, oauth
+from atlas.integrations.google.keychain import CLIENT_ITEM, GRANT_ITEM, SecretStore, StoreError
+
+log = logging.getLogger("atlas.google")
+Json = dict[str, Any]
+PublishPanel = Callable[[Json], Awaitable[None]]
+PublishItems = Callable[[list[Json]], Awaitable[None]]
+
+MAIL_EVERY_S: Final = 120.0
+CALENDAR_EVERY_S: Final = 300.0
+PANEL_MAIL: Final = 25  # events.v1 EmailData.items maxItems
+PANEL_EVENTS: Final = 20  # events.v1 CalendarData.events maxItems
+BATCH: Final = 60  # core.sock items.publish
+_PLAIN: Final = re.compile(r"^[A-Za-z0-9_-]{1,60}$")
+
+
+def _now_ms() -> int:
+    return time.time_ns() // 1_000_000
+
+
+def panel_event_id(eid: str) -> str:
+    return "e-" + (eid if _PLAIN.fullmatch(eid) else hashlib.sha256(eid.encode()).hexdigest()[:40])
+
+
+def _local(ms: int, all_day: bool) -> str:
+    moment = dt.datetime.fromtimestamp(ms / 1000).astimezone()
+    return moment.strftime("%a %Y-%m-%d") if all_day else moment.strftime("%a %Y-%m-%d %H:%M %Z")
+
+
+class GoogleReader:
+    def __init__(
+        self,
+        store: SecretStore,
+        publish_panel: PublishPanel,
+        publish_items: PublishItems,
+        *,
+        clock: Callable[[], int] = _now_ms,
+    ) -> None:
+        self._store = store
+        self._publish_panel = publish_panel
+        self._publish_items = publish_items
+        self._clock = clock
+        self._client: oauth.Client | None = None
+        self._grant: oauth.Grant | None = None
+        self._revoked = False
+        self._access: tuple[str, int] | None = None
+        self._meta: dict[str, api.Mail] = {}
+        self._delivered: dict[str, str] = {}  # item key -> fingerprint of what the index has
+        self._mail_panel: Json | None = None
+        self._cal_panel: Json | None = None
+        self._failed_since: dict[str, int] = {}
+
+    # --- the grant -------------------------------------------------------------------------------------------
+
+    def _load(self) -> None:
+        """(Re)read the client and grant: at start, and after a failure (a new ``authorize`` is picked up)."""
+        try:
+            client, grant = self._store.get(CLIENT_ITEM), self._store.get(GRANT_ITEM)
+            self._client = oauth.Client.from_json(client) if client else None
+            new = oauth.Grant.from_json(grant) if grant else None
+        except (StoreError, oauth.OAuthError) as exc:
+            log.warning("google: credentials unreadable: %s", type(exc).__name__)
+            self._client, new = None, None
+        if new != self._grant:
+            self._revoked, self._access = False, None
+        self._grant = new
+
+    def auth(self) -> Json:
+        return oauth.auth_status(self._grant if self._client else None, self._clock(), revoked=self._revoked)
+
+    async def _token(self) -> str | None:
+        if self._client is None or self._grant is None or self._revoked:
+            self._load()
+        if self._client is None or self._grant is None or self._revoked:
+            return None
+        now = self._clock()
+        if self._access is None or now >= self._access[1]:
+            try:
+                self._access = await asyncio.to_thread(oauth.refresh, self._client, self._grant, now)
+            except oauth.GrantExpired:
+                log.warning("google: the read grant expired or was revoked; run authorize")
+                self._revoked, self._access = True, None
+                return None
+        return self._access[0]
+
+    async def _call(self, fn: Callable[..., Any], *args: Any) -> Any:
+        """One API call with the access token; one refresh and retry on 401."""
+        for attempt in (0, 1):
+            token = await self._token()
+            if token is None:
+                raise oauth.GrantExpired("no usable grant")
+            try:
+                return await asyncio.to_thread(fn, token, *args)
+            except api.AccessExpired:
+                self._access = None
+                if attempt:
+                    raise
+        raise api.ApiError("unreachable")
+
+    # --- mail ------------------------------------------------------------------------------------------------
+
+    async def poll_mail(self) -> None:
+        now = self._clock()
+        try:
+            ids = await self._call(api.mail_ids)
+            unread_ids = set(await self._call(api.mail_ids, api.UNREAD_QUERY))  # read state, without re-fetching
+            unread = await self._call(api.unread_count)
+            fresh = [m for m in ids if m not in self._meta]
+            for mid in fresh:
+                self._meta[mid] = await self._call(api.mail_meta, mid)
+            for mid in list(self._meta):
+                if mid not in ids:
+                    del self._meta[mid]
+                    self._delivered.pop("m:" + mid, None)
+                elif self._meta[mid].unread != (mid in unread_ids):
+                    self._meta[mid] = dataclasses.replace(self._meta[mid], unread=mid in unread_ids)
+            items = []
+            for mid in ids:
+                meta = self._meta[mid]
+                key = "m:" + mid
+                fingerprint = f"{meta.unread}"
+                if self._delivered.get(key) == fingerprint:
+                    continue
+                body = await self._call(api.mail_body, mid)
+                items.append(
+                    {
+                        "kind": "email",
+                        "id": mid,
+                        "observed_at": meta.received_at,
+                        "unread": meta.unread,
+                        "sender": meta.sender or None,
+                        "subject": meta.subject or None,
+                        "media_type": body.media_type,
+                        "body": body.data.decode("utf-8", errors="replace"),
+                    }
+                )
+                self._delivered[key] = fingerprint
+            await self._deliver(items)
+            self._failed_since.pop("mail", None)
+            self._mail_panel = self._email_data(unread, ids)
+            log.info("google: mail %d listed, %d new, %d to the index", len(ids), len(fresh), len(items))
+            await self._publish("email", self._mail_panel, now)
+        except oauth.GrantExpired:
+            await self._publish("email", self._mail_panel or {"unread": 0, "items": []}, now)
+        except (api.ApiError, oauth.OAuthError) as exc:
+            self._failed_since.setdefault("mail", now)
+            log.warning("google: mail poll failed: %s", str(exc)[:120])
+            await self._publish("email", self._mail_panel or {"unread": 0, "items": []}, now)
+
+    def _email_data(self, unread: int, ids: list[str]) -> Json:
+        rows = sorted((self._meta[m] for m in ids), key=lambda m: -m.received_at)[:PANEL_MAIL]
+        items = []
+        for m in rows:
+            name, domain = api.sender_parts(m.sender)
+            items.append(
+                {
+                    "id": "m-" + m.id,
+                    "from_display": name or "(unknown sender)",
+                    "from_domain": domain,
+                    "subject": m.subject or "(no subject)",
+                    "received_at": m.received_at,
+                    "unread": m.unread,
+                }
+            )
+        return {"unread": unread, "items": items}
+
+    # --- calendar ------------------------------------------------------------------------------------------
+
+    async def poll_calendar(self) -> None:
+        now = self._clock()
+        try:
+            found: list[api.Event] = await self._call(api.events, now)
+            items, keys = [], set()
+            for e in found:
+                key = "e:" + e.id
+                keys.add(key)
+                text = f"{e.title}\n{_local(e.start, e.all_day)} to {_local(e.end, e.all_day)}\n{e.location}\n\n{e.description}"
+                fingerprint = hashlib.sha256(text.encode()).hexdigest()
+                if self._delivered.get(key) == fingerprint:
+                    continue
+                items.append(
+                    {
+                        "kind": "calendar",
+                        "id": e.id,
+                        "observed_at": e.start,
+                        "unread": False,
+                        "sender": None,
+                        "subject": e.title,
+                        "media_type": "text/plain",
+                        "body": text,
+                    }
+                )
+                self._delivered[key] = fingerprint
+            for key in [k for k in self._delivered if k.startswith("e:") and k not in keys]:
+                del self._delivered[key]
+            await self._deliver(items)
+            self._failed_since.pop("calendar", None)
+            upcoming = [e for e in found if e.end > now][:PANEL_EVENTS]
+            self._cal_panel = {
+                "events": [
+                    {"id": panel_event_id(e.id), "title": e.title, "start": e.start, "end": e.end, "all_day": e.all_day}
+                    | ({"location": e.location} if e.location else {})
+                    for e in upcoming
+                ]
+            }
+            log.info("google: calendar %d events, %d to the index", len(found), len(items))
+            await self._publish("calendar", self._cal_panel, now)
+        except oauth.GrantExpired:
+            await self._publish("calendar", self._cal_panel or {"events": []}, now)
+        except (api.ApiError, oauth.OAuthError) as exc:
+            self._failed_since.setdefault("calendar", now)
+            log.warning("google: calendar poll failed: %s", str(exc)[:120])
+            await self._publish("calendar", self._cal_panel or {"events": []}, now)
+
+    # --- publishing ----------------------------------------------------------------------------------------
+
+    async def _deliver(self, items: list[Json]) -> None:
+        for i in range(0, len(items), BATCH):
+            await self._publish_items(items[i : i + BATCH])
+
+    async def _publish(self, panel_id: str, data: Json, now: int) -> None:
+        payload: Json = {
+            "panel_id": panel_id,
+            "sensitivity": "secret",
+            "redacted": False,
+            "updated_at": now,
+            "data": {**data, "auth": self.auth()},
+        }
+        since = self._failed_since.get("mail" if panel_id == "email" else "calendar")
+        if since is not None:
+            payload["stale_since"] = since
+        try:
+            await self._publish_panel(payload)
+        except Exception as exc:  # a refused frame must not stop the loop; no content in the log
+            log.error("google: %s panel not published: %s", panel_id, type(exc).__name__)
+
+    async def run(self) -> None:
+        self._load()
+        next_cal = 0.0
+        while True:
+            await self.poll_mail()
+            if time.monotonic() >= next_cal:
+                await self.poll_calendar()
+                next_cal = time.monotonic() + CALENDAR_EVERY_S
+            await asyncio.sleep(MAIL_EVERY_S)

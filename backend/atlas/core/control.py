@@ -42,6 +42,13 @@ Operations for atlas-market::
     portfolio.figures {figures}  per-holding figures for the ``get_portfolio`` tool, or null when locked. Kept in
                                  atlas-core's memory only, never sent to the HUD (``atlas.core.portfolio_figures``)
 
+Operations for atlas-google (read grant only; PLAN §2.10, §2.15)::
+
+    panel.publish    {payload}   ``email`` and ``calendar`` (both secret: atlas-ui redacts them per device)
+    items.publish    {items}     up to 60 mail or calendar items for the index behind ``read_index``: each becomes
+                                 ``UntrustedContent`` (``check_item``), so the model sees metadata as tainted
+                                 references and the text only through the quarantined reader. Memory only.
+
 ``decide`` is forwarded to ``ApprovalService``, which enforces the approval rules itself (device policy,
 step-up token, hash, expiry, replay), so a confused or compromised atlas-ui cannot widen what a kiosk or
 an unverified request can do beyond what step-up tokens it registered.
@@ -54,9 +61,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import os
+import re
 import socket
 import stat
 from collections.abc import Awaitable, Callable, Mapping
@@ -71,7 +80,7 @@ from atlas.core.pending import PendingActionStore
 from atlas.core.portfolio_answer import alert_notice, portfolio_answer
 from atlas.core.portfolio_figures import FiguresRefused
 from atlas.core.prompt import PromptPart, TrustedText
-from atlas.core.taint import VariableStore
+from atlas.core.taint import Source, SourceKind, UntrustedContent, VariableStore
 from atlas.policy.types import DecisionChannel
 
 log = logging.getLogger("atlas.core.control")
@@ -107,7 +116,7 @@ UI_OPS: Final = frozenset(
 PEER_OPS: Final[dict[str, frozenset[str]]] = {
     "atlas-ui": UI_OPS,
     "atlas-voice": frozenset({"ping"}),
-    "atlas-google": frozenset({"ping"}),
+    "atlas-google": frozenset({"ping", "panel.publish", "items.publish"}),
     "atlas-discord": frozenset({"ping"}),
     "atlas-panels": frozenset({"ping", "panel.publish"}),
     "atlas-market": frozenset({"ping", "panel.publish", "portfolio.figures"}),
@@ -116,12 +125,19 @@ PEER_OPS: Final[dict[str, frozenset[str]]] = {
 }
 
 #: ``panel.publish``: the panels each peer may feed, and the sensitivity events.v1 fixes for each. Never redacted:
-#: atlas-ui applies each panel's redacted form per device (privacy mode). Email and calendar don't come this way.
+#: atlas-ui applies each panel's redacted form per device (privacy mode).
 PEER_PANELS: Final[dict[str, frozenset[str]]] = {
     "atlas-panels": frozenset({"weather"}),
     "atlas-market": frozenset({"markets", "portfolio"}),
+    "atlas-google": frozenset({"email", "calendar"}),
 }
-PANEL_SENSITIVITY: Final[dict[str, str]] = {"weather": "public", "markets": "personal", "portfolio": "secret"}
+PANEL_SENSITIVITY: Final[dict[str, str]] = {
+    "weather": "public",
+    "markets": "personal",
+    "portfolio": "secret",
+    "email": "secret",
+    "calendar": "secret",
+}
 PANEL_KEYS: Final = frozenset({"panel_id", "sensitivity", "redacted", "updated_at", "stale_since", "data"})
 PANEL_REQUIRED: Final = frozenset({"panel_id", "sensitivity", "redacted", "updated_at", "data"})
 MAX_PANEL_BYTES: Final = 64 * 1024
@@ -474,6 +490,15 @@ class ControlServer:
         await self._hub.emit("panel.update", check_panel_update(peer, req.get("payload")))
         return {"ok": True}
 
+    async def _op_items_publish(self, req: Json) -> Json:
+        items = req.get("items")
+        if not isinstance(items, list) or len(items) > MAX_ITEMS_PER_CALL:
+            raise _Refuse("INVALID_MESSAGE")
+        checked = [check_item(it) for it in items]  # all or nothing
+        for item in checked:
+            self._orchestrator.deps.index.add(item)
+        return {"ok": True, "count": len(checked)}
+
     async def _op_portfolio_figures(self, req: Json) -> Json:
         try:
             self._orchestrator.deps.portfolio.update(req.get("figures"))
@@ -760,6 +785,69 @@ def check_panel_update(peer: str, payload: Any) -> Json:
     if not isinstance(payload["data"], dict) or len(json.dumps(payload)) > MAX_PANEL_BYTES:
         raise PanelRefused("INVALID_MESSAGE")
     return payload
+
+
+MAX_ITEMS_PER_CALL: Final = 60
+MAX_ITEM_BODY: Final = 64 * 1024
+MAX_ITEM_TEXT: Final = 500
+_GMAIL_ID: Final = re.compile(r"^[0-9a-f]{6,32}$")
+_EVENT_ID: Final = re.compile(r"^[A-Za-z0-9_@.-]{1,1024}$")
+_PLAIN_PATH: Final = re.compile(r"^[A-Za-z0-9_-]{1,52}$")
+
+
+def item_resource_id(kind: str, provider_id: str) -> str:
+    """``gmail:msg/<id>`` or ``gcal:event/<id>``. Calendar IDs can be long or carry ``@`` / ``.``: those are hashed,
+    so the resource ID stays an opaque provider-derived token (atlas.core.taint, review F4)."""
+    if kind == "email":
+        return f"gmail:msg/{provider_id}"
+    path = (
+        provider_id
+        if _PLAIN_PATH.fullmatch(provider_id)
+        else "h" + hashlib.sha256(provider_id.encode()).hexdigest()[:40]
+    )
+    return f"gcal:event/{path}"
+
+
+def check_item(payload: Any) -> UntrustedContent:
+    """An item atlas-google delivers, as ``UntrustedContent``, or raise ``_Refuse("INVALID_MESSAGE")``.
+
+    ``{kind: "email"|"calendar", id, observed_at, unread, sender?, subject?, media_type, body}``: ``id`` is Google's
+    opaque ID; ``observed_at`` is the receive time (mail) or the start (events); ``body`` is text, at most 64 KiB.
+    """
+    keys = {"kind", "id", "observed_at", "unread", "sender", "subject", "media_type", "body"}
+    if (
+        not isinstance(payload, dict)
+        or not {"kind", "id", "observed_at", "unread", "media_type", "body"} <= payload.keys() <= keys
+    ):
+        raise _Refuse("INVALID_MESSAGE")
+    kind, pid, at, unread = payload["kind"], payload["id"], payload["observed_at"], payload["unread"]
+    media, body = payload["media_type"], payload["body"]
+    ok = (
+        kind in ("email", "calendar")
+        and isinstance(pid, str)
+        and (_GMAIL_ID if kind == "email" else _EVENT_ID).fullmatch(pid) is not None
+        and isinstance(at, int)
+        and not isinstance(at, bool)
+        and 0 <= at < 10**14
+        and isinstance(unread, bool)
+        and media in ("text/plain", "text/html")
+        and isinstance(body, str)
+        and len(body.encode("utf-8", errors="replace")) <= MAX_ITEM_BODY
+    )
+    for key in ("sender", "subject"):
+        value = payload.get(key)
+        ok = ok and (value is None or (isinstance(value, str) and len(value) <= MAX_ITEM_TEXT))
+    if not ok:
+        raise _Refuse("INVALID_MESSAGE")
+    source = Source(SourceKind.EMAIL if kind == "email" else SourceKind.CALENDAR, item_resource_id(kind, pid), at)
+    return UntrustedContent(
+        body.encode("utf-8", errors="replace"),
+        source=source,
+        media_type=media,
+        sender=payload.get("sender"),
+        subject=payload.get("subject"),
+        unread=unread,
+    )
 
 
 def _id(req: Json, key: str) -> str:

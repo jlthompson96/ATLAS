@@ -63,6 +63,7 @@ from atlas.core.control import (
     PeerAuthenticator,
     SameUserPeers,
     TextHooks,
+    check_item,
     check_panel_update,
 )
 from atlas.core.fake_llm import ScriptedBackend, Turn, call_turn, demo_responder, text_turn
@@ -466,12 +467,35 @@ async def run(args: argparse.Namespace) -> int:
             continue  # real weather replaces the sample
         if key is not None and type_ == "panel.update" and payload.get("panel_id") == "markets":
             continue  # so do real markets
+        if args.google and type_ == "panel.update" and payload.get("panel_id") in ("email", "calendar"):
+            continue  # and real mail and calendar
         await hub.emit(type_, payload)
 
     async def publish_weather(payload: dict[str, Any]) -> None:
         await hub.emit("panel.update", check_panel_update("atlas-panels", payload))
 
     weather = asyncio.ensure_future(WeatherPoller(location, publish_weather).run()) if location is not None else None
+
+    # --- atlas-google's reader (read grant only; docs/runbooks/google-dev.md), through the same checks as core.sock ---
+    google, google_note = None, ""
+    if args.google:
+        from atlas.integrations.google.keychain import KeychainStore
+        from atlas.integrations.google.reader import GoogleReader
+
+        async def publish_google_panel(payload: dict[str, Any]) -> None:
+            await hub.emit("panel.update", check_panel_update("atlas-google", payload))
+
+        async def publish_google_items(items: list[dict[str, Any]]) -> None:
+            checked = [check_item(it) for it in items]  # all or nothing, as items.publish
+            for item in checked:
+                core.runtime.index.add(item)
+
+        reader = GoogleReader(KeychainStore(), publish_google_panel, publish_google_items)
+        google = asyncio.ensure_future(reader.run())
+        google_note = (
+            "Google: read-only Gmail every 2 min, Calendar every 5 min (Keychain grant; "
+            "`python -m atlas.integrations.google status`)."
+        )
 
     async def publish_market(payload: dict[str, Any]) -> None:
         await hub.emit("panel.update", check_panel_update("atlas-market", payload))
@@ -578,6 +602,8 @@ async def run(args: argparse.Namespace) -> int:
         print(f"Weather: Open-Meteo for {location.label or 'your location'} ({lat:.1f}, {lon:.1f}), every 30 min.")
     print(market_note)
     print(portfolio_note)
+    if google_note:
+        print(google_note)
     if voice is not None:
         print("Voice: on. Press the mic button (or hold Space) and speak; ATLAS answers out loud.")
     print(
@@ -588,7 +614,7 @@ async def run(args: argparse.Namespace) -> int:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
     await stop.wait()
-    for task in (sleeper, weather, host_status, markets):
+    for task in (sleeper, weather, host_status, markets, google):
         if task is not None:
             task.cancel()
     await server.stop()
@@ -633,6 +659,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--no-markets", action="store_true", help="don't fetch market data this run")
     parser.add_argument(
         "--voice", action="store_true", help="tap-to-talk: run atlas-voice (docs/runbooks/voice-dev.md)"
+    )
+    parser.add_argument(
+        "--google", action="store_true", help="read-only Gmail + Calendar from the Keychain grant (google-dev.md)"
     )
     parser.add_argument(
         "--lan", action="store_true", help="also serve on this Mac's home-network address, for a phone (voice-dev.md)"
