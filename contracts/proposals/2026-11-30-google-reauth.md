@@ -4,7 +4,7 @@
 - **Author:** Claude Code session with the owner (Phase 4, Gmail and Calendar on the Mac)
 - **Contracts:** `contracts/events.v1.schema.json` (now 1.7.0), `contracts/services.md` (now 1.7.2), the code catalogue and a new "Google sign-in" note in `contracts/README.md`
 - **Bumps:** events.v1 MINOR to **1.8.0** (one new client message, one new server message, new codes; all additive); services.md MINOR to **1.8.0** (new listener `google.sock`)
-- **Status:** Approved by the owner 2026-11-30, applied in events.v1 1.8.0 and services.md 1.8.0. Owner decision taken 2026-11-30: paste the redirect address (works from any device), finishing on its own when the browser is on the same machine as atlas-google.
+- **Status:** Approved by the owner 2026-11-30, applied in events.v1 1.8.0 and services.md 1.8.0. Owner decision taken 2026-11-30: paste the redirect address (works from any device), finishing on its own when the browser is on the same machine as atlas-google. Amended at implementation, approved by the owner 2026-11-30: `google.sock` also answers `reauth.status` (read-only), which atlas-ui polls every 2 s for a flow that can finish on its own; none of the listed operations could report a same-machine finish.
 
 ## What
 
@@ -51,7 +51,7 @@ PLAN §2.10 (R-MAIL): the Google project stays in Testing, so the read grant (`g
 ### 3. services.md 1.8.0
 
 - **Listener** `/run/atlas/google.sock`, served by `atlas-google`, clients `atlas-ui` only; socket group `atlas-ui`. Newline JSON, one request per connection; peer identity from `SO_PEERCRED`.
-  - Operations: `reauth.start`, `reauth.finish` (the redirect address), `reauth.cancel`, `ping`.
+  - Operations: `reauth.start`, `reauth.finish` (the redirect address), `reauth.cancel`, `reauth.status` (read-only; added at implementation), `ping`.
   - Answers: `{"ok": true, ...}` or `{"ok": false, "code", "message"?}` with the codes above and `INVALID_MESSAGE`.
   - The pasted address, the code, the PKCE verifier and the tokens stay in atlas-google's memory and are never logged.
   - atlas-ui consumes the step-up token through `core.sock` (`stepup.consume`, as for the import) before forwarding `finish`. The token never reaches atlas-google.
