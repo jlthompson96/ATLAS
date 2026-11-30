@@ -26,9 +26,11 @@ MAX_RESPONSE: Final = 2 * 1024 * 1024
 MAX_BODY: Final = 64 * 1024  # what reaches the reader, per message
 MAX_TEXT: Final = 500  # events.v1 UntrustedText
 MESSAGES_MAX: Final = 50
-#: Message types people write: DEFAULT and REPLY. Everything else is a Discord system notice (member joined, pin,
-#: boost, thread created, ...) with no text of its own, so it is dropped. A missing type counts as DEFAULT.
-USER_MESSAGE_TYPES: Final = frozenset({0, 19})
+#: Message types with text worth reading: DEFAULT and REPLY (what people write), CHAT_INPUT_COMMAND and
+#: CONTEXT_MENU_COMMAND (another bot's answer to a slash or right-click command). Everything else is a Discord
+#: system notice (member joined, pin, boost, thread created, ...) with no text of its own, so it is dropped.
+#: A missing type counts as DEFAULT.
+USER_MESSAGE_TYPES: Final = frozenset({0, 19, 20, 23})
 MAX_EMBEDS: Final = 10  # Discord's own limits per message
 MAX_EMBED_FIELDS: Final = 25
 SNOWFLAKE: Final = re.compile(r"^[0-9]{5,20}$")  # Discord snowflakes; tests may use short fake IDs

@@ -52,7 +52,7 @@ At most 20 channels, each listed once. `setup` verifies the token with Discord (
 ```
 
 - **Discord panel:** recent messages from allowlisted channels (channel, author, excerpt, time), refreshed every 2 minutes. Privacy mode: the count only.
-- **What counts as a message:** what people write (messages and replies). Discord's system notices (joins, pins, boosts, new threads) are skipped. Cards that webhooks and bots post (GitHub, CI, RSS) are read as text: author, title, description, fields and footer, never links or images. Card text is untrusted, exactly like message text, and needs the Message Content intent too.
+- **What counts as a message:** what people write (messages and replies) and other bots' answers to slash and right-click commands. Discord's system notices (joins, pins, boosts, new threads) are skipped. Cards that webhooks and bots post (GitHub, CI, RSS) are read as text: author, title, description, fields and footer, never links or images. Card text is untrusted, exactly like message text, and needs the Message Content intent too.
 - **Ask:** "anything new on Discord?", "what's in #builds?", then "summarize it". Message text reaches the model only through the taint-isolated reader. A username or excerpt the model mentions is shown in quotes and flagged untrusted. Nothing is posted.
 - **Allowlist change:** run `setup` again with the new `--channel` list (and the same `--token-file`, or re-export the token). The running dev server picks it up at its next poll (within 2 minutes).
 

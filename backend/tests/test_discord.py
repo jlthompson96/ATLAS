@@ -543,11 +543,14 @@ def test_system_notices_are_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
             {"id": MSG2, "type": 6, "content": "", "timestamp": _iso(NOW - 2000), "author": {"username": "owner"}},
             {"id": "220000000000000003", "type": 0, "content": "hello", "timestamp": _iso(NOW - 3000), "author": {}},
             {"id": "220000000000000004", "type": 19, "content": "re", "timestamp": _iso(NOW - 4000), "author": {}},
+            {"id": "220000000000000006", "type": 20, "content": "/cmd", "timestamp": _iso(NOW - 6000), "author": {}},
+            {"id": "220000000000000007", "type": 23, "content": "menu", "timestamp": _iso(NOW - 7000), "author": {}},
+            {"id": "220000000000000008", "type": 18, "content": "", "timestamp": _iso(NOW - 8000), "author": {}},
             {"id": "220000000000000005", "type": True, "content": "x", "timestamp": _iso(NOW - 5000), "author": {}},
         ]
     }
     fake_discord(monkeypatch, messages=notices)
-    assert [m.content for m in api.channel_messages(FAKE_TOKEN, CHANNEL)] == ["hello", "re"]
+    assert [m.content for m in api.channel_messages(FAKE_TOKEN, CHANNEL)] == ["hello", "re", "/cmd", "menu"]
 
 
 def test_embed_text_is_read_without_links_or_images(monkeypatch: pytest.MonkeyPatch) -> None:
