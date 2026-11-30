@@ -413,7 +413,11 @@ def test_r2_stepup_consume_over_the_control_socket() -> None:
     async def body(core: Any, sock: Path, events: list[tuple[str, Json]]) -> None:
         client = await connect(sock, events)
         token = "u" * 24
-        assert (await client.call("stepup.register", device_id="dev-1", token=token, expires_at=int(time.time() * 1000) + 30_000))["ok"]
+        assert (
+            await client.call(
+                "stepup.register", device_id="dev-1", token=token, expires_at=int(time.time() * 1000) + 30_000
+            )
+        )["ok"]
         assert core.stepups.valid("dev-1", token)
         assert (await client.call("stepup.consume", token=token))["ok"] is True
         assert not core.stepups.valid("dev-1", token)
@@ -459,3 +463,59 @@ def test_r_short_account_numbers_are_not_shown(number: str, shown: str) -> None:
     from atlas.integrations.market.portfolio.service import _masked
 
     assert _masked(number) == shown
+
+
+# --- a simple holdings list (Symbol / Description / Quantity / Average cost; the owner's format) ---------------
+
+SIMPLE = (
+    "Symbol,Description,Quantity,Average cost\n"
+    "EXMPL,Example Corp,10,$80.00\n"
+    "EXMPL,Example Corp (second lot),5,$110.00\n"
+    "TEST,Test Inc,2.5,40\n"
+    "FAKEX,Fake Index Fund,3,50\n"
+    "SPAXX**,Money market,1200.50,\n"
+    " -EXMPL261218C100,Some option,1,2\n"
+    "NOCO,No cost,4,\n"
+    ",,,\n"
+)
+
+
+def test_a_simple_holdings_list_imports_as_one_account() -> None:
+    from atlas.integrations.market.portfolio.fidelity import parse_positions
+
+    result = parse_positions(SIMPLE.encode(), export_date="2026-11-30")
+    (acct,) = result.portfolio.accounts
+    assert (acct.number, acct.name) == ("0000", "Holdings")
+    pos = {p.symbol: p for p in acct.positions}
+    assert set(pos) == {"EXMPL", "TEST", "CASH"}
+    exmpl = pos["EXMPL"]  # two lots merged: 15 shares, basis 800 + 550
+    assert (exmpl.quantity, exmpl.cost_basis, exmpl.kind) == (Decimal(15), Decimal(1350), "equity")
+    assert exmpl.price == Decimal(90)  # valued at the average cost until live prices arrive
+    assert pos["TEST"].cost_basis == Decimal(100)
+    assert (pos["CASH"].kind, pos["CASH"].quantity) == ("cash", Decimal("1200.50"))
+    assert {w for w, _ in result.skipped} == {"FAKEX", "-EXMPL261218C100", "NOCO"}
+    assert result.portfolio.priced_symbols == ("EXMPL", "TEST")
+
+
+def test_a_simple_list_through_the_preview(tmp_path: Path) -> None:
+    rig = Rig(tmp_path, request_dir=False)
+
+    async def go() -> None:
+        assert await rig.svc.unlock(PASS) is None
+        code, _, preview = await rig.svc.import_preview(SIMPLE)
+        assert code is None and preview is not None
+        CONTRACT.validate("server", frame("portfolio.preview", preview))
+        assert {c["account"] for c in preview["changes"]} == {"…", "…0001"}  # "0000" is fully masked
+        assert (await rig.svc.import_save(preview["import_id"]))[0] is None
+        assert [a.name for a in rig.on_disk().accounts] == ["Holdings"]
+
+    asyncio.run(go())
+
+
+def test_a_file_that_is_neither_format_names_both() -> None:
+    from atlas.integrations.market.portfolio.fidelity import ImportError_, parse_positions
+
+    with pytest.raises(ImportError_) as exc:
+        parse_positions(b"Symbol,Description,Quantity\nEXMPL,Example,10\n")
+    text = str(exc.value)
+    assert "Average Cost (a simple" in text and "Account Number" in text and "EXMPL" not in text

@@ -11,6 +11,11 @@ Rules from the plan:
 
 The header names below are Fidelity's usual ones as of 2026 (not yet checked against the owner's own export;
 check with ``python -m atlas.integrations.market.portfolio import --dry-run`` on the Mac, never in a session).
+
+**A simple holdings list** is accepted too (the owner's own file, 2026-11-30): ``Symbol``, ``Quantity`` and
+``Average Cost`` (per share), ``Description`` optional, no account columns. It becomes one account, "Holdings".
+Cost basis is quantity x average cost; several rows of one symbol (lots) are merged. Stocks and ETFs are valued at
+the average cost until the first market round prices them; mutual funds are skipped (the list has no NAV for them).
 """
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -35,8 +41,11 @@ COLUMNS: Final[dict[str, tuple[str, ...]]] = {
     "last_price": ("Last Price",),
     "current_value": ("Current Value",),
     "cost_basis": ("Cost Basis Total", "Cost Basis"),
+    "average_cost": ("Average Cost", "Average Cost Basis", "Avg Cost", "Cost Per Share"),
 }
 REQUIRED: Final = ("account_number", "symbol", "quantity", "last_price", "current_value")
+SIMPLE_REQUIRED: Final = ("symbol", "quantity", "average_cost")
+SIMPLE_ACCOUNT: Final = ("0000", "Holdings")  # masked as "…" everywhere
 MAX_BYTES: Final = 5 * 1024 * 1024
 MAX_ROWS: Final = 2000
 _TICKER = re.compile(r"^[A-Z][A-Z0-9.]{0,9}$")
@@ -86,6 +95,49 @@ def _export_date(text: str, fallback: str | None) -> str | None:
     return fallback
 
 
+def _simple(
+    body: list[list[str]], header_at: int, cell: Callable[[list[str], str], str | None], skipped: list[tuple[str, str]]
+) -> list[Position]:
+    """Rows of a Symbol / Quantity / Average Cost list, lots of one symbol merged."""
+    lots: dict[str, tuple[Decimal, Decimal, str]] = {}  # symbol -> (quantity, cost basis, description)
+    cash = Decimal(0)
+    for n, row in enumerate(body, start=header_at + 2):
+        raw_symbol = (cell(row, "symbol") or "").upper()
+        if not raw_symbol:
+            continue  # blank lines, totals, notes
+        desc = (cell(row, "description") or "")[:80]
+        qty, avg = _money(cell(row, "quantity")), _money(cell(row, "average_cost"))
+        if raw_symbol.endswith("**") or raw_symbol in ("CASH", "USD"):
+            if qty is None or qty <= 0:
+                skipped.append((f"row {n}", "cash without a usable amount"))
+            else:
+                cash += qty
+            continue
+        if not _TICKER.fullmatch(raw_symbol):
+            skipped.append((raw_symbol[:16], "not a stock, ETF or mutual fund (options, bonds and CDs aren't tracked)"))
+        elif _FUND.fullmatch(raw_symbol):
+            skipped.append((raw_symbol, "a mutual fund: this list has no price for it (Fidelity's export does)"))
+        elif qty is None or qty <= 0:
+            skipped.append((raw_symbol, "no quantity"))
+        elif avg is None or avg <= 0:
+            skipped.append((raw_symbol, "no average cost (needed until live prices arrive)"))
+        else:
+            q0, b0, d0 = lots.get(raw_symbol, (Decimal(0), Decimal(0), desc))
+            lots[raw_symbol] = (q0 + qty, b0 + qty * avg, d0 or desc)
+    out = []
+    for sym, (qty, basis, desc) in lots.items():
+        try:
+            out.append(Position(sym, desc, "equity", qty, basis / qty, basis))
+        except (ValueError, ArithmeticError):
+            skipped.append((sym, "a value is out of range"))
+    if cash > 0:
+        try:
+            out.append(Position("CASH", "Cash", "cash", cash, Decimal(1), None))
+        except ValueError:
+            skipped.append(("CASH", "a value is out of range"))
+    return out
+
+
 def parse_positions(data: bytes, *, export_date: str | None = None, imported_at: int | None = None) -> ImportResult:
     if len(data) > MAX_BYTES:
         raise ImportError_("the file is larger than a positions export should be")
@@ -112,8 +164,15 @@ def parse_positions(data: bytes, *, export_date: str | None = None, imported_at:
                 index[key] = header.index(_norm(name))
                 break
     missing = [COLUMNS[k][0] for k in REQUIRED if k not in index]
-    if missing:
-        raise ImportError_("missing column(s): " + ", ".join(missing))
+    simple_missing = [COLUMNS[k][0] for k in SIMPLE_REQUIRED if k not in index]
+    if missing and simple_missing:
+        raise ImportError_(
+            "missing column(s): "
+            + ", ".join(missing)
+            + " (a Fidelity Positions export), or "
+            + ", ".join(simple_missing)
+            + " (a simple Symbol / Quantity / Average Cost list)"
+        )
 
     def cell(row: list[str], key: str) -> str | None:
         i = index.get(key)
@@ -124,6 +183,11 @@ def parse_positions(data: bytes, *, export_date: str | None = None, imported_at:
     body = rows[header_at + 1 :]
     if len(body) > MAX_ROWS:
         raise ImportError_("more rows than a positions export should have")
+    if missing:  # not Fidelity's export, but a simple holdings list has what it needs
+        positions = _simple(body, header_at, cell, skipped)
+        if positions:
+            accounts[SIMPLE_ACCOUNT[0]] = (SIMPLE_ACCOUNT[1], positions)
+        body = []
     for n, row in enumerate(body, start=header_at + 2):
         if not any(c.strip() for c in row):
             break  # the disclaimer block starts after the first blank line
