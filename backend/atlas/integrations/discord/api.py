@@ -1,0 +1,164 @@
+"""Discord REST API v10, read-only, with the bot token from the Keychain.
+
+* HTTPS GET only, to ``discord.com`` (contracts/services.md §3 for atlas-discord); redirects refused; answers
+  bounded. Nothing here posts or edits (the reader bot must not have Send Messages).
+* Everything that comes back is **untrusted** (usernames, channel names, message bodies): bounded and handed on
+  as data, never interpreted. IDs are checked as Discord snowflakes (digits only), so a provider ID can't carry
+  text into a resource ID (atlas.core.taint, review F4).
+* Nothing is logged except counts, sizes and HTTP statuses.
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from typing import Any, Final
+
+API: Final = "https://discord.com/api/v10"
+API_HOSTS: Final = frozenset({"discord.com"})
+HTTP_TIMEOUT_S: Final = 20.0
+MAX_RESPONSE: Final = 2 * 1024 * 1024
+MAX_BODY: Final = 64 * 1024  # what reaches the reader, per message
+MAX_TEXT: Final = 500  # events.v1 UntrustedText
+MESSAGES_MAX: Final = 50
+SNOWFLAKE: Final = re.compile(r"^[0-9]{5,20}$")  # Discord snowflakes; tests may use short fake IDs
+Json = dict[str, Any]
+
+
+class ApiError(Exception):
+    """Messages carry the call and the HTTP status, never content or the token."""
+
+
+class AccessExpired(ApiError):
+    """401: the bot token was reset or is wrong; run setup again."""
+
+
+@dataclass(frozen=True)
+class Channel:
+    id: str
+    label: str  # "#name" or a configured label; untrusted if from Discord
+
+
+@dataclass(frozen=True)
+class Message:
+    id: str
+    channel_id: str
+    author: str  # display name or username; untrusted
+    content: str  # untrusted
+    at: int  # epoch ms from Discord's ISO timestamp
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+def get_json(url: str, token: str) -> Json | list[Any]:
+    """One GET. Blocking: call it in a thread."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" or parts.hostname not in API_HOSTS or parts.port is not None:
+        raise ApiError("refusing a URL outside the allowlist")
+    request = urllib.request.Request(  # noqa: S310 (scheme and host checked above)
+        url,
+        headers={
+            "Authorization": f"Bot {token}",
+            "Accept": "application/json",
+            "User-Agent": "atlas-discord (https://example.com; 1.0)",
+        },
+    )
+    opener = urllib.request.build_opener(_NoRedirect)  # HTTPS_PROXY (atlas-egress on the Pi) is honoured
+    try:
+        with opener.open(request, timeout=HTTP_TIMEOUT_S) as resp:
+            raw = resp.read(MAX_RESPONSE + 1)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401:
+            raise AccessExpired("bot token rejected") from None
+        raise ApiError(f"{parts.path.rsplit('/', 1)[-1] or 'call'}: HTTP {exc.code}") from None
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        raise ApiError(f"Discord isn't reachable ({type(exc).__name__})") from None
+    if len(raw) > MAX_RESPONSE:
+        raise ApiError("answer too large")
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        raise ApiError("answer isn't JSON") from None
+    if not isinstance(doc, (dict, list)):
+        raise ApiError("answer isn't a JSON object or array")
+    return doc
+
+
+def _text(value: Any, limit: int = MAX_TEXT) -> str:
+    return value[:limit] if isinstance(value, str) else ""
+
+
+def fit(text: str, max_bytes: int) -> str:
+    """At most ``max_bytes`` of UTF-8, cut on a character boundary; lone surrogates replaced."""
+    return text.encode("utf-8", errors="replace")[:max_bytes].decode("utf-8", errors="ignore")
+
+
+def _ms(iso: Any) -> int | None:
+    if not isinstance(iso, str) or not iso:
+        return None
+    try:
+        # Discord: "2024-01-15T12:00:00.000000+00:00" or "...Z"
+        from datetime import datetime
+
+        moment = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    ms = int(moment.timestamp() * 1000)
+    return ms if 0 <= ms < 10**14 else None
+
+
+def verify_token(token: str) -> str:
+    """``GET /users/@me``; returns the application/bot username (for status only, never logged as content)."""
+    doc = get_json(f"{API}/users/@me", token)
+    if not isinstance(doc, dict):
+        raise ApiError("whoami isn't an object")
+    name = doc.get("username")
+    if not isinstance(name, str) or not name:
+        raise ApiError("whoami has no username")
+    return name[:40]
+
+
+def channel_meta(token: str, channel_id: str) -> Channel:
+    if not SNOWFLAKE.fullmatch(channel_id):
+        raise ApiError("bad channel id")
+    doc = get_json(f"{API}/channels/{channel_id}", token)
+    if not isinstance(doc, dict):
+        raise ApiError("channel isn't an object")
+    name = _text(doc.get("name"), 80)
+    label = f"#{name}" if name else f"#{channel_id[-4:]}"
+    return Channel(channel_id, label)
+
+
+def channel_messages(token: str, channel_id: str, *, limit: int = MESSAGES_MAX) -> list[Message]:
+    """Recent messages in one allowlisted channel. Newest first (Discord's order)."""
+    if not SNOWFLAKE.fullmatch(channel_id):
+        raise ApiError("bad channel id")
+    n = max(1, min(limit, MESSAGES_MAX))
+    query = urllib.parse.urlencode({"limit": n})
+    doc = get_json(f"{API}/channels/{channel_id}/messages?{query}", token)
+    if not isinstance(doc, list):
+        raise ApiError("messages aren't a list")
+    out: list[Message] = []
+    for raw in doc:
+        if not isinstance(raw, dict):
+            continue
+        mid, author = raw.get("id"), raw.get("author")
+        if not isinstance(mid, str) or not SNOWFLAKE.fullmatch(mid):
+            continue
+        at = _ms(raw.get("timestamp"))
+        if at is None:
+            continue
+        display = ""
+        if isinstance(author, dict):
+            display = _text(author.get("global_name")) or _text(author.get("username"))
+        content = fit(_text(raw.get("content"), MAX_BODY), MAX_BODY)
+        out.append(Message(mid, channel_id, display or "(unknown)", content, at))
+    return out[:MESSAGES_MAX]
