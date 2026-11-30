@@ -29,6 +29,8 @@ MESSAGES_MAX: Final = 50
 #: Message types people write: DEFAULT and REPLY. Everything else is a Discord system notice (member joined, pin,
 #: boost, thread created, ...) with no text of its own, so it is dropped. A missing type counts as DEFAULT.
 USER_MESSAGE_TYPES: Final = frozenset({0, 19})
+MAX_EMBEDS: Final = 10  # Discord's own limits per message
+MAX_EMBED_FIELDS: Final = 25
 SNOWFLAKE: Final = re.compile(r"^[0-9]{5,20}$")  # Discord snowflakes; tests may use short fake IDs
 Json = dict[str, Any]
 
@@ -119,6 +121,33 @@ def _ms(iso: Any) -> int | None:
     return ms if 0 <= ms < 10**14 else None
 
 
+def embed_text(embeds: Any) -> str:
+    """The readable text of a message's embeds (the cards webhooks and bots post, often with no message text):
+    author name, title, description, fields, footer. Untrusted, exactly like the message text. Links, images and
+    colours are left out. Each piece is cut to Discord's own limit; the caller bounds the total."""
+    if not isinstance(embeds, list):
+        return ""
+    cards: list[str] = []
+    for embed in embeds[:MAX_EMBEDS]:
+        if not isinstance(embed, dict):
+            continue
+        author, footer, fields = embed.get("author"), embed.get("footer"), embed.get("fields")
+        lines = [
+            _text(author.get("name"), 256) if isinstance(author, dict) else "",
+            _text(embed.get("title"), 256),
+            _text(embed.get("description"), 4096),
+        ]
+        for field in fields[:MAX_EMBED_FIELDS] if isinstance(fields, list) else []:
+            if isinstance(field, dict):
+                name, value = _text(field.get("name"), 256), _text(field.get("value"), 1024)
+                lines.append(f"{name}: {value}" if name and value else name or value)
+        lines.append(_text(footer.get("text"), 2048) if isinstance(footer, dict) else "")
+        card = "\n".join(line for line in lines if line)
+        if card:
+            cards.append(card)
+    return "\n\n".join(cards)
+
+
 def verify_token(token: str) -> str:
     """``GET /users/@me``; returns the application/bot username (for status only, never logged as content)."""
     doc = get_json(f"{API}/users/@me", token)
@@ -156,6 +185,7 @@ def channel_messages(token: str, channel_id: str, *, limit: int = MESSAGES_MAX) 
         if isinstance(author, dict):
             display = _text(author.get("global_name")) or _text(author.get("username"))
             display = fit(display, MAX_TEXT)  # lone surrogates replaced, so hashing it can't raise (review N1)
-        content = fit(_text(raw.get("content"), MAX_BODY), MAX_BODY)
+        text, cards = _text(raw.get("content"), MAX_BODY), embed_text(raw.get("embeds"))
+        content = fit("\n\n".join(part for part in (text, cards) if part), MAX_BODY)
         out.append(ChannelMessage(mid, channel_id, display or "(unknown)", content, at))
     return out[:MESSAGES_MAX]

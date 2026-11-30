@@ -548,3 +548,67 @@ def test_system_notices_are_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
     }
     fake_discord(monkeypatch, messages=notices)
     assert [m.content for m in api.channel_messages(FAKE_TOKEN, CHANNEL)] == ["hello", "re"]
+
+
+def test_embed_text_is_read_without_links_or_images(monkeypatch: pytest.MonkeyPatch) -> None:
+    card = {
+        "author": {"name": "example-ci", "url": "https://example.com/ci", "icon_url": "https://example.com/i.png"},
+        "title": "Build #42 passed",
+        "url": "https://example.com/build/42",
+        "description": "main @ 1a2b3c",
+        "fields": [{"name": "Duration", "value": "3m 12s"}, {"name": "", "value": "only value"}, "junk"],
+        "footer": {"text": "example.org CI"},
+        "image": {"url": "https://example.com/big.png"},
+        "color": 3066993,
+    }
+    rows = {
+        CHANNEL: [
+            {
+                "id": MSG1,
+                "content": "",
+                "timestamp": _iso(NOW - 1000),
+                "author": {"username": "hook"},
+                "embeds": [card],
+            },
+            {"id": MSG2, "content": "see this", "timestamp": _iso(NOW - 2000), "author": {}, "embeds": [card, 7]},
+            {"id": "220000000000000003", "content": "x", "timestamp": _iso(NOW - 3000), "author": {}, "embeds": "no"},
+        ]
+    }
+    fake_discord(monkeypatch, messages=rows)
+    first, second, third = api.channel_messages(FAKE_TOKEN, CHANNEL)
+    assert first.content == "example-ci\nBuild #42 passed\nmain @ 1a2b3c\nDuration: 3m 12s\nonly value\nexample.org CI"
+    assert second.content == "see this\n\n" + first.content
+    assert third.content == "x"
+    assert "https://" not in first.content
+
+
+def test_embed_text_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    huge = {"title": "t" * 10_000, "description": "d" * 100_000, "fields": [{"name": "n", "value": "v" * 5000}] * 99}
+    rows = {
+        CHANNEL: [{"id": MSG1, "content": "c" * 70_000, "timestamp": _iso(NOW), "author": {}, "embeds": [huge] * 50}]
+    }
+    fake_discord(monkeypatch, messages=rows)
+    (msg,) = api.channel_messages(FAKE_TOKEN, CHANNEL)
+    assert len(msg.content.encode()) <= api.MAX_BODY
+    card = api.embed_text([huge])
+    assert card.count("t") <= 256 + 1 and card.count("\nn: ") == api.MAX_EMBED_FIELDS
+
+
+def test_an_embed_only_post_reaches_the_panel_and_the_index(monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = {
+        CHANNEL: [
+            {
+                "id": MSG1,
+                "content": "",
+                "timestamp": _iso(NOW - 1000),
+                "author": {"username": "hook"},
+                "embeds": [{"title": "Deploy finished", "description": "CANARY-E1"}],
+            }
+        ]
+    }
+    fake_discord(monkeypatch, messages=rows)
+    reader, panels, index, _ = reader_rig(monkeypatch)
+    asyncio.run(reader.poll())
+    valid(panels[-1])
+    assert panels[-1]["data"]["items"][0]["excerpt"] == "Deploy finished\nCANARY-E1"
+    assert index[0].source.tainted and b"CANARY-E1" in index[0]._raw_bytes()
