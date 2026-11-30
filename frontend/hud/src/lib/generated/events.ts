@@ -2,15 +2,15 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.7.0" as const;
+export const SCHEMA_REVISION = "1.8.0" as const;
 
-export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview"] as const;
+export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
-export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule"] as const;
+export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth"] as const;
 export type ClientType = (typeof CLIENT_TYPES)[number];
 
 /** Fields that must never be logged (x-atlas-sensitive). */
-export const SENSITIVE_KEYS: readonly string[] = ["csv","passphrase","pcm","pin","step_up_token","text","token"];
+export const SENSITIVE_KEYS: readonly string[] = ["csv","passphrase","pcm","pin","redirect_url","step_up_token","text","token"];
 
 export const STATE_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
   "idle": [
@@ -629,6 +629,36 @@ export type PortfolioAlertRule = {
   move_pct: Decimal | null;
 };
 
+/** Since 1.8.0. Reconnect Google (the weekly re-authorization of the read grant, PLAN §2.10; proposal 2026-11-30-google-reauth). Only from a device with can_approve (FORBIDDEN_DEVICE). Goes from atlas-ui to atlas-google (google.sock) only, never through atlas-core. Answered by request.result (codes REAUTH_INVALID, UNKNOWN_FLOW, GOOGLE_REFUSED, ACCOUNT_CHANGED, EXPIRED, FORBIDDEN_DEVICE, STEP_UP_REQUIRED, RATE_LIMITED, NOT_AVAILABLE). start: a google.reauth.state {state: consent} follows to this device only; at most 5 in 10 minutes per device. finish: the address the browser landed on after consent (http://127.0.0.1:<port>/?state=...&code=...), with a step-up token. cancel: drops the flow. */
+export type GoogleReauth = {
+  step: "start";
+} | {
+  step: "finish";
+  flow_id: Id;
+  /** Carries a one-time authorization code bound to atlas-google's PKCE verifier. Held in memory only, never logged. */
+  redirect_url: string;
+  step_up_token: string;
+} | {
+  step: "cancel";
+  flow_id: Id;
+};
+
+/** Since 1.8.0. A Google reconnect flow's progress, to the device that started it only; never in sync.snapshot. consent: open consent_url (only if it matches the pattern; built by atlas-google, never from third-party text) and finish by expires_at (10 minutes). done: the new grant expires at expires_at; the Email and Calendar panels republish. failed: the flow ended with code (for a finish that had no request to answer, e.g. the browser on the same machine). */
+export type GoogleReauthState = {
+  flow_id: Id;
+  state: "consent";
+  consent_url: string;
+  expires_at: EpochMs;
+} | {
+  flow_id: Id;
+  state: "done";
+  expires_at: EpochMs;
+} | {
+  flow_id: Id;
+  state: "failed";
+  code: Code;
+};
+
 /** Since 1.4.0. Save replaces the holdings (alert rules kept) and the Portfolio panel updates as usual; codes UNKNOWN_IMPORT, STEP_UP_REQUIRED, PRIVACY_MODE, PORTFOLIO_LOCKED. */
 export type PortfolioImportDecide = {
   import_id: Id;
@@ -674,6 +704,7 @@ export interface ServerPayloads {
   "request.result": RequestResult;
   "tts.audio": TtsAudio;
   "portfolio.preview": PortfolioPreview;
+  "google.reauth.state": GoogleReauthState;
 }
 
 /** Payload type of each client -> server message. */
@@ -695,4 +726,5 @@ export interface ClientPayloads {
   "portfolio.import": PortfolioImport;
   "portfolio.import.decide": PortfolioImportDecide;
   "portfolio.alert_rule": PortfolioAlertRule;
+  "google.reauth": GoogleReauth;
 }

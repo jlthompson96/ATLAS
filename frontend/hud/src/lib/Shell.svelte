@@ -8,6 +8,7 @@
   import Alerts from './ui/Alerts.svelte';
   import LiveRegions from './ui/LiveRegions.svelte';
   import Notices from './ui/Notices.svelte';
+  import ReauthDialog from './panels/ReauthDialog.svelte';
   import TopBar from './ui/TopBar.svelte';
 
   const { store, settings } = useHud();
@@ -67,6 +68,7 @@
 </div>
 
 <Notices />
+{#if store.reauth}<ReauthDialog />{/if}
 
 <style>
   .skip {

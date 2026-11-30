@@ -37,6 +37,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
 from atlas.core.control_client import ControlClient, ControlError
+from atlas.integrations.google.link import GoogleClient
 from atlas.integrations.market.portfolio.link import MarketClient
 from atlas.ui_server.config import UiConfig
 from atlas.ui_server.devices import (
@@ -407,6 +408,11 @@ class UiServer:
         if self.cfg.market_socket is None:
             return "NOT_AVAILABLE", "There's no portfolio service"
         return await MarketClient(self.cfg.market_socket).alert_rule(change)
+
+    async def google_reauth(self, op: str, **fields: Any) -> tuple[str | None, str | None, Json]:
+        if self.cfg.google_socket is None:
+            return "NOT_AVAILABLE", "Google isn't connected to this ATLAS", {}
+        return await GoogleClient(self.cfg.google_socket).call(op, **fields)
 
     async def _deliver_to_device(self, device_id: str, type_: str, payload: Json) -> None:
         for slot in list(self._slots.values()):

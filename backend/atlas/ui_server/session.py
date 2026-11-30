@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable, Mapping
@@ -30,6 +31,9 @@ Json = dict[str, Any]
 
 STEP_UP_TTL_MS: Final = 60_000
 MAX_TOKENS: Final = 8
+REAUTH_STARTS: Final = 5  # per device per 10 minutes (events.v1 1.8.0 GoogleReauth)
+REAUTH_WINDOW_S: Final = 600.0
+REAUTH_POLL_S: Final = 2.0  # a flow that can finish on its own (same machine): check its state this often
 INACTIVITY_S: Final = {"remote": 300.0, "kiosk": 600.0}  # PLAN.md section 4.6
 NO_ACTIVITY: Final = frozenset({"clock.ping", "sync.request"})
 
@@ -59,6 +63,10 @@ class Backend(Protocol):
         """One alert-rule change to atlas-market (market.sock, never core): (code, message); code None on success."""
         ...
 
+    async def google_reauth(self, op: str, **fields: Any) -> tuple[str | None, str | None, Json]:
+        """One google.sock call (services.md 1.8.0): (code, message, reply); code None on success."""
+        ...
+
     def device_can_talk(self, device_id: str) -> bool:
         """The device's current voice permission (read live, so ``voice DEVICE off`` applies at once)."""
         ...
@@ -68,6 +76,23 @@ class Backend(Protocol):
         ...
 
     def save_layouts(self) -> None: ...
+
+
+_CONSENT_URL: Final = re.compile(r"^https://accounts\.google\.com/o/oauth2/v2/auth\?")  # events.v1 GoogleReauthState
+_FLOW_ID: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
+
+
+def _consent_ok(consent: Json) -> bool:
+    url, flow_id, expires = consent.get("consent_url"), consent.get("flow_id"), consent.get("expires_at")
+    return (
+        isinstance(url, str)
+        and len(url) <= 2048
+        and _CONSENT_URL.match(url) is not None
+        and isinstance(flow_id, str)
+        and _FLOW_ID.fullmatch(flow_id) is not None
+        and isinstance(expires, int)
+        and not isinstance(expires, bool)
+    )
 
 
 class Session:
@@ -101,6 +126,8 @@ class Session:
         self.frames_sent = 0
         self.dropped = 0
         self._snapshot_version = -1
+        self._reauth_starts: list[float] = []
+        self._reauth_watch: asyncio.Task[None] | None = None
 
     # --- outgoing -------------------------------------------------------------------------------
 
@@ -376,6 +403,79 @@ class Session:
         code, message = await self._backend.portfolio_alert_rule(dict(p))
         await self._result(seq, code is None, code, message)
 
+    # --- Google reconnect (events.v1 1.8.0; contracts/README.md "Google sign-in from the HUD") -----------------
+
+    async def _on_google_reauth(self, seq: int, p: Json) -> None:
+        if not self.device.can_approve:
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't reconnect Google")
+            return
+        step = p["step"]
+        if step == "start":
+            now = self._mono()
+            self._reauth_starts = [t for t in self._reauth_starts if now - t < REAUTH_WINDOW_S]
+            if len(self._reauth_starts) >= REAUTH_STARTS:
+                await self._result(seq, False, "RATE_LIMITED", "Too many reconnects; try again in a few minutes")
+                return
+            self._reauth_starts.append(now)
+            code, message, reply = await self._backend.google_reauth("reauth.start")
+            consent = {k: reply.get(k) for k in ("flow_id", "consent_url", "expires_at")}
+            if code is None and not _consent_ok(consent):  # the HUD will open this URL: only Google's consent page
+                code, message = "NOT_AVAILABLE", "Google sign-in answered something unexpected"
+            if code is not None:
+                await self._result(seq, False, code, message)
+                return
+            await self._result(seq, True)
+            await self.emit("google.reauth.state", {**consent, "state": "consent"})  # this device only
+            self._watch_reauth(str(consent["flow_id"]) if reply.get("auto") is True else None)
+            return
+        if step == "finish":
+            token = p.get("step_up_token")
+            if not self._step_up_ok(token):
+                await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to reconnect Google")
+                return
+            await self._spend(str(token))  # single use, here and in atlas-core; never sent to atlas-google
+            # The pasted address carries a one-time code: straight to atlas-google, never core, never a log.
+            code, message, reply = await self._backend.google_reauth(
+                "reauth.finish", flow_id=p["flow_id"], redirect_url=p["redirect_url"]
+            )
+            await self._result(seq, code is None, code, message)
+            expires = reply.get("expires_at")
+            if code is None and isinstance(expires, int) and not isinstance(expires, bool):
+                self._watch_reauth(None)
+                await self.emit(
+                    "google.reauth.state", {"flow_id": p["flow_id"], "state": "done", "expires_at": expires}
+                )
+            return
+        self._watch_reauth(None)
+        code, message, _ = await self._backend.google_reauth("reauth.cancel", flow_id=p["flow_id"])
+        await self._result(seq, code is None, code, message)
+
+    def _watch_reauth(self, flow_id: str | None) -> None:
+        """Same machine only (``auto``): tell this device when the flow ends without a paste."""
+        if self._reauth_watch is not None:
+            self._reauth_watch.cancel()
+            self._reauth_watch = None
+        if flow_id is not None:
+            self._reauth_watch = asyncio.ensure_future(self._reauth_poll(flow_id))
+
+    async def _reauth_poll(self, flow_id: str) -> None:
+        while True:
+            await asyncio.sleep(REAUTH_POLL_S)
+            code, _, reply = await self._backend.google_reauth("reauth.status", flow_id=flow_id)
+            state = reply.get("state") if code is None else "failed"
+            if state == "consent":
+                continue
+            if state == "done" and isinstance(reply.get("expires_at"), int):
+                await self.emit(
+                    "google.reauth.state", {"flow_id": flow_id, "state": "done", "expires_at": reply["expires_at"]}
+                )
+            elif state == "failed":
+                failed = reply.get("code") if code is None else code
+                if failed != "UNKNOWN_FLOW":  # replaced or cancelled: nothing to tell
+                    await self.emit("google.reauth.state", {"flow_id": flow_id, "state": "failed", "code": str(failed)})
+            self._reauth_watch = None
+            return
+
     async def _on_action_decide(self, seq: int, p: Json) -> None:
         if not self.device.can_approve:
             await self._result(seq, False, "FORBIDDEN_DEVICE", "Approvals are disabled on this device")
@@ -431,6 +531,7 @@ class Session:
         await self._result(seq, out.ok, out.code, out.message)
 
     async def closed(self) -> None:
-        """The connection ended: a recording it held is dropped."""
+        """The connection ended: a recording it held is dropped; a reconnect watch stops (the flow runs out)."""
+        self._watch_reauth(None)
         if self._backend.voice is not None:
             await self._backend.voice.drop(self.device.device_id)

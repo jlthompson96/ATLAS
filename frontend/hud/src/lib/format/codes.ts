@@ -22,6 +22,10 @@ export const REQUEST_RESULT_MESSAGES: Readonly<Record<string, string>> = {
   UNKNOWN_IMPORT: 'That import has expired. Drop the file again.',
   RULE_INVALID: "That alert rule can't be saved.",
   UNKNOWN_RULE: 'That rule is already gone.',
+  REAUTH_INVALID: "That isn't the address Google sent you to. Copy it again from the tab that wouldn't load.",
+  UNKNOWN_FLOW: 'That reconnect has ended. Start again.',
+  GOOGLE_REFUSED: 'Google refused the sign-in. Start again.',
+  ACCOUNT_CHANGED: "That's a different Google account. Switching accounts is done in a terminal.",
   MOCK_SCENARIO_PLAYING: 'A mock scenario is playing. Run the mock with --scenario interactive to try this.'
 };
 

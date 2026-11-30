@@ -129,7 +129,7 @@ def test_peer_table_matches_services_md() -> None:
     publishers = ("atlas-panels", "atlas-market", "atlas-google", "atlas-discord")
     assert PEER_OPS["atlas-panels"] == {"ping", "panel.publish"}
     assert PEER_OPS["atlas-market"] == {"ping", "panel.publish", "portfolio.figures"}  # figures: core memory only
-    assert PEER_OPS["atlas-google"] == {"ping", "panel.publish", "items.publish"}  # the read grant only
+    assert PEER_OPS["atlas-google"] == {"ping", "panel.publish", "items.publish", "alert.publish"}  # read grant only
     assert PEER_OPS["atlas-discord"] == {"ping", "panel.publish", "items.publish"}  # reader bot only
     assert all(ops == {"ping"} for name, ops in PEER_OPS.items() if name not in ("atlas-ui", *publishers))
 

@@ -45,6 +45,7 @@ async def _serve(args: argparse.Namespace) -> int:
             core_socket=Path(args.core_socket) if args.core_socket else None,
             voice_socket=Path(args.voice_socket) if args.voice_socket else None,
             market_socket=Path(args.market_socket) if args.market_socket else None,
+            google_socket=Path(args.google_socket) if args.google_socket else None,
             hosts=tuple(args.host or ["127.0.0.1"]),
             extra_origins=tuple(args.origin or []),
         )
@@ -78,6 +79,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     serve.add_argument("--core-socket", default=None)
     serve.add_argument("--voice-socket", default=None, help="atlas-voice socket; omit for no voice")
     serve.add_argument("--market-socket", default=None, help="atlas-market socket; omit for no portfolio")
+    serve.add_argument("--google-socket", default=None, help="atlas-google socket; omit for no Google reconnect")
 
     pair = sub.add_parser("pair", help="print a one-time pairing code")
     pair.add_argument("--role", choices=["kiosk", "remote"], required=True)
