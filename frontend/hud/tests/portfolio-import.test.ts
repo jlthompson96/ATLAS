@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { HudStore, MAX_IMPORT_CHARS } from '../src/lib/state/hud.svelte';
 import type { PortfolioPreview } from '../src/lib/generated/events';
 import { FakeTransport, NOW, frame, snapshot } from './helpers';
+import { resultMessage } from '../src/lib/format/codes';
 
 const CSV = 'Account Number,Account Name,Symbol,Description,Quantity,Last Price\nX00000001,FAKE,EXMPL,EXAMPLE CORP,10,$100.00\n';
 
@@ -134,5 +135,14 @@ describe('the import dialog and the panel button', () => {
       remote.cleanup();
       kiosk.cleanup();
     }
+  });
+});
+
+describe('import errors say why', () => {
+  it("shows the server's reason for an unusable file", () => {
+    expect(resultMessage('IMPORT_INVALID', 'missing column(s): Last Price')).toBe(
+      "That file isn't a Fidelity positions export. (missing column(s): Last Price)"
+    );
+    expect(resultMessage('IMPORT_INVALID', undefined)).toBe("That file isn't a Fidelity positions export.");
   });
 });
