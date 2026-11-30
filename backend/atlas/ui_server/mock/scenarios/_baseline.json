@@ -136,6 +136,46 @@
         ],
         "alerts": [
           { "alert_id": "pa-1", "symbol": "NVDA", "message": "NVDA up more than 2% today" }
+        ],
+        "holdings": [
+          { "symbol": "VTI", "kind": "equity", "quantity": "210", "price": "290.574", "priced": "live", "value": "61020.50", "weight_pct": 33.1, "day_change": "308.64", "day_change_pct": 0.51, "cost_basis": "50400.00", "gain": "10620.50", "gain_pct": 21.07 },
+          { "symbol": "FXAIX", "kind": "fund", "quantity": "180.5", "price": "214.10", "priced": "export", "value": "38645.05", "weight_pct": 21.0, "day_change": "0.00", "day_change_pct": 0, "cost_basis": "30000.00", "gain": "8645.05", "gain_pct": 28.82 },
+          { "symbol": "NVDA", "kind": "equity", "quantity": "120", "price": "187.20", "priced": "live", "value": "22464.00", "weight_pct": 12.2, "day_change": "507.10", "day_change_pct": 2.31, "cost_basis": "9600.00", "gain": "12864.00", "gain_pct": 134.0 },
+          { "symbol": "MSFT", "kind": "equity", "quantity": "30", "price": "498.66", "priced": "live", "value": "14959.80", "weight_pct": 8.1, "day_change": "-70.65", "day_change_pct": -0.47, "cost_basis": "12000.00", "gain": "2959.80", "gain_pct": 24.67 },
+          { "symbol": "NEWCO", "kind": "equity", "quantity": "50", "price": "40", "priced": "cost", "value": "2000.00", "weight_pct": 1.1, "day_change": "0.00", "day_change_pct": 0, "cost_basis": "2000.00", "gain": "0.00", "gain_pct": 0 },
+          { "symbol": "CASH", "kind": "cash", "quantity": "45212.82", "price": "1", "priced": "export", "value": "45212.82", "weight_pct": 24.5, "day_change": "0.00", "day_change_pct": 0 }
+        ],
+        "history": [
+          { "date": "2026-10-05", "value": "172465.00", "cost_basis": "152424.77" },
+          { "date": "2026-10-06", "value": "172764.00", "cost_basis": "152424.77" },
+          { "date": "2026-10-07", "value": "173182.00", "cost_basis": "152424.77" },
+          { "date": "2026-10-08", "value": "173719.00", "cost_basis": "152424.77" },
+          { "date": "2026-10-09", "value": "174375.00", "cost_basis": "152424.77" },
+          { "date": "2026-10-12", "value": "175150.00", "cost_basis": "152424.77" },
+          { "date": "2026-10-13", "value": "176044.00", "cost_basis": "152424.77" },
+          { "date": "2026-10-14", "value": "177057.00", "cost_basis": "152424.77" },
+          { "date": "2026-10-15", "value": "178189.00", "cost_basis": "152424.77" },
+          { "date": "2026-10-16", "value": "176840.00", "cost_basis": "152424.77" },
+          { "date": "2026-10-19", "value": "175610.00", "cost_basis": "152424.77" },
+          { "date": "2026-10-20", "value": "174499.00", "cost_basis": "152424.77" },
+          { "date": "2026-10-21", "value": "173507.00", "cost_basis": "152424.77" },
+          { "date": "2026-10-22", "value": "172634.00", "cost_basis": "152424.77" },
+          { "date": "2026-10-23", "value": "171880.00", "cost_basis": "152424.77" },
+          { "date": "2026-10-26", "value": "171245.00", "cost_basis": "152424.77" },
+          { "date": "2026-10-27", "value": "170729.00", "cost_basis": "152424.77" },
+          { "date": "2026-10-28", "value": "170332.00", "cost_basis": "152424.77" },
+          { "date": "2026-10-29", "value": "170054.00", "cost_basis": "152424.77" },
+          { "date": "2026-10-30", "value": "169895.00", "cost_basis": "152424.77" },
+          { "date": "2026-11-02", "value": "169855.00", "cost_basis": "152424.77" },
+          { "date": "2026-11-03", "value": "169934.00", "cost_basis": "152424.77" },
+          { "date": "2026-11-04", "value": "170132.00", "cost_basis": "152424.77" },
+          { "date": "2026-11-05", "value": "170449.00", "cost_basis": "152424.77" },
+          { "date": "2026-11-06", "value": "170885.00", "cost_basis": "152424.77" },
+          { "date": "2026-11-09", "value": "171440.00", "cost_basis": "152424.77" },
+          { "date": "2026-11-10", "value": "172114.00", "cost_basis": "152424.77" },
+          { "date": "2026-11-11", "value": "172907.00", "cost_basis": "152424.77" },
+          { "date": "2026-11-12", "value": "173819.00", "cost_basis": "152424.77" },
+          { "date": "2026-11-13", "value": "174850.00", "cost_basis": "152424.77" }
         ]
       }
     }

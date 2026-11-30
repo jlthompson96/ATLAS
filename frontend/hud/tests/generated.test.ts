@@ -29,7 +29,12 @@ describe('generated event types', () => {
   });
 
   it('list the sensitive fields from the schema (never logged)', () => {
-    expect([...SENSITIVE_KEYS].sort()).toEqual(['passphrase', 'pcm', 'pin', 'step_up_token', 'text', 'token']);
+    expect([...SENSITIVE_KEYS].sort()).toEqual(['csv', 'passphrase', 'pcm', 'pin', 'step_up_token', 'text', 'token']);
+  });
+
+  it('keeps an imported CSV out of the console log (events.v1 1.4.0)', () => {
+    const frame = { v: 1, type: 'portfolio.import', seq: 4, ts: 1, payload: { csv: 'X00000001,EXMPL,10' } };
+    expect(JSON.stringify(redactForLog(frame))).not.toContain('X00000001');
   });
 
   it('keeps what the user typed out of the console log (events.v1 1.2.0)', () => {

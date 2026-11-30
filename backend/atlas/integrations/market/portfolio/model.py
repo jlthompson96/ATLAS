@@ -9,9 +9,13 @@ Document, version 1 (inside the vault only)::
     {"v": 1, "export_date": "YYYY-MM-DD", "imported_at": <ms>,
      "accounts": [{"number": "...", "name": "...",
                    "positions": [{"symbol": "NVDA", "description": "...", "kind": "equity|fund|cash",
-                                  "quantity": "<dec>", "price": "<dec>", "cost_basis": "<dec>"|null}]}],
+                                  "quantity": "<dec>", "price": "<dec>", "cost_basis": "<dec>"|null,
+                                  "price_from": "cost" (optional; absent: the export's price)}]}],
      "alerts": {"move_pct": "<dec>"|null, "rules": [{"id": "r1", "symbol": "SPY", "kind": "move|above|below",
                                                      "value": "<dec>"}]}}
+
+``history`` (optional): ``[{"date": "YYYY-MM-DD", "value": "<dec>", "cost_basis": "<dec>"|null}]``, one point per
+trading day's close, oldest first (events.v1 1.6.0). Amounts over time: encrypted with everything else (D21).
 
 ``alerts`` is optional (a document without it gets the default: every holding, ±5% in a day). The rules live in
 here because they say what you hold and what you watch (``atlas.integrations.market.portfolio.alerts``).
@@ -38,6 +42,7 @@ MAX_PRICE: Final = Decimal(10) ** 9
 MAX_MONEY: Final = Decimal(10) ** 15
 SIGNED_PCT: Final = (-1000.0, 100000.0)  # events.v1 SignedPct
 Kind = Literal["equity", "fund", "cash"]
+PriceFrom = Literal["export", "cost"]
 
 
 def bounded(value: Decimal, limit: Decimal, what: str, *, allow_zero: bool = False) -> Decimal:
@@ -61,8 +66,9 @@ class Position:
     description: str
     kind: Kind
     quantity: Decimal
-    price: Decimal  # the export's last price (NAV for funds, 1 for cash)
+    price: Decimal  # the export's last price (NAV for funds, 1 for cash), or the average cost (``price_from``)
     cost_basis: Decimal | None
+    price_from: PriceFrom = "export"  # "cost": a simple holdings list has no price, only your average cost
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "quantity", bounded(self.quantity, MAX_QUANTITY, "quantity"))
@@ -79,7 +85,7 @@ class Position:
             "quantity": str(self.quantity),
             "price": str(self.price),
             "cost_basis": None if self.cost_basis is None else str(self.cost_basis),
-        }
+        } | ({"price_from": "cost"} if self.price_from == "cost" else {})
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> Position:
@@ -87,6 +93,9 @@ class Position:
         if kind not in ("equity", "fund", "cash"):
             raise ValueError("bad position kind")
         basis = d.get("cost_basis")
+        price_from = d.get("price_from", "export")
+        if price_from not in ("export", "cost"):
+            raise ValueError("bad price_from")
         return cls(
             str(d["symbol"]),
             str(d.get("description", "")),
@@ -94,6 +103,7 @@ class Position:
             Decimal(d["quantity"]),
             Decimal(d["price"]),
             None if basis is None else Decimal(basis),
+            price_from,
         )
 
 
@@ -187,12 +197,50 @@ class AlertRules:
         return tuple(sorted({r.symbol for r in self.rules}))
 
 
+DATE_RE: Final = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+MAX_HISTORY: Final = 5000  # about 20 years of trading days
+HISTORY_SHOWN: Final = 400  # events.v1 PortfolioData.history maxItems
+
+
+@dataclass(frozen=True)
+class HistoryPoint:
+    date: str
+    value: Decimal
+    cost_basis: Decimal | None = None
+
+    def __post_init__(self) -> None:
+        if not DATE_RE.fullmatch(self.date):
+            raise ValueError("bad history date")
+        object.__setattr__(self, "value", bounded(self.value, MAX_MONEY, "history value", allow_zero=True))
+        if self.cost_basis is not None:
+            basis = bounded(self.cost_basis, MAX_MONEY, "history cost basis", allow_zero=True)
+            object.__setattr__(self, "cost_basis", basis)
+
+    def to_json(self) -> dict[str, Any]:
+        return {"date": self.date, "value": money(self.value)} | (
+            {} if self.cost_basis is None else {"cost_basis": money(self.cost_basis)}
+        )
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> HistoryPoint:
+        basis = d.get("cost_basis")
+        return cls(str(d["date"]), Decimal(d["value"]), None if basis is None else Decimal(basis))
+
+
 @dataclass(frozen=True)
 class Portfolio:
     accounts: tuple[Account, ...] = ()
     export_date: str | None = None
     imported_at: int | None = None
     alerts: AlertRules = AlertRules()
+    history: tuple[HistoryPoint, ...] = ()
+
+    def __post_init__(self) -> None:
+        if len(self.history) > MAX_HISTORY:
+            object.__setattr__(self, "history", self.history[-MAX_HISTORY:])
+        dates = [p.date for p in self.history]
+        if dates != sorted(set(dates)):
+            raise ValueError("history dates out of order or repeated")
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -201,6 +249,7 @@ class Portfolio:
             "imported_at": self.imported_at,
             "accounts": [a.to_json() for a in self.accounts],
             "alerts": self.alerts.to_json(),
+            "history": [p.to_json() for p in self.history],
         }
 
     @classmethod
@@ -212,6 +261,7 @@ class Portfolio:
             d.get("export_date"),
             d.get("imported_at"),
             AlertRules.from_json(d.get("alerts")),
+            tuple(HistoryPoint.from_json(p) for p in d.get("history", [])),
         )
 
     @property
@@ -295,7 +345,64 @@ def valuation(portfolio: Portfolio, quotes: Mapping[str, RawQuote], now_ms: int)
         data["total_gain_pct"] = pct(gain_total, basis_total)
     if has_funds and portfolio.export_date:
         data["nav_as_of"] = portfolio.export_date
+    data["holdings"] = holdings(portfolio, quotes, total)
+    if portfolio.history:
+        data["history"] = [p.to_json() for p in portfolio.history[-HISTORY_SHOWN:]]
     return data
+
+
+MAX_HOLDING_ROWS: Final = 100  # events.v1 PortfolioData.holdings maxItems
+EIGHT: Final = Decimal("0.00000001")
+
+
+def plain(value: Decimal) -> str:
+    """events.v1 ``Decimal`` for quantities and prices: up to 8 places, no exponent, no trailing zeros."""
+    return format(value.quantize(EIGHT).normalize(), "f")
+
+
+def holdings(portfolio: Portfolio, quotes: Mapping[str, RawQuote], total: Decimal) -> list[dict[str, Any]]:
+    """events.v1 ``PortfolioData.holdings``: one row per symbol across accounts, largest value first. Never sent to
+    the kiosk (atlas-ui removes it) nor in privacy mode (the redacted shape has no holdings)."""
+    rows: dict[str, dict[str, Any]] = {}
+    for account in portfolio.accounts:
+        for p in account.positions:
+            key = "CASH" if p.kind == "cash" else p.symbol
+            if not SYMBOL_RE.fullmatch(key):
+                continue
+            price, prev, live = _price(p, quotes)
+            r = rows.setdefault(
+                key,
+                {"kind": p.kind, "qty": Decimal(0), "price": price, "value": Decimal(0), "change": Decimal(0),
+                 "basis": Decimal(0), "has_basis": p.kind != "cash", "priced": "export"},
+            )  # fmt: skip
+            r["qty"] += p.quantity
+            r["value"] += p.quantity * price
+            r["change"] += p.quantity * (price - prev)
+            r["has_basis"] = r["has_basis"] and p.cost_basis is not None
+            r["basis"] += p.cost_basis or Decimal(0)
+            if live:
+                r["priced"], r["price"] = "live", price
+            elif r["priced"] != "live" and p.price_from == "cost":
+                r["priced"] = "cost"
+    out = []
+    for sym, r in sorted(rows.items(), key=lambda kv: (-kv[1]["value"], kv[0]))[:MAX_HOLDING_ROWS]:
+        row: dict[str, Any] = {
+            "symbol": sym,
+            "kind": r["kind"],
+            "quantity": plain(r["qty"]),
+            "price": plain(r["price"]),
+            "priced": r["priced"],
+            "value": money(r["value"]),
+            "weight_pct": pct(r["value"], total, (0.0, 100.0)),
+            "day_change": money(r["change"]),
+            "day_change_pct": pct(r["change"], r["value"] - r["change"]),
+        }
+        if r["has_basis"]:
+            row["cost_basis"] = money(r["basis"])
+            row["gain"] = money(r["value"] - r["basis"])
+            row["gain_pct"] = pct(r["value"] - r["basis"], r["basis"])
+        out.append(row)
+    return out
 
 
 def _movers(lines: dict[str, _Line], total: Decimal) -> list[dict[str, Any]]:

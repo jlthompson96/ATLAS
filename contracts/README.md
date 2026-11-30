@@ -58,6 +58,12 @@ Producers validate strictly against the schema, which is closed (`additionalProp
   - One recording at a time across all devices. `ptt.start` while another device records or while ATLAS is thinking: `BUSY`. While ATLAS is speaking it is allowed and interrupts the speech (barge-in). A device with `can_talk: false`: `FORBIDDEN_DEVICE`.
   - atlas-ui limits a recording to 30 s of audio, arriving no faster than 1.5 × real time plus 1 s of slack; over either: `RATE_LIMITED`, recording dropped.
   - `tts.audio` goes only to the device that spoke, never while it is in privacy mode. `audio.level` (`stream: "tts"`) carries the same `t_play` clock to every device.
+- **Portfolio import from the HUD (since events.v1 1.4.0, PLAN §2.16).**
+  - `portfolio.import.csv` is the raw export: sensitive, never logged, never written to disk, and it goes from atlas-ui to atlas-market (`market.sock`) only, never through atlas-core.
+  - Allowed from a device with `can_unlock_portfolio`, not in privacy mode (`PRIVACY_MODE`), while the portfolio is unlocked (`PORTFOLIO_LOCKED`); at most 10 in 10 minutes (`RATE_LIMITED`). An unusable file: `IMPORT_INVALID`, whose `message` names columns, never values.
+  - `portfolio.preview` goes only to the device that sent the CSV, never while it is in privacy mode, and is not part of `sync.snapshot`. One pending import at a time; a new one replaces it; it expires after 10 minutes.
+  - `portfolio.import.decide` `save` needs a step-up token (`STEP_UP_REQUIRED`); `discard` doesn't. An unknown or expired `import_id`: `UNKNOWN_IMPORT`.
+- **Portfolio holdings and history (since events.v1 1.5.0 and 1.6.0).** `PortfolioData.holdings` (every position, with quantities) and `PortfolioData.history` (value at each close) are never sent to a `kiosk` device: atlas-ui removes it from that device's snapshot and `panel.update` frames, in privacy mode or not. Privacy mode drops it for every device (redacted shape).
   - Voice can never approve (unchanged).
 - **Money** is a decimal string, never a JSON number.
 - **Decoy tickers** (D22) never appear in `panel.update`.
@@ -81,7 +87,7 @@ Producers validate strictly against the schema, which is closed (`additionalProp
 | `state.changed` (`error`) | `WAKE_FAILED`, `LLM_AUTH_FAILED`, `LLM_ERROR`, `STT_FAILED`, `TTS_FAILED`, `TIMEOUT` |
 | `state.changed` (`llm_unreachable`) | `CORE_UNREACHABLE`, `LINK_DOWN`, `SIGNED_OUT`, `WAKE_FAILED` (closed enum in the schema) |
 | `alert` | `WAKE_FAILED`, `CORE_UNREACHABLE`, `CORE_RECOVERED`, `LLM_AUTH_FAILED`, `HOST_DEGRADED`, `HOST_BUSY`, `VOICE_UNAVAILABLE`, `PI_THERMAL`, `WRITE_BUDGET_EXCEEDED`, `GOOGLE_REAUTH_DUE`, `MARKET_STALE`, `EGRESS_DOWN`, `AUDIT_CHAIN_BROKEN`, `PORTFOLIO_LOCKED`, `TASK_KILLED`, `KILLSWITCH`, `UNEXPECTED_WAKE`, `RESEARCH_NOT_RUN` |
-| `request.result` | `INVALID_JSON`, `INVALID_MESSAGE`, `SEQ_NOT_INCREASING`, `BAD_PIN`, `BAD_PASSPHRASE`, `RATE_LIMITED`, `STEP_UP_REQUIRED`, `FORBIDDEN_DEVICE`, `UNKNOWN_ACTION`, `UNKNOWN_TASK`, `HASH_MISMATCH`, `EXPIRED`, `BUSY`, `NOT_LISTENING`, `VOICE_UNAVAILABLE`, `STT_FAILED`, `NOT_HEARD`; mock only: `MOCK_SCENARIO_PLAYING` |
+| `request.result` | `INVALID_JSON`, `INVALID_MESSAGE`, `SEQ_NOT_INCREASING`, `BAD_PIN`, `BAD_PASSPHRASE`, `RATE_LIMITED`, `STEP_UP_REQUIRED`, `FORBIDDEN_DEVICE`, `UNKNOWN_ACTION`, `UNKNOWN_TASK`, `HASH_MISMATCH`, `EXPIRED`, `BUSY`, `NOT_LISTENING`, `VOICE_UNAVAILABLE`, `STT_FAILED`, `NOT_HEARD`, `NOT_AVAILABLE`, `PORTFOLIO_LOCKED`, `PRIVACY_MODE`, `IMPORT_INVALID`, `UNKNOWN_IMPORT`; mock only: `MOCK_SCENARIO_PLAYING` |
 | `action.resolved` | `EXECUTOR_REJECTED`, `SEND_FAILED`, `GRANT_EXPIRED` |
 | hostd `Error` | `FORBIDDEN_SOURCE`, `INVALID_BODY`, `BODY_TOO_LARGE`, `INVALID_LEASE_ID`, `LEASE_LIMIT`, `NVML_UNAVAILABLE`, `NOT_FOUND`, `METHOD_NOT_ALLOWED`, `INTERNAL_ERROR` |
 

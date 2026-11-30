@@ -1,8 +1,12 @@
 <script lang="ts">
   import Panel from '../ui/Panel.svelte';
+  import ImportDialog from './ImportDialog.svelte';
+  import Sparkline from '../ui/Sparkline.svelte';
+  import HoldingsDialog from './HoldingsDialog.svelte';
   import { useHud } from '../ctx';
   import { decimalSign, formatClock, formatDecimal, formatPct, safeText, trendGlyph } from '../format/text';
   import { portfolioUnlocked, typed, type PortfolioPanel } from './data';
+  import { MAX_IMPORT_FILE_BYTES } from '../state/hud.svelte';
 
   let { collapsible = false }: { collapsible?: boolean } = $props();
   const { store } = useHud();
@@ -22,6 +26,45 @@
     passphrase = ''; // never kept around after sending
     if (!r.ok) error = r.message;
   }
+
+  // --- CSV import (events.v1 1.4.0): the file is read here and sent over the WebSocket; never stored. ---
+  let showAll = $state(false);
+  let importing = $state(false);
+  let importError = $state('');
+  let dragging = $state(false);
+  let picker = $state<HTMLInputElement | null>(null);
+  const canImport = $derived(!!p && !p.redacted && !p.data.locked && store.canUnlock && !store.privacy.on);
+
+  async function importFile(file: File | undefined): Promise<void> {
+    if (!file || importing || !canImport) return;
+    importError = '';
+    if (file.size > MAX_IMPORT_FILE_BYTES) {
+      importError = 'That file is too large for a positions export.'; // never read into memory
+      return;
+    }
+    importing = true;
+    try {
+      const r = await store.importPortfolio(await file.text());
+      if (!r.ok) importError = r.message;
+    } catch {
+      importError = "That file couldn't be read.";
+    } finally {
+      importing = false;
+      if (picker) picker.value = ''; // the same file can be picked again
+    }
+  }
+
+  function onDrop(e: DragEvent): void {
+    e.preventDefault();
+    dragging = false;
+    void importFile(e.dataTransfer?.files[0]);
+  }
+
+  function onDragOver(e: DragEvent): void {
+    if (!canImport) return;
+    e.preventDefault();
+    dragging = true;
+  }
 </script>
 
 <Panel
@@ -36,9 +79,16 @@
   collapsed={collapsible}
 >
   {#if !p}
-    <p class="empty">No portfolio data.</p>
+    <p class="empty">No portfolio yet.</p>
+    {#if store.canUnlock}
+      <p class="sub">
+        Create it once in your terminal (that's where you choose its passphrase):
+        <code>python -m atlas.integrations.market.portfolio init</code>. Then unlock it here and drop in your Fidelity
+        positions CSV.
+      </p>
+    {/if}
   {:else if p.data.locked}
-    <p class="empty">Locked until you enter the passphrase. Market data keeps updating.</p>
+    <p class="empty">Locked until you enter the passphrase. Market data keeps updating. Unlock to import a CSV.</p>
     {#if store.canUnlock && !p.redacted}
       <form onsubmit={unlock} class="unlock">
         <label class="sub" for="pf-pass">Portfolio passphrase</label>
@@ -58,7 +108,12 @@
   {:else if portfolioUnlocked(p.data)}
     {@const d = p.data}
     {@const ds = decimalSign(d.day_change)}
-    <p class="value mono"><span class="sub">USD</span> {formatDecimal(d.total_value)}</p>
+    <div class="valrow">
+      <p class="value mono"><span class="sub">USD</span> {formatDecimal(d.total_value)}</p>
+      {#if d.history?.length}
+        <Sparkline values={[...d.history.slice(-30).map((h) => Number(h.value)), Number(d.total_value)]} label="Value, last 30 closes and now" width={96} height={26} />
+      {/if}
+    </div>
     <p class="mono day" class:pos={ds > 0} class:neg={ds < 0}>
       <span aria-hidden="true">{trendGlyph(ds)}</span>
       {ds > 0 ? '+' : ''}{formatDecimal(d.day_change)} ({formatPct(d.day_change_pct)}) today
@@ -70,18 +125,39 @@
       </p>
     {/if}
     <p class="sub">As of {formatClock(d.as_of)}{d.nav_as_of ? ` · fund NAV as of ${d.nav_as_of}` : ''}</p>
+    {#if d.holdings?.length}
+      {@const waiting = d.holdings.filter((h) => h.kind === 'equity' && h.priced !== 'live').length}
+      {#if waiting}<p class="sub warn">{waiting} not priced live yet: gain and day change update at the next market round.</p>{/if}
+      <button class="btn" type="button" onclick={() => (showAll = true)}>View all {d.holdings.length} holdings</button>
+    {/if}
     {#if d.top_movers.length}
       <h3 class="sub">Top movers</h3>
       <ul class="list">
         {#each d.top_movers as m (m.symbol)}
           {@const s = m.change_pct > 0 ? 1 : m.change_pct < 0 ? -1 : 0}
+          {@const shares = d.holdings?.find((h) => h.symbol === m.symbol)?.quantity}
           <li class="row">
             <span class="mono">{m.symbol}</span>
-            <span class="sub mono">{m.weight_pct !== undefined ? `${m.weight_pct.toFixed(1)}%` : ''}{m.value ? ` · ${formatDecimal(m.value)}` : ''}</span>
+            <span class="sub mono"
+              >{m.weight_pct !== undefined ? `${m.weight_pct.toFixed(1)}%` : ''}{shares !== undefined
+                ? ` · ${formatDecimal(shares, 0)} sh`
+                : m.value
+                  ? ` · ${formatDecimal(m.value)}`
+                  : ''}</span
+            >
             <span class="mono" class:pos={s > 0} class:neg={s < 0}><span aria-hidden="true">{trendGlyph(s)}</span> {formatPct(m.change_pct)}</span>
           </li>
         {/each}
       </ul>
+    {/if}
+    {#if canImport}
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="drop" class:dragging ondragover={onDragOver} ondragleave={() => (dragging = false)} ondrop={onDrop}>
+        <button class="btn" type="button" disabled={importing} onclick={() => picker?.click()}>{importing ? 'Reading…' : 'Import CSV…'}</button>
+        <span class="sub">or drop a Fidelity Positions export here</span>
+        <input bind:this={picker} class="hidden" type="file" accept=".csv,text/csv" tabindex="-1" aria-label="Fidelity positions CSV file" onchange={(e) => importFile(e.currentTarget.files?.[0])} />
+      </div>
+      {#if importError}<p class="err" role="alert">{importError}</p>{/if}
     {/if}
     {#if d.alerts?.length}
       <ul class="list alerts" aria-label="Portfolio alerts">
@@ -92,6 +168,14 @@
     {/if}
   {/if}
 </Panel>
+
+{#if showAll && p && !p.redacted && portfolioUnlocked(p.data) && p.data.holdings?.length}
+  <HoldingsDialog data={p.data} onclose={() => (showAll = false)} />
+{/if}
+
+{#if store.importPreview && canImport}
+  <ImportDialog preview={store.importPreview} />
+{/if}
 
 <style>
   .unlock {
@@ -124,5 +208,30 @@
   .alerts {
     margin-top: 6px;
     font-size: 0.82rem;
+  }
+  .drop {
+    margin-top: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 6px;
+    border: 1px dashed var(--line-dim);
+    border-radius: 4px;
+  }
+  .drop.dragging {
+    border-color: var(--accent);
+  }
+  .hidden {
+    display: none;
+  }
+  .warn {
+    color: var(--warn);
+  }
+  .valrow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
   }
 </style>

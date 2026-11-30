@@ -197,14 +197,18 @@ def main(argv: list[str] | None = None) -> int:
                 print("Dry run: nothing written.")
                 return 0
             old = _unlock(vault)
-            imported = dataclasses.replace(result.portfolio, alerts=old.alerts)  # a re-import keeps your rules
+            # A re-import keeps your alert rules and value history.
+            imported = dataclasses.replace(result.portfolio, alerts=old.alerts, history=old.history)
             diff = changes(old, imported)
             print("\n".join(diff) if diff else "No changes in quantities.")
             if input("Save this as your portfolio? [y/N] ").strip().lower() != "y":
                 print("Nothing changed.")
                 return 1
+            try:  # the request set first (D22): never a saved holding that isn't requested (review of the HUD import)
+                new = requestset.add_extra(args.dir, imported.priced_symbols)
+            except requestset.RequestSetError as exc:
+                raise SystemExit(f"Nothing changed: the market request set refused the new symbols ({exc}).") from None
             vault.save(imported.to_json())
-            new = requestset.add_extra(args.dir, imported.priced_symbols)
             print(f"Saved. {new} new symbol(s) added to the market request set.")
             _show(imported)
             return 0

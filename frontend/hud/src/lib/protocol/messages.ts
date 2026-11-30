@@ -45,7 +45,8 @@ const SHAPES: Record<ServerType, Shape> = {
   },
   'stepup.granted': { token: 'string', expires_at: 'number' },
   'request.result': { ref_seq: 'number', ok: 'boolean' },
-  'tts.audio': { utterance_id: 'string', chunk: 'number', t_play: 'number', sample_rate: 'number', pcm: 'string', final: 'boolean' }
+  'tts.audio': { utterance_id: 'string', chunk: 'number', t_play: 'number', sample_rate: 'number', pcm: 'string', final: 'boolean' },
+  'portfolio.preview': { import_id: 'string', expires_at: 'number', changes: 'array', skipped: 'array', unchanged: 'number' }
 };
 
 function isRecord(v: unknown): v is Record<string, unknown> {

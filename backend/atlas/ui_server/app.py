@@ -393,6 +393,16 @@ class UiServer:
             return "NOT_AVAILABLE"
         return await MarketClient(self.cfg.market_socket).unlock(passphrase)
 
+    async def portfolio_import_preview(self, csv_text: str) -> tuple[str | None, str | None, Json | None]:
+        if self.cfg.market_socket is None:
+            return "NOT_AVAILABLE", "There's no portfolio service", None
+        return await MarketClient(self.cfg.market_socket).import_preview(csv_text)
+
+    async def portfolio_import_decide(self, import_id: str, decision: str) -> tuple[str | None, str | None]:
+        if self.cfg.market_socket is None:
+            return "NOT_AVAILABLE", "There's no portfolio service"
+        return await MarketClient(self.cfg.market_socket).import_decide(import_id, decision)
+
     async def _deliver_to_device(self, device_id: str, type_: str, payload: Json) -> None:
         for slot in list(self._slots.values()):
             if slot.session.device.device_id == device_id:

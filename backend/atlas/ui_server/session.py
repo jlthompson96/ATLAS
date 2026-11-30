@@ -47,6 +47,14 @@ class Backend(Protocol):
         """Hand the passphrase to atlas-market (market.sock). None on success, else the contract code."""
         ...
 
+    async def portfolio_import_preview(self, csv_text: str) -> tuple[str | None, str | None, Json | None]:
+        """The CSV text to atlas-market (market.sock, never core): (code, message, events.v1 PortfolioPreview)."""
+        ...
+
+    async def portfolio_import_decide(self, import_id: str, decision: str) -> tuple[str | None, str | None]:
+        """``save`` or ``discard`` a pending import: (code, message); code None on success."""
+        ...
+
     def device_can_talk(self, device_id: str) -> bool:
         """The device's current voice permission (read live, so ``voice DEVICE off`` applies at once)."""
         ...
@@ -105,6 +113,8 @@ class Session:
     async def _emit_locked(self, type_: str, payload: Json) -> None:
         if type_ == "privacy.mode":
             self.privacy = payload
+        if type_ == "panel.update":
+            payload = dict(privacy.for_role(payload, self.device.role))
         try:
             out = privacy.filter_outgoing(type_, payload, self.privacy["on"], self._wall())
         except (ValueError, KeyError) as exc:
@@ -167,7 +177,9 @@ class Session:
             "state": m.state,
             "host": m.host,
             "privacy": self.privacy,
-            "panels": [privacy.redact_panel(p, now) if on else p for p in m.panels.values()][:8],
+            "panels": [
+                privacy.redact_panel(p, now) if on else privacy.for_role(p, self.device.role) for p in m.panels.values()
+            ][:8],
             "actions": [privacy.redact_action(a) if on else a for a in m.actions.values()][:50],
             "tasks": [privacy.redact_task(t) if on else t for t in list(m.tasks.values())[-50:]],
             "alerts": m.alerts,
@@ -205,7 +217,11 @@ class Session:
                 len(raw),
                 len(errors),
             )
-            await self._result(seq if isinstance(seq, int) else -1, False, "INVALID_MESSAGE", errors[0][:200])
+            # Shapes, never the schema's message: it quotes the offending value (an oversized CSV, passphrase, text).
+            shapes = self.contract.shapes("client", frame)
+            await self._result(
+                seq if isinstance(seq, int) else -1, False, "INVALID_MESSAGE", (shapes or ["invalid"])[0][:200]
+            )
             return
         if seq <= self._client_seq:
             await self._result(seq, False, "SEQ_NOT_INCREASING")
@@ -280,10 +296,18 @@ class Session:
     def _step_up_ok(self, token: str | None) -> bool:
         return token is not None and self._tokens.get(token, 0) > self._wall()
 
+    async def _spend(self, token: str) -> None:
+        """One PIN entry, one action: forget the token here and in atlas-core (which would still accept it for an
+        approval). Best effort in core: if it is unreachable, the token expires there within 60 s anyway."""
+        self._tokens.pop(token, None)
+        await self._backend.core_call("stepup.consume", token=token)
+
     async def _on_privacy_set(self, seq: int, p: Json) -> None:
         if not p["on"] and self.device.role == "remote" and not self._step_up_ok(p.get("step_up_token")):
             await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to leave privacy mode")
             return
+        if not p["on"] and p.get("step_up_token"):
+            await self._spend(str(p["step_up_token"]))
         await self._result(seq, True)
         await self.emit("privacy.mode", {"on": p["on"], "reason": "user"})
 
@@ -302,6 +326,40 @@ class Session:
         else:
             await self._result(seq, False, code if code == "BAD_PASSPHRASE" else "NOT_AVAILABLE")
 
+    # --- portfolio import from the HUD (events.v1 1.4.0; contracts/README.md "Portfolio import") -------------
+
+    async def _import_allowed(self, seq: int, *, discard: bool = False) -> bool:
+        if not self.device.can_unlock_portfolio:
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't change the portfolio")
+            return False
+        if self.privacy["on"] and not discard:  # discarding only reduces exposure
+            await self._result(seq, False, "PRIVACY_MODE", "Leave privacy mode to import")
+            return False
+        return True
+
+    async def _on_portfolio_import(self, seq: int, p: Json) -> None:
+        if not await self._import_allowed(seq):
+            return
+        # The CSV goes straight to atlas-market and nowhere else (never core, never a log, never disk; §2.16).
+        code, message, preview = await self._backend.portfolio_import_preview(p["csv"])
+        if code is not None or preview is None:
+            await self._result(seq, False, code or "NOT_AVAILABLE", message)
+            return
+        await self._result(seq, True)
+        await self.emit("portfolio.preview", preview)  # this device only; the privacy filter withholds it too
+
+    async def _on_portfolio_import_decide(self, seq: int, p: Json) -> None:
+        if not await self._import_allowed(seq, discard=p["decision"] == "discard"):
+            return
+        if p["decision"] == "save":
+            token = p.get("step_up_token")
+            if not self._step_up_ok(token):
+                await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to save the import")
+                return
+            await self._spend(str(token))  # single use, here and in atlas-core
+        code, message = await self._backend.portfolio_import_decide(p["import_id"], p["decision"])
+        await self._result(seq, code is None, code, message)
+
     async def _on_action_decide(self, seq: int, p: Json) -> None:
         if not self.device.can_approve:
             await self._result(seq, False, "FORBIDDEN_DEVICE", "Approvals are disabled on this device")
@@ -315,6 +373,7 @@ class Session:
             payload_sha256=p["payload_sha256"],
             step_up_token=p["step_up_token"],
         )
+        self._tokens.pop(p["step_up_token"], None)  # core consumed it; it can't save an import either
 
     async def _on_task_kill(self, seq: int, p: Json) -> None:
         await self._forward(seq, "task.kill", task_id=p["task_id"])

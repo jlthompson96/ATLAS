@@ -15,6 +15,8 @@ Operations for atlas-ui::
     text.input       {text, device_id}
     action.decide    {device_id, action_id, decision, payload_sha256, step_up_token}
     stepup.register  {device_id, token, expires_at, action_id?}   (the PIN was verified by atlas-ui)
+    stepup.consume   {token}                                      (atlas-ui used it for something else, e.g. a
+                                                                   portfolio import save: one PIN, one action)
     device.announce  {device_id, role}                            (a paired device connected)
     task.kill        {task_id}
     killswitch.all
@@ -92,6 +94,7 @@ UI_OPS: Final = frozenset(
         "text.input",
         "action.decide",
         "stepup.register",
+        "stepup.consume",
         "device.announce",
         "task.kill",
         "killswitch.all",
@@ -486,6 +489,13 @@ class ControlServer:
         known = self._devices.get(device_id)
         if known is None or known.role != role:
             self._devices.add(device_id, role)
+        return {"ok": True}
+
+    async def _op_stepup_consume(self, req: Json) -> Json:
+        token = req.get("token")
+        if not isinstance(token, str) or not 16 <= len(token) <= 128:
+            raise _Refuse("INVALID_MESSAGE")
+        self._stepups.consume(token)
         return {"ok": True}
 
     async def _op_stepup_register(self, req: Json) -> Json:

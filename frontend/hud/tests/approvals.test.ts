@@ -38,7 +38,8 @@ describe('payload hash verification', () => {
 describe('request.result catalogue', () => {
   const codes = [
     'INVALID_JSON', 'INVALID_MESSAGE', 'SEQ_NOT_INCREASING', 'BAD_PIN', 'BAD_PASSPHRASE', 'RATE_LIMITED', 'STEP_UP_REQUIRED',
-    'FORBIDDEN_DEVICE', 'UNKNOWN_ACTION', 'UNKNOWN_TASK', 'HASH_MISMATCH', 'EXPIRED', 'BUSY', 'NOT_LISTENING', 'MOCK_SCENARIO_PLAYING'
+    'FORBIDDEN_DEVICE', 'UNKNOWN_ACTION', 'UNKNOWN_TASK', 'HASH_MISMATCH', 'EXPIRED', 'BUSY', 'NOT_LISTENING', 'MOCK_SCENARIO_PLAYING',
+    'NOT_AVAILABLE', 'PORTFOLIO_LOCKED', 'PRIVACY_MODE', 'IMPORT_INVALID', 'UNKNOWN_IMPORT'
   ];
 
   it.each(codes)('has a readable message for %s', (code) => {

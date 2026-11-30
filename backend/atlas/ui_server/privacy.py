@@ -13,7 +13,23 @@ from typing import Any
 Json = dict[str, Any]
 
 #: Server frame types withheld entirely while privacy mode is on.
-WITHHELD_TYPES = frozenset({"transcript.partial", "transcript.final", "assistant.delta", "tts.audio"})
+WITHHELD_TYPES = frozenset(
+    {"transcript.partial", "transcript.final", "assistant.delta", "tts.audio", "portfolio.preview"}
+)
+
+
+#: Portfolio fields a kiosk never receives.
+KIOSK_HIDDEN = frozenset({"holdings", "history"})
+
+
+def for_role(update: Mapping[str, Any], role: str) -> Mapping[str, Any]:
+    """A panel as a device of ``role`` may see it outside privacy mode. The kiosk (a wall display) never gets the
+    portfolio's full holdings list or its value history, only the total and top movers (events.v1 1.5.0 and 1.6.0,
+    owner's decisions)."""
+    data = update.get("data", {})
+    if role == "kiosk" and update.get("panel_id") == "portfolio" and any(k in data for k in KIOSK_HIDDEN):
+        return {**update, "data": {k: v for k, v in data.items() if k not in KIOSK_HIDDEN}}
+    return update
 
 
 def redact_panel(update: Mapping[str, Any], now_ms: int) -> Json:

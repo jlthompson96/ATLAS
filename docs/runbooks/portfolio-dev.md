@@ -30,9 +30,24 @@ In Fidelity: Accounts & Trade → Portfolio → Positions → Download (CSV). Th
 
 - `--dry-run` only parses and prints a summary. Use it first: the column names were written from Fidelity's usual export and haven't been checked against yours yet. If it says `missing column(s): …`, tell me **only the column names** it lists and the header line's names, never data.
 - The real import shows what changed (accounts masked as `…1234`) and asks before saving.
+- **A simple holdings list works too:** columns `Symbol`, `Quantity`, `Average Cost` (per share; also `Avg Cost`, `Cost Per Share`), `Description` optional, any order. It becomes one account, "Holdings". Several rows of one symbol (lots) are merged; cost basis is quantity × average cost. Stocks and ETFs are valued at your average cost until the first market round prices them (the panel doesn't flag that yet: it needs a contract field). Mutual funds are skipped (the list has no NAV for them; Fidelity's export does). A `SPAXX**`, `CASH` or `USD` row counts as cash, its Quantity being the amount.
 - What's tracked: stocks and ETFs (live prices), mutual funds (at the NAV in the export, labelled "NAV as of"), and the money-market core position (`SPAXX**` etc., as cash). Options, bonds, CDs and anything else are listed as skipped.
 - The import also adds your stocks and ETFs to the market request set (`market.json`, `extra`). That one unlabelled list also holds this install's decoys: 25 to 40 symbols drawn at random, once, from a public pool of about 340 well-known names. Neither the card nor the public repository says which entries are decoys, so Twelve Data and anyone holding the card see one fixed set (D22). Your holdings are never shown in the Markets panel. Symbols only, never amounts. Nothing is removed when you sell, so the request set never changes in a way that reveals a sale.
 - Residual risk: a holding outside the pool (a small cap, say) can be singled out by subtracting the public pool. The pool is broad to keep that rare.
+
+### From the HUD (after the first import)
+
+Once the portfolio exists and is unlocked, you can import from the HUD instead (events.v1 1.4.0). This is the path on the Pi, so the raw CSV never has to be copied there.
+
+1. In the Portfolio panel, press **Import CSV…** or drop the file onto the dashed box. It's there only on a device that may unlock the portfolio, while it's unlocked and you're not in privacy mode.
+2. A preview opens: what changes per position (accounts masked `…1234`, quantities now → after), how many stay the same, and any rows left out (options, bonds, …). Nothing is saved yet.
+3. **Save** asks for your PIN (the same step-up as approvals), then saves. **Discard** forgets it. A preview expires after 10 minutes.
+
+- The file is read by the browser and sent over the HUD's encrypted connection to atlas-market only (never atlas-core, never the model). It's held in memory while it's parsed and never logged or written anywhere except the encrypted portfolio file.
+- The preview goes only to the device that sent the file, and never while it's in privacy mode (turning privacy on closes it).
+- Your alert rules stay; new holdings join the request set exactly as with the terminal import.
+- At most 10 imports in 10 minutes.
+- Against the mock server (`python -m atlas.ui_server.mock`), unlock with `atlas-mock`, then any CSV with `Symbol` and `Quantity` in its first line gives a canned preview; Save takes the PIN `0000`.
 
 ## Use it
 
@@ -46,6 +61,8 @@ Start the dev server as usual (with markets on, so prices are live):
 It prints `Portfolio: locked; unlock it in the HUD's Portfolio panel.` In the HUD, type the passphrase into the Portfolio panel. It stays unlocked until the dev server stops.
 
 - **Panel:** total value, day change, total gain (where Fidelity gave a cost basis), top movers with weights. The figures refresh with every market round (every 30 min while the market is open).
+- **View all holdings:** the button under the panel opens every position (quantity, price, value, weight, day change, cost basis, gain), sortable by any column, with the panel's totals. Positions not priced live yet are marked ("at cost", "export price"; funds show "NAV"): their gain and day change stay at 0 until the next market round while the market is open. Never shown on the kiosk; hidden in privacy mode (events.v1 1.5.0).
+- **Value over time:** after each trading day's close, the portfolio's total value (and cost basis) is saved as one point inside the encrypted file: one small write a day, and only while it's unlocked (locked days are gaps; a weekend start records the Friday it missed; imports keep it). The panel shows a line of the last 30 closes and now; View all has a chart with 1M / 3M / 1Y / All and the change over the range. Never on the kiosk, hidden in privacy mode (events.v1 1.6.0).
 - **Privacy mode:** the panel shows only the day change in %, never amounts.
 - **Ask, quick:** "how's my portfolio?" / "how are my investments doing today?" (typed or spoken) is answered on the spot from the figures, in **percentages only** (D23), without the model.
 - **Ask, anything else:** "which holding is my biggest?", "did any of my stocks go down today?", "how is NVDA doing in my portfolio?" go to the model with the read-only `get_portfolio` tool. ATLAS computes every figure; the model only words them.
@@ -93,7 +110,9 @@ $P alerts --dir .atlas-dev default 4                        # the rule for every
 
 - Checking the importer against your real export (`--dry-run` on your Mac), then a redacted fixture from it (CLAUDE.md: no account numbers, no real quantities).
 - Activity/history import (dividends, trades) and the transaction ledger; positions are a snapshot per import for now.
-- Importing from the HUD (drag and drop) needs an events.v1 proposal; the terminal is the path for now.
+- The first `init` stays a terminal step (choosing the passphrase).
+- The HUD preview lists at most 300 changed positions without saying when there are more (needs a contract field; a positions export rarely has that many).
+- A terminal `alerts` change made while the server runs is overwritten by a HUD import saved before the next unlock (atlas-market keeps the rules it unlocked with).
 - Setting alerts from the HUD (needs an events.v1 proposal for a new client message); a whole-portfolio rule ("down 2% today"); picking up rule changes without a re-unlock.
 - On the Pi: atlas-market as a service with its runtime lock (a `market` extra: `cryptography`, `argon2-cffi`), unit and `market.sock`; `MemoryMax=` for the unit (Argon2id needs 64 MiB per unlock, more than §3.1's 100 MB budget allows with Python around it: settle the budget then).
 - On the Pi, run the CLI as the service user (`sudo -u atlas-market ...`; it refuses a state directory owned by someone else) and copy the CSV to tmpfs (`/run/user/...` or `/dev/shm`), never to the card (it warns otherwise).
