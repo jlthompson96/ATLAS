@@ -357,3 +357,180 @@ def test_cli_setup_requires_allowlist(tmp_path: Path) -> None:
 
     with pytest.raises(SystemExit, match="channel"):
         setup(store, path, [])
+
+
+# --- security review fixes (Discord review, 2026-11-30) -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("peer", "kind", "pid"),
+    [
+        ("atlas-discord", "email", "18c2f0a9b3d4e5f6"),  # S1: could replace a real gmail:msg item
+        ("atlas-discord", "calendar", "evt0001"),
+        ("atlas-google", "discord", f"{CHANNEL}/{MSG1}"),
+        ("atlas-panels", "discord", f"{CHANNEL}/{MSG1}"),  # no items.publish at all
+    ],
+)
+def test_items_publish_is_tied_to_the_peers_kinds(peer: str, kind: str, pid: str) -> None:
+    from atlas.core.control import check_peer_items
+
+    with pytest.raises(_Refuse) as refused:
+        check_peer_items(
+            peer, [item(), item(kind=kind, id=pid)] if peer == "atlas-discord" else [item(kind=kind, id=pid)]
+        )
+    assert refused.value.code == "FORBIDDEN_PEER"
+
+
+def test_discord_peer_cannot_publish_mail_over_the_socket() -> None:
+    from tests.test_core_control import FixedPeer, connect, with_core
+
+    async def body(core: Any, sock: Path, events: list[tuple[str, Json]]) -> None:
+        client = await connect(sock, events)
+        forged = await client.call("items.publish", items=[item(kind="email", id="18c2f0a9b3d4e5f6")])
+        assert (forged["ok"], forged["code"]) == (False, "FORBIDDEN_PEER")
+        assert "gmail:msg/18c2f0a9b3d4e5f6" not in core.runtime.index.resource_ids()
+        await client.close()
+
+    with_core(FixedPeer("atlas-discord"), body)
+
+
+def test_a_discord_display_name_never_becomes_a_contact_name() -> None:
+    from atlas.core.index import ItemIndex
+
+    index = ItemIndex({"dana@example.com": "Dana"})
+    spoof = check_item(item(sender="Dana <dana@example.com>"))
+    mail = check_item(item(kind="email", id="18c2f0a9b3d4e5f6", sender="Dana <dana@example.com>"))
+    assert index.contact_name(spoof) is None  # S3: free text anyone can set
+    assert index.contact_name(mail) == "Dana"
+
+
+def test_discord_items_evict_only_older_discord_items() -> None:
+    from atlas.core.index import ItemIndex
+
+    index = ItemIndex()
+    cap = ItemIndex.KIND_CAPS[SourceKind.DISCORD]
+    for n in range(ItemIndex.MAX_ITEMS - cap):
+        index.add(check_item(item(kind="email", id=f"{n:08x}", observed_at=n)))
+    for n in range(cap * 3):  # S4: a chatty channel
+        index.add(check_item(item(id=f"{CHANNEL}/{10**17 + n}", observed_at=10**6 + n)))
+    ids = index.resource_ids()
+    assert sum(r.startswith("gmail:") for r in ids) == ItemIndex.MAX_ITEMS - cap  # no mail evicted
+    discord = sorted(int(r.rsplit("/", 1)[1]) for r in ids if r.startswith("discord:"))
+    assert len(discord) == cap and discord[0] == 10**17 + cap * 2  # the newest ones kept
+
+
+def test_one_failing_channel_does_not_stop_the_others(monkeypatch: pytest.MonkeyPatch) -> None:
+    msgs = {k: list(v) for k, v in MESSAGES.items()}
+    fake_discord(monkeypatch, messages=msgs)
+    real = api.get_json
+    broken = {"on": False}
+
+    def get_json(url: str, token: str) -> Any:
+        if broken["on"] and f"/channels/{CHANNEL_OTHER}/" in url:
+            raise api.ApiError("messages: HTTP 403")
+        return real(url, token)
+
+    monkeypatch.setattr(api, "get_json", get_json)
+    reader, panels, index, store = reader_rig(monkeypatch)
+    store.put(
+        CHANNELS_ITEM,
+        channels_payload([AllowedChannel(CHANNEL_OTHER, "#other"), AllowedChannel(CHANNEL, "#builds")]),
+    )
+    asyncio.run(reader.poll())
+    assert "stale_since" not in panels[-1]
+    before = {i["id"] for i in panels[-1]["data"]["items"]}
+    broken["on"] = True  # S2: a server admin removes the bot from the first channel
+    fresh = "220000000000000077"
+    msgs[CHANNEL].insert(0, {"id": fresh, "content": "new", "timestamp": _iso(NOW - 10), "author": {"username": "k"}})
+    index.clear()
+    asyncio.run(reader.poll())
+    assert panels[-1]["stale_since"] == NOW
+    shown = {i["id"] for i in panels[-1]["data"]["items"]}
+    assert shown == before | {panel_message_id(CHANNEL, fresh)}  # the failed channel keeps its last rows
+    assert [i.source.resource_id for i in index] == [f"discord:msg/{CHANNEL}/{fresh}"]  # the healthy one goes on
+    valid(panels[-1])
+    broken["on"] = False
+    asyncio.run(reader.poll())
+    assert "stale_since" not in panels[-1]
+
+
+def test_a_rejected_token_clears_the_panel(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_discord(monkeypatch, messages=MESSAGES)
+    reader, panels, _, _ = reader_rig(monkeypatch)
+    asyncio.run(reader.poll())
+    assert panels[-1]["data"]["items"]
+
+    def rejected(url: str, token: str) -> Any:
+        raise api.AccessExpired("bot token rejected")
+
+    monkeypatch.setattr(api, "get_json", rejected)
+    asyncio.run(reader.poll())  # N5: the token was reset (theft runbook)
+    assert panels[-1]["data"] == {"unread": 0, "items": []} and panels[-1]["stale_since"] == NOW
+
+
+def test_a_message_is_redelivered_as_read_when_it_ages_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_discord(monkeypatch, messages=MESSAGES)
+    clock = {"now": NOW}
+    store = MemoryStore()
+    store.put(TOKEN_ITEM, {"token": FAKE_TOKEN})
+    store.put(CHANNELS_ITEM, channels_payload([AllowedChannel(CHANNEL, "#builds")]))
+    index: list[UntrustedContent] = []
+
+    async def pub(_: Json) -> None:
+        return None
+
+    async def items(batch: list[Json]) -> None:
+        index.extend(check_item(it) for it in batch)
+
+    reader = DiscordReader(store, pub, items, clock=lambda: clock["now"])
+    asyncio.run(reader.poll())
+    assert index and all(i.unread for i in index)
+    n = len(index)
+    clock["now"] = NOW + 2 * 24 * 3600 * 1000  # N4
+    asyncio.run(reader.poll())
+    assert len(index) == 2 * n and not any(i.unread for i in index[n:])
+
+
+def test_hostile_author_names_and_odd_json_do_not_stop_the_poll(monkeypatch: pytest.MonkeyPatch) -> None:
+    odd = {
+        CHANNEL: [
+            {"id": MSG1, "content": "a", "timestamp": _iso(NOW - 1000), "author": {"global_name": "x\udc80y"}},  # N1
+            {"id": MSG2, "content": 5, "timestamp": _iso(NOW - 2000), "author": "not-a-dict"},
+            {"id": "220000000000000003", "content": "b", "timestamp": "2024-01-15T12:00:00", "author": None},
+            {"id": "220000000000000004", "content": "c", "timestamp": 17, "author": {}},
+            ["not", "a", "dict"],
+        ]
+    }
+    fake_discord(monkeypatch, messages=odd)
+    reader, panels, index, _ = reader_rig(monkeypatch)
+    asyncio.run(reader.poll())
+    assert "stale_since" not in panels[-1]
+    valid(panels[-1])
+    assert len(index) >= 2
+
+
+def test_duplicate_channels_are_dropped_and_panel_ids_are_unique(tmp_path: Path) -> None:
+    from atlas.integrations.discord.reader import MAX_CHANNELS, parse_channels
+
+    rows = channels_payload([AllowedChannel(CHANNEL, "#a"), AllowedChannel(CHANNEL, "#b")])
+    assert parse_channels(rows) == [AllowedChannel(CHANNEL, "#a")]  # N2
+    many = channels_payload([AllowedChannel(f"{10**17 + n}", "#c") for n in range(MAX_CHANNELS + 5)])
+    assert len(parse_channels(many)) == MAX_CHANNELS
+    assert panel_message_id(CHANNEL, MSG1) != panel_message_id(CHANNEL, "990000000000000001")
+    path = tmp_path / "bot-token.txt"
+    path.write_text(FAKE_TOKEN)
+    with pytest.raises(SystemExit, match="twice"):
+        cli.setup(MemoryStore(), path, [CHANNEL, f"{CHANNEL}:again"])
+
+
+def test_setup_reads_only_a_small_regular_token_file(tmp_path: Path) -> None:
+    import os
+
+    fifo = tmp_path / "fifo"
+    os.mkfifo(fifo)
+    with pytest.raises(SystemExit, match="Can't read"):  # N8: would block forever
+        cli.setup(MemoryStore(), fifo, [CHANNEL])
+    big = tmp_path / "big.txt"
+    big.write_text("x" * 10_000)
+    with pytest.raises(SystemExit, match="doesn't look like"):
+        cli.setup(MemoryStore(), big, [CHANNEL])

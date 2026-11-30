@@ -63,8 +63,8 @@ from atlas.core.control import (
     PeerAuthenticator,
     SameUserPeers,
     TextHooks,
-    check_item,
     check_panel_update,
+    check_peer_items,
 )
 from atlas.core.fake_llm import ScriptedBackend, Turn, call_turn, demo_responder, text_turn
 from atlas.core.hoststatus import HostStatusPublisher
@@ -493,7 +493,7 @@ async def run(args: argparse.Namespace) -> int:
             await hub.emit("panel.update", check_panel_update("atlas-google", payload))
 
         async def publish_google_items(items: list[dict[str, Any]]) -> None:
-            checked = [check_item(it) for it in items]  # all or nothing, as items.publish
+            checked = check_peer_items("atlas-google", items)  # all or nothing, as items.publish
             for item in checked:
                 core.runtime.index.add(item)
 
@@ -514,7 +514,7 @@ async def run(args: argparse.Namespace) -> int:
             await hub.emit("panel.update", check_panel_update("atlas-discord", payload))
 
         async def publish_discord_items(items: list[dict[str, Any]]) -> None:
-            checked = [check_item(it) for it in items]
+            checked = check_peer_items("atlas-discord", items)  # as items.publish
             for item in checked:
                 core.runtime.index.add(item)
 

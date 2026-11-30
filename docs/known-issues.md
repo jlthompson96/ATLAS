@@ -21,6 +21,14 @@ The owner merged C's branch at `68d3945` before the second fix round. The review
 |---|---|---|---|---|---|
 | P2 | Low | — | the Pi's clock | The Pi 5's RTC has no battery fitted, and with the overlay on, timesyncd's saved clock (`/var/lib/systemd/timesync/clock`) is written to RAM only. After a real power cut, the Pi boots with a stale time until the first NTP sync. Since `0d4d0b5` (verified on the Pi 2026-11-21) every `atlas-*.service` waits for `time-sync.target` and `systemd-time-wait-sync` gives up after 90 s, so ATLAS only starts on a stale clock when the Pi has no internet for those 90 s; the failed wait then shows in `systemctl --failed`. | **Still to do (owner, hardware):** fit the RTC battery, so the clock is right even when the Pi boots offline after a power cut. Software side done: see the step 11 maintenance-window row in `docs/runbooks/pi-bringup.md` Results. |
 
+### From the Discord security review (2026-11-30, fixes on `fix/discord-review`)
+
+| ID | Severity | Blocks | Where | Problem | Agreed fix |
+|---|---|---|---|---|---|
+| DR-N6 | Low | atlas-discord on the Pi | `backend/atlas/core/index.py`, `backend/atlas/integrations/discord/reader.py` | Items stay in atlas-core's index after their channel leaves the allowlist, the message is deleted in Discord, or `revoke` runs, until evicted or restart. The allowlist is the T2 control, so a channel removed for privacy stays answerable through `read_index`. Gmail has the same gap. | A core.sock op for integrations to retain/remove their own items (scoped by `PEER_ITEM_KINDS`); needs a services.md note. Until then: restart after narrowing the allowlist (runbook). |
+| DR-N7 | Low | — | `backend/atlas/integrations/discord/api.py` | A 429's `Retry-After` is ignored; at one request per channel every 2 minutes (≤ 20 channels) that's within Discord's limits. | Honour `Retry-After` if 429s show up in logs. |
+| DR-N10 | Low | — | `backend/atlas/core/control.py` `check_item` | atlas-core doesn't check that a Discord channel ID is allowlisted; only the reader does. Adds nothing while atlas-discord holds both the token and the list. | Check in core if the allowlist moves into core's config on the Pi. |
+
 ### Accepted (no fix planned)
 
 | ID | Note |

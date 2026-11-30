@@ -5,8 +5,11 @@
   accepts for ``kind: "discord"``, delivered only when new or changed.
 * The token and allowlist are re-read from the store at every poll, so running ``setup`` again is picked up within
   2 minutes without a restart.
-* Nothing a Discord user controls can stop the loop: every poll catches everything, an item the core refuses is
-  skipped (and logged by class), and an item counts as delivered only once the core took it.
+* Nothing a Discord user controls can stop the loop: every poll catches everything, a channel that fails (a server
+  admin removed the bot's access) keeps its last rows and marks the panel stale without stopping the other
+  channels (review S2), an item the core refuses is skipped (and logged by class), and an item counts as
+  delivered only once the core took it.
+* Channel labels come from the owner's allowlist only; Discord's channel names are never fetched (review N3).
 * Logs carry counts, sizes and error classes only. Channel allowlist is mandatory (threat T2).
 """
 
@@ -35,6 +38,7 @@ PANEL_ITEMS: Final = 25  # events.v1 DiscordData.items maxItems
 BATCH: Final = 60  # core.sock items.publish
 MAX_ITEM_BODY: Final = 64 * 1024  # atlas.core.control.check_item
 NEW_WINDOW_MS: Final = 24 * 3600 * 1000  # "unread" / new count: messages in the last day
+MAX_CHANNELS: Final = 20  # allowlist size: bounds requests per poll and the index's Discord share (review S4)
 
 
 @dataclass(frozen=True)
@@ -48,8 +52,9 @@ def _now_ms() -> int:
 
 
 def panel_message_id(channel_id: str, message_id: str) -> str:
-    """events.v1 ``Id``: opaque, no attacker-chosen text (snowflakes are digits)."""
-    return f"d-{channel_id[-6:]}-{message_id[-10:]}"
+    """events.v1 ``Id``: opaque, no attacker-chosen text (snowflakes are digits). Untruncated, so it is unique
+    (at most 43 characters, within ``Id``'s 64; review N2)."""
+    return f"d-{channel_id}-{message_id}"
 
 
 def parse_channels(raw: Json | None) -> list[AllowedChannel]:
@@ -59,13 +64,21 @@ def parse_channels(raw: Json | None) -> list[AllowedChannel]:
     if not isinstance(rows, list):
         return []
     out: list[AllowedChannel] = []
+    seen: set[str] = set()
     for row in rows:
         if not isinstance(row, dict):
             continue
         cid, label = row.get("id"), row.get("label")
-        if isinstance(cid, str) and api.SNOWFLAKE.fullmatch(cid) and isinstance(label, str) and 1 <= len(label) <= 80:
+        if (
+            isinstance(cid, str)
+            and api.SNOWFLAKE.fullmatch(cid)
+            and cid not in seen
+            and isinstance(label, str)
+            and 1 <= len(label) <= 80
+        ):
+            seen.add(cid)
             out.append(AllowedChannel(cid, label))
-    return out
+    return out[:MAX_CHANNELS]
 
 
 def parse_token(raw: Json | None) -> str | None:
@@ -96,7 +109,7 @@ class DiscordReader:
         self._delivered: dict[str, str] = {}  # item key -> fingerprint
         self._panel: Json | None = None
         self._failed_since: int | None = None
-        self._labels: dict[str, str] = {}  # channel_id -> display label used in the panel
+        self._rows: dict[str, list[api.ChannelMessage]] = {}  # channel_id -> its last good messages
 
     def _load(self) -> None:
         try:
@@ -127,18 +140,18 @@ class DiscordReader:
             await self._publish(empty, now)
             return
         try:
-            found: list[tuple[AllowedChannel, api.ChannelMessage]] = []
+            failed = 0
             for ch in self._channels:
-                label = self._labels.get(ch.id, ch.label)
                 try:
-                    meta = await self._call(api.channel_meta, ch.id)
-                    label = ch.label if ch.label.startswith("#") else meta.label
-                    self._labels[ch.id] = label
+                    self._rows[ch.id] = await self._call(api.channel_messages, ch.id)
+                except api.AccessExpired:
+                    raise
                 except api.ApiError:
-                    pass  # keep the configured label; messages may still work
-                messages = await self._call(api.channel_messages, ch.id)
-                for m in messages:
-                    found.append((AllowedChannel(ch.id, label), m))
+                    failed += 1  # keep this channel's last rows; the others go on (review S2)
+            allowed = {ch.id for ch in self._channels}
+            for cid in [c for c in self._rows if c not in allowed]:
+                del self._rows[cid]  # off the allowlist: not shown any more
+            found = [(ch, m) for ch in self._channels for m in self._rows.get(ch.id, [])]
             found.sort(key=lambda pair: -pair[1].at)
             items: list[Pending] = []
             keys = set()
@@ -146,14 +159,16 @@ class DiscordReader:
                 key = f"d:{ch.id}/{m.id}"
                 keys.add(key)
                 text = fit(m.content, MAX_ITEM_BODY)
-                fingerprint = hashlib.sha256(f"{m.author}\0{text}".encode()).hexdigest()
+                unread = (now - m.at) <= NEW_WINDOW_MS
+                # unread is part of it, so a message that ages out of the window is delivered again as read (N4)
+                fingerprint = hashlib.sha256(f"{m.author}\0{text}\0{unread}".encode()).hexdigest()
                 if self._delivered.get(key) == fingerprint:
                     continue
                 item = {
                     "kind": "discord",
                     "id": f"{ch.id}/{m.id}",
                     "observed_at": m.at,
-                    "unread": (now - m.at) <= NEW_WINDOW_MS,
+                    "unread": unread,
                     "sender": m.author or None,
                     "subject": ch.label,
                     "media_type": "text/plain",
@@ -163,11 +178,15 @@ class DiscordReader:
             for key in [k for k in self._delivered if k.startswith("d:") and k not in keys]:
                 del self._delivered[key]
             await self._deliver(items)
-            self._failed_since = None
+            if failed:
+                self._failed_since = self._failed_since if self._failed_since is not None else now
+                log.warning("discord: %d of %d channels failed this poll", failed, len(self._channels))
+            else:
+                self._failed_since = None
             panel_rows = found[:PANEL_ITEMS]
-            unread = sum(1 for _, m in found if (now - m.at) <= NEW_WINDOW_MS)
+            unread_count = sum(1 for _, m in found if (now - m.at) <= NEW_WINDOW_MS)
             self._panel = {
-                "unread": unread,
+                "unread": unread_count,
                 "items": [
                     {
                         "id": panel_message_id(ch.id, m.id),
@@ -187,11 +206,12 @@ class DiscordReader:
             )
             await self._publish(self._panel, now)
         except api.AccessExpired:
-            await self._publish(self._panel or {"unread": 0, "items": []}, now)
-        except api.ApiError as exc:
+            # The token was reset (theft runbook) or is wrong: stop showing what it read (review N5).
+            self._rows.clear()
+            self._panel = {"unread": 0, "items": []}
             self._failed_since = self._failed_since if self._failed_since is not None else now
-            log.warning("discord: poll failed: %s", str(exc)[:120])
-            await self._publish(self._panel or {"unread": 0, "items": []}, now)
+            log.warning("discord: the bot token was rejected; run setup again")
+            await self._publish(self._panel, now)
         except Exception as exc:  # anything else (a hostile message): the class only, the loop goes on
             self._failed_since = self._failed_since if self._failed_since is not None else now
             log.error("discord: poll failed: %s", type(exc).__name__)

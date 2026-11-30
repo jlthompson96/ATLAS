@@ -20,11 +20,12 @@ This is the Phase 4 proof of concept on the Mac. ATLAS gets **read-only** access
 ## One-time setup in Discord (about 10 minutes)
 
 1. Go to <https://discord.com/developers/applications>, signed in as the account that owns (or can invite bots to) the server(s) ATLAS should read. Create an application, e.g. **ATLAS reader**.
-2. **Bot:** Add a bot. Copy the token into a local file only (e.g. `~/Downloads/atlas-reader-token.txt`), never into chat. Reset the token in the portal if it was ever pasted elsewhere.
-3. **Privileged Gateway Intents:** enable **Message Content Intent**. Without it, message bodies arrive empty except for mentions and DMs. Bots in fewer than 100 servers can turn this on without Discord review.
-4. **OAuth2 → URL Generator:** scopes `bot` only. Under Bot Permissions, select **View Channels** and **Read Message History** only. Do **not** grant Send Messages, Manage Messages, or Administrator.
-5. Open the generated invite URL, pick the server(s), and authorize. In each server, confirm the bot's role cannot send messages in any channel.
-6. Copy each channel's snowflake ID (Discord: User Settings → Advanced → Developer Mode, then right-click the channel → Copy Channel ID).
+2. **Installation:** set **Install Link** to **None** and save. Under Installation Contexts keep **Guild Install** only (untick User Install). Discord won't let you make the bot private while a default install link exists.
+3. **Bot:** turn off **Public Bot** (only you can add it to servers). Click **Reset Token** and save it straight to a file, never into a chat: `pbpaste > ~/atlas-reader-token.txt && chmod 600 ~/atlas-reader-token.txt`. Reset the token in the portal if it was ever pasted elsewhere.
+4. **Privileged Gateway Intents** (same tab): enable **Message Content Intent**. Without it, message bodies arrive empty except for mentions and DMs. Bots in fewer than 100 servers can turn this on without Discord review.
+5. **OAuth2 → URL Generator:** scopes `bot` only. Under Bot Permissions, select **View Channels** and **Read Message History** only. Do **not** grant Send Messages, Manage Messages, or Administrator. Open the generated URL, pick the server, and authorize (it still works for you with the bot private).
+6. **Take away posting (this step matters).** Discord adds up the permissions of `@everyone` and every role the bot has, and `@everyone` can usually send messages, react and create threads. Leaving Send Messages off the invite does **not** stop a stolen reader token from posting (PLAN §2.9 rule 4). In each server: Server Settings → Roles → the bot's role (named after the app), and in **every channel or category it can see** add a permission override for that role that **denies**: Send Messages, Send Messages in Threads, Create Public Threads, Create Private Threads, Add Reactions, Use Application Commands. Check with Server Settings → Roles → `@everyone`/the bot role → **View Server As Role**: the message box must be greyed out in every channel.
+7. Copy each channel's snowflake ID (Discord: User Settings → Advanced → Developer Mode, then right-click the channel → Copy Channel ID).
 
 Self-bots (automating your personal user account) are forbidden by Discord and by PLAN §2.11. Do not put a user token in the Keychain.
 
@@ -34,14 +35,14 @@ Self-bots (automating your personal user account) are forbidden by Discord and b
 cd ~/Documents/Dev/ATLAS/backend
 # token file: one line, the bot token only — never pass the token on the command line
 .venv/bin/python -m atlas.integrations.discord setup \
-  --token-file ~/Downloads/atlas-reader-token.txt \
+  --token-file ~/atlas-reader-token.txt \
   --channel 110000000000000055:builds \
   --channel 110000000000000066:general
-rm ~/Downloads/atlas-reader-token.txt   # optional: the Keychain has it now
+rm ~/atlas-reader-token.txt   # optional: the Keychain has it now
 .venv/bin/python -m atlas.integrations.discord status   # bot name, channel IDs, counts only
 ```
 
-`setup` verifies the token with Discord (`GET /users/@me`), stores the token and the allowlist in the Keychain, and prints only the bot username and channel count. `status` prints counts, never message text.
+At most 20 channels, each listed once. `setup` verifies the token with Discord (`GET /users/@me`), stores the token and the allowlist in the Keychain, and prints only the bot username and channel count. `status` prints counts, never message text.
 
 ## Run it
 
@@ -63,6 +64,8 @@ rm ~/Downloads/atlas-reader-token.txt   # optional: the Keychain has it now
 Also **reset the bot token** in the Developer Portal (Discord tokens do not expire). Part of the theft runbook once this runs on the Pi.
 
 ## Not done yet
+
+- Items stay in atlas-core's memory after a channel leaves the allowlist, a message is deleted in Discord, or `revoke`, until they are evicted or ATLAS restarts (known-issues DR-N6). Restart the dev server after narrowing the allowlist.
 
 - atlas-discord on the Pi: unit, systemd-creds, egress through `atlas-egress`, packet capture for the final host list.
 - The poster bot and `discord.post` approvals (Phase 6).

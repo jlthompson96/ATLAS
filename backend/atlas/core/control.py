@@ -139,6 +139,12 @@ PEER_PANELS: Final[dict[str, frozenset[str]]] = {
     "atlas-google": frozenset({"email", "calendar"}),
     "atlas-discord": frozenset({"discord"}),
 }
+#: ``items.publish``: the item kinds each peer may deliver. Without this, any peer with the op could deliver another
+#: service's kind and replace that service's items by resource ID (Discord review S1).
+PEER_ITEM_KINDS: Final[dict[str, frozenset[str]]] = {
+    "atlas-google": frozenset({"email", "calendar"}),
+    "atlas-discord": frozenset({"discord"}),
+}
 PANEL_SENSITIVITY: Final[dict[str, str]] = {
     "weather": "public",
     "markets": "personal",
@@ -538,8 +544,11 @@ class ControlServer:
         try:
             if op == "subscribe":
                 return {"id": rid, "ok": True, "snapshot": self._hub.subscribe(deliver)}, True
-            if op == "panel.publish":  # the only op whose rules depend on which peer calls it
+            if op == "panel.publish":  # the ops whose rules depend on which peer calls them
                 result: Json = await self._op_panel_publish(peer, req)
+                return {"id": rid, **result}, False
+            if op == "items.publish":
+                result = await self._op_items_publish(peer, req)
                 return {"id": rid, **result}, False
             handler = getattr(self, "_op_" + op.replace(".", "_"))
             result = await handler(req)
@@ -559,11 +568,8 @@ class ControlServer:
         await self._hub.emit("panel.update", check_panel_update(peer, req.get("payload")))
         return {"ok": True}
 
-    async def _op_items_publish(self, req: Json) -> Json:
-        items = req.get("items")
-        if not isinstance(items, list) or len(items) > MAX_ITEMS_PER_CALL:
-            raise _Refuse("INVALID_MESSAGE")
-        checked = [check_item(it) for it in items]  # all or nothing
+    async def _op_items_publish(self, peer: str, req: Json) -> Json:
+        checked = check_peer_items(peer, req.get("items"))  # all or nothing
         for item in checked:
             self._orchestrator.deps.index.add(item)
         return {"ok": True, "count": len(checked)}
@@ -950,6 +956,19 @@ def check_item(payload: Any) -> UntrustedContent:
         subject=payload.get("subject"),
         unread=unread,
     )
+
+
+def check_peer_items(peer: str, items: Any) -> list[UntrustedContent]:
+    """One ``items.publish`` batch from ``peer``: at most ``MAX_ITEMS_PER_CALL`` items, each of a kind the peer feeds
+    (``PEER_ITEM_KINDS``, else ``FORBIDDEN_PEER``) and passing ``check_item``. All or nothing."""
+    if not isinstance(items, list) or len(items) > MAX_ITEMS_PER_CALL:
+        raise _Refuse("INVALID_MESSAGE")
+    kinds = PEER_ITEM_KINDS.get(peer, frozenset())
+    for it in items:
+        if isinstance(it, dict) and it.get("kind") not in kinds:
+            log.warning("peer %s may not publish this item kind", peer)
+            raise _Refuse("FORBIDDEN_PEER")
+    return [check_item(it) for it in items]
 
 
 def _id(req: Json, key: str) -> str:

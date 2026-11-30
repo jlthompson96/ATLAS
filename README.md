@@ -274,7 +274,7 @@ works as one coherent design.
 | Voice on the Mac (Phase 3) | Tap-to-talk in the HUD with local Moonshine and Piper, end-of-speech detection, `--lan` for a phone on the same Wi-Fi ([voice-dev.md](docs/runbooks/voice-dev.md)) | **Merged**; works on an iPhone; not on the Pi yet |
 | Portfolio on the Mac (Phase 4) | Encrypted holdings, CSV import (terminal or HUD with a PIN), live quotes, alerts with rules set in the HUD, holdings view and value history ([portfolio-dev.md](docs/runbooks/portfolio-dev.md)) | **Merged** (events.v1 1.7.0); security-reviewed, fixes applied |
 | Gmail and Calendar on the Mac (Phase 4) | Read-only grant in the macOS Keychain, Email and Calendar panels, questions through the isolated reader, follow-ups by reference ([google-dev.md](docs/runbooks/google-dev.md)) | **Merged** after a security review (the follow-up commit for quoted subjects and follow-ups was not reviewed) |
-| Discord on the Mac (Phase 4) | Reader bot token in the macOS Keychain, channel allowlist, Discord panel, questions through the isolated reader ([discord-dev.md](docs/runbooks/discord-dev.md)) | **Built** on the Mac; not on the Pi yet |
+| Discord on the Mac (Phase 4) | Reader bot token in the macOS Keychain, channel allowlist, Discord panel, questions through the isolated reader ([discord-dev.md](docs/runbooks/discord-dev.md)) | **Merged**; security-reviewed, fixes applied; not on the Pi yet |
 
 Every phase ends with an ADR and recorded benchmarks.
 

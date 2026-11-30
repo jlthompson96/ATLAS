@@ -16,7 +16,15 @@ from pathlib import Path
 
 from atlas.integrations.discord import api
 from atlas.integrations.discord.keychain import CHANNELS_ITEM, TOKEN_ITEM, KeychainStore, SecretStore, StoreError
-from atlas.integrations.discord.reader import AllowedChannel, channels_payload, parse_channels, parse_token
+from atlas.integrations.discord.reader import (
+    MAX_CHANNELS,
+    AllowedChannel,
+    channels_payload,
+    parse_channels,
+    parse_token,
+)
+
+MAX_TOKEN_FILE = 4096
 
 
 def _parse_channel(spec: str) -> AllowedChannel:
@@ -37,13 +45,20 @@ def _parse_channel(spec: str) -> AllowedChannel:
 def setup(store: SecretStore, token_file: Path, channel_specs: list[str]) -> int:
     if not channel_specs:
         raise SystemExit("At least one --channel ID[:label] is required (threat T2: channel allowlist).")
+    if len(channel_specs) > MAX_CHANNELS:
+        raise SystemExit(f"At most {MAX_CHANNELS} channels.")
     try:
-        token = token_file.read_text(encoding="utf-8").strip()
-    except OSError:
+        if not token_file.is_file():  # not a FIFO or a device (review N8)
+            raise OSError
+        with token_file.open("rb") as fh:
+            token = fh.read(MAX_TOKEN_FILE + 1).decode("utf-8").strip()
+    except (OSError, UnicodeDecodeError):
         raise SystemExit(f"Can't read {token_file.name}.") from None
     if not 20 <= len(token) <= 200 or any(c.isspace() for c in token):
         raise SystemExit("Token file doesn't look like a Discord bot token.")
     channels = [_parse_channel(s) for s in channel_specs]
+    if len({c.id for c in channels}) != len(channels):
+        raise SystemExit("A channel is listed twice.")
     try:
         name = api.verify_token(token)
     except api.AccessExpired:

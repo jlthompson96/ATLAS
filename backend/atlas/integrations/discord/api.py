@@ -76,6 +76,7 @@ def get_json(url: str, token: str) -> Json | list[Any]:
         with opener.open(request, timeout=HTTP_TIMEOUT_S) as resp:
             raw = resp.read(MAX_RESPONSE + 1)
     except urllib.error.HTTPError as exc:
+        exc.close()
         if exc.code == 401:
             raise AccessExpired("bot token rejected") from None
         raise ApiError(f"{parts.path.rsplit('/', 1)[-1] or 'call'}: HTTP {exc.code}") from None
@@ -126,17 +127,6 @@ def verify_token(token: str) -> str:
     return name[:40]
 
 
-def channel_meta(token: str, channel_id: str) -> Channel:
-    if not SNOWFLAKE.fullmatch(channel_id):
-        raise ApiError("bad channel id")
-    doc = get_json(f"{API}/channels/{channel_id}", token)
-    if not isinstance(doc, dict):
-        raise ApiError("channel isn't an object")
-    name = _text(doc.get("name"), 80)
-    label = f"#{name}" if name else f"#{channel_id[-4:]}"
-    return Channel(channel_id, label)
-
-
 def channel_messages(token: str, channel_id: str, *, limit: int = MESSAGES_MAX) -> list[ChannelMessage]:
     """Recent messages in one allowlisted channel. Newest first (Discord's order)."""
     if not SNOWFLAKE.fullmatch(channel_id):
@@ -159,6 +149,7 @@ def channel_messages(token: str, channel_id: str, *, limit: int = MESSAGES_MAX) 
         display = ""
         if isinstance(author, dict):
             display = _text(author.get("global_name")) or _text(author.get("username"))
+            display = fit(display, MAX_TEXT)  # lone surrogates replaced, so hashing it can't raise (review N1)
         content = fit(_text(raw.get("content"), MAX_BODY), MAX_BODY)
         out.append(ChannelMessage(mid, channel_id, display or "(unknown)", content, at))
     return out[:MESSAGES_MAX]
