@@ -59,9 +59,13 @@ def _ask_new() -> str:
 
 def _unlock(vault: Vault) -> Portfolio:
     try:
-        return Portfolio.from_json(vault.unlock(getpass.getpass("Portfolio passphrase: ")))
+        doc = vault.unlock(getpass.getpass("Portfolio passphrase: "))
     except BadPassphrase:
         raise SystemExit("Wrong passphrase.") from None
+    try:
+        return Portfolio.from_json(doc)
+    except (ValueError, KeyError, TypeError, ArithmeticError) as exc:  # no traceback: it could carry values
+        raise SystemExit(f"The portfolio file decrypted but its contents are invalid ({type(exc).__name__}).") from None
 
 
 def _owner_check(directory: Path) -> None:
@@ -105,6 +109,7 @@ def _alerts(args: argparse.Namespace, vault: Vault) -> int:
     portfolio = _unlock(vault)
     rules = portfolio.alerts
     added: tuple[str, ...] = ()
+    done = ""
     try:
         if args.action == "add":
             symbol = args.symbol.upper()
@@ -114,25 +119,33 @@ def _alerts(args: argparse.Namespace, vault: Vault) -> int:
             text = args.move if args.move is not None else args.above if args.above is not None else args.below
             rules, rule = rules.add(symbol, kind, _number(text, f"--{kind}"))
             added = (symbol,)
-            print(f"Added {rule.id}.")
+            done = f"Added {rule.id}."
         elif args.action == "remove":
             changed = rules.remove(args.rule_id)
             if changed is None:
                 raise SystemExit(f"No rule {args.rule_id}; see `alerts`.")
             rules = changed
+            done = f"Removed {args.rule_id}."
         elif args.action == "default":
             move = None if args.pct.lower() == "off" else _number(args.pct, "default")
             rules = AlertRules(move, rules.rules)
+            done = "Default changed."
         else:
             _show_alerts(rules)
             return 0
-    except ValueError as exc:  # out of range, too many rules
+        doc = dataclasses.replace(portfolio, alerts=rules).to_json()
+        Portfolio.from_json(doc)  # review B1: never save a document that wouldn't load again
+    except ValueError as exc:  # out of range, too many rules (messages name the field, never a value)
         raise SystemExit(f"Can't change the alerts: {exc}") from None
-    vault.save(dataclasses.replace(portfolio, alerts=rules).to_json())
-    if added:
-        new = requestset.add_extra(args.dir, added)
+    if added:  # review S2: the request set first, so a rule is never saved for a symbol that isn't requested
+        try:
+            new = requestset.add_extra(args.dir, added)
+        except requestset.RequestSetError as exc:
+            raise SystemExit(f"Nothing changed: the market request set refused the symbol ({exc}).") from None
         if new:
             print(f"{new} new symbol added to the market request set.")
+    vault.save(doc)
+    print(done)
     _show_alerts(rules)
     print("Takes effect when the portfolio is next unlocked (restart atlas-market, or the dev server, and unlock).")
     return 0

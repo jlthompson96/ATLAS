@@ -11,6 +11,8 @@
   chimes for new ones, and atlas-core mentions them at your next turn. Messages carry percentages and the
   symbol's public price, never quantities or dollar values of your holdings (D23).
 * **Alerts never trigger actions.** This module only produces text for the panel.
+  atlas-core reads that text aloud as-is (never to the model): a compromised atlas-market could make ATLAS say a
+  short sentence, nothing more (review N2).
 * State is in RAM (no card writes): a restart can raise the same alert again that day.
 """
 
@@ -43,7 +45,7 @@ class Fired:
 
 @dataclass(frozen=True)
 class _Check:
-    key: str  # "default:NVDA" or the rule id
+    key: str  # what is checked, never the reusable rule id (review S1): "move|NVDA|3", "default|NVDA|5"
     symbol: str
     kind: RuleKind
     value: Decimal
@@ -62,14 +64,18 @@ def _signed_pct(pct: float) -> str:
     return f"up {pct:.2f}%" if pct >= 0 else f"down {abs(pct):.2f}%"
 
 
+def _key(kind: str, symbol: str, value: Decimal) -> str:
+    return f"{kind}|{symbol}|{format(value.normalize(), 'f')}"
+
+
 def checks(portfolio: Portfolio) -> list[_Check]:
     """What to check this round: your rules, plus the default move rule for held symbols without a move rule."""
     rules = portfolio.alerts
-    out = [_Check(r.id, r.symbol, r.kind, r.value) for r in rules.rules]
+    out = [_Check(_key(r.kind, r.symbol, r.value), r.symbol, r.kind, r.value) for r in rules.rules]
     if rules.move_pct is not None:
         own_moves = {r.symbol for r in rules.rules if r.kind == "move"}
         out += [
-            _Check(f"default:{sym}", sym, "move", rules.move_pct, default=True)
+            _Check(_key("default", sym, rules.move_pct), sym, "move", rules.move_pct, default=True)
             for sym in portfolio.priced_symbols
             if sym not in own_moves
         ]
@@ -87,9 +93,11 @@ class AlertEngine:
         today = _eastern_day(now_ms)
         if today != self._day:
             self._day, self._fired = today, {}
-        live = {c.key for c in checks(portfolio)}
-        self._waiting_to_rearm &= live  # a removed rule forgets its state
-        for c in checks(portfolio):
+        todo = checks(portfolio)
+        live = {c.key for c in todo}
+        self._waiting_to_rearm &= live  # a removed rule forgets its state...
+        self._fired = {k: f for k, f in self._fired.items() if k in live}  # ...and leaves the panel (review S1)
+        for c in todo:
             q = quotes.get(c.symbol)
             if q is None or _eastern_day(q.as_of_ms) != today or not SYMBOL_RE.fullmatch(c.symbol):
                 continue
@@ -101,7 +109,7 @@ class AlertEngine:
             if c.kind != "move":
                 self._waiting_to_rearm.add(c.key)
             self._fired[c.key] = Fired(_alert_id(today, c.key), c.symbol, _message(c, q), now_ms)
-        shown = sorted(self._fired.values(), key=lambda f: (f.at_ms, f.alert_id))
+        shown = sorted(self._fired.values(), key=lambda f: (f.at_ms, f.symbol, f.alert_id))
         return shown[-MAX_SHOWN:]
 
     @staticmethod

@@ -72,7 +72,7 @@ $P alerts --dir .atlas-dev default 4                        # the rule for every
 
 - **When it takes effect:** at the next unlock. Restart the dev server and unlock again (the same is true after an import). A re-import keeps your rules.
 - **A symbol you don't hold** is added to the market request set, mixed in with the decoys like your holdings (D22), and never shown in the Markets panel.
-- **When an alert fires:** it appears in the Portfolio panel (today's alerts, newest 10), the HUD plays a short two-note chime once per alert (only after you've clicked or tapped the page once; browsers block sound before that), and at your next turn, typed or spoken, ATLAS says it first: "Portfolio alert. NVDA: Up 6.21% today (your ±3% alert)." Each alert is mentioned once.
+- **When an alert fires:** it appears in the Portfolio panel (today's alerts, newest 10), the HUD plays a short two-note chime once per alert (only after you've clicked or tapped the page once; browsers block sound before that), and at your next turn, typed or spoken, ATLAS says it first: "Portfolio alert. NVDA: Up 6.21% today (your ±3% alert)." Each alert is mentioned once, even if that turn came from a device in privacy mode (which withholds it): the panel still lists it.
 - **What alerts say:** percentages, and for price levels the symbol's public price. Never quantities, values or account numbers. In privacy mode the panel hides them, there's no chime, and the spoken notice is withheld like any reply.
 - **When they fire:** each rule at most once a day, and only on a quote from today (US Eastern), so Friday's last price can't alert on Saturday. A price-level rule has to come back across its level before it can fire again. Funds and cash never alert (one price a day, from the export).
 - **Alerts never do anything.** No trades, no messages; there are no such tools.
@@ -87,6 +87,7 @@ $P alerts --dir .atlas-dev default 4                        # the rule for every
 | The passphrase | HUD → atlas-ui (TLS) → `market.sock` → atlas-market. Never through atlas-core, never to the model, never logged (`x-atlas-sensitive`) |
 | The figures | Computed in `Decimal` in atlas-market; published as a `secret` panel that atlas-ui redacts per device |
 | The provider | Holdings mixed into this install's random decoys in one unlabelled list, the same set every poll; the poller refuses to run without at least 25 (D22) |
+| Alerts | Rules inside the encrypted file; messages carry percentages and public prices only; the HUD chime and the spoken notice follow privacy mode. Atlas-core speaks atlas-market's alert text (validated against events.v1, at most 3 × 120 characters): a compromised atlas-market could make ATLAS say a short sentence, but that text never reaches the model or any action |
 
 ## Not done yet
 

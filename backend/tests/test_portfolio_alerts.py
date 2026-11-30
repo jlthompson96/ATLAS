@@ -149,8 +149,33 @@ def test_a_removed_rule_forgets_its_state_and_ids_are_stable_and_symbol_free() -
     (first,) = eng.check(portfolio(rules=rules), {"SPY": q("601", 1.0)}, NOW)
     assert first.alert_id.startswith("pa-20261128-") and "SPY" not in first.alert_id
     assert AlertEngine().check(portfolio(rules=rules), {"SPY": q("601", 1.0)}, NOW)[0].alert_id == first.alert_id
-    assert eng.check(portfolio(rules=AlertRules(None)), {"SPY": q("601", 1.0)}, NOW + 1) == [first]  # today's stays
+    assert eng.check(portfolio(rules=AlertRules(None)), {"SPY": q("601", 1.0)}, NOW + 1) == []  # removed: gone
     assert eng._waiting_to_rearm == set()
+
+
+def test_a_new_rule_reusing_a_removed_rules_id_is_its_own_alert() -> None:
+    """Review S1: ids like r1 are reused; alert state and alert ids follow what a rule checks, not its id."""
+    nvda, _ = AlertRules(None).add("NVDA", "above", Decimal("100"))
+    eng = AlertEngine()
+    (old,) = eng.check(portfolio(rules=nvda), {"NVDA": q("101", 1.0)}, NOW)
+    removed = nvda.remove("r1")
+    assert removed is not None
+    aapl, rule = removed.add("AAPL", "below", Decimal("50"))
+    assert rule.id == "r1"
+    (new,) = eng.check(portfolio(rules=aapl), {"NVDA": q("101", 1.0), "AAPL": q("49", -2.0)}, NOW + 1)
+    assert new.symbol == "AAPL" and new.alert_id != old.alert_id
+    announced: set[str] = set()
+    assert alert_notice(_panel([old.to_json()]), announced) is not None
+    assert alert_notice(_panel([new.to_json()]), announced) is not None  # core says the new one too
+
+
+def test_a_value_that_rounds_to_zero_is_refused_not_saved() -> None:
+    """Review B1: 1e-9 used to be kept as 0E-8 and then refused on every later load."""
+    for kind in ("move", "above", "below"):
+        with pytest.raises(ValueError):
+            AlertRules().add("NVDA", kind, Decimal("0.000000001"))  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        AlertRules(Decimal("1e-9"))
 
 
 def test_at_most_ten_shown_newest_kept_and_no_quantities_in_messages() -> None:
@@ -251,6 +276,28 @@ def test_cli_alerts_add_list_remove_default_and_import_keeps_them(
         run(["alerts", *d, "add", "SPY", "--move", "500"])
     with pytest.raises(SystemExit, match="not a number"):
         run(["alerts", *d, "default", "lots"])
+    with pytest.raises(SystemExit, match="Can't change"):
+        run(["alerts", *d, "add", "SPY", "--above", "0.000000001"])  # review B1
+    before = Vault(tmp_path / "portfolio.atlas", params=FAST).unlock(PASS)
+    market = tmp_path / "market.json"
+    doc = json.loads(market.read_text())
+    doc["extra"] = sorted({*doc["extra"], *(f"X{i:03d}" for i in range(200))})  # past MAX_EXTRA
+    market.write_text(json.dumps(doc))
+    with pytest.raises(SystemExit, match="Nothing changed"):
+        run(["alerts", *d, "add", "NEWSYM", "--move", "3"])  # review S2: no rule without its symbol requested
+    assert Vault(tmp_path / "portfolio.atlas", params=FAST).unlock(PASS) == before
+
+
+def test_cli_a_document_that_does_not_load_is_a_message_not_a_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cli, "Vault", functools.partial(Vault, params=FAST))
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt="": PASS)
+    doc = portfolio("EXMPL").to_json()
+    doc["alerts"] = {"move_pct": "0E-8", "rules": []}  # what B1 used to write
+    Vault(tmp_path / "portfolio.atlas", params=FAST).create(PASS, doc)
+    with pytest.raises(SystemExit, match="contents are invalid"):
+        cli.main(["alerts", "--dir", str(tmp_path)])
 
 
 # --- atlas-core's notice at the next turn ------------------------------------------------------------------

@@ -41,11 +41,17 @@ Kind = Literal["equity", "fund", "cash"]
 
 
 def bounded(value: Decimal, limit: Decimal, what: str, *, allow_zero: bool = False) -> Decimal:
-    """Refuse non-finite, negative, absurdly large or over-precise numbers (an import or a tampered document)."""
-    if not value.is_finite() or value < 0 or (value == 0 and not allow_zero) or value >= limit:
+    """Refuse non-finite, negative, absurdly large or over-precise numbers (an import or a tampered document).
+
+    Zero is checked after rounding to 8 places (review B1): 1e-9 would otherwise be kept as ``0E-8``, saved, and then
+    refused on every later load, locking the owner out of their own file.
+    """
+    if not value.is_finite() or value < 0 or value >= limit:
         raise ValueError(f"{what} out of range")
     if value.as_tuple().exponent < -8:  # type: ignore[operator]
         value = value.quantize(Decimal("0.00000001"))
+    if value == 0 and not allow_zero:
+        raise ValueError(f"{what} out of range")
     return value
 
 
