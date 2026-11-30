@@ -322,6 +322,7 @@ def weather_location(directory: Path, at: str | None, label: str | None) -> Loca
 
 
 HOST_PROFILE_FILE = "host-profile.json"
+MARKET_CACHE_FILE = "market-cache.json"
 
 
 MARKET_FILE = requestset.MARKET_FILE
@@ -542,7 +543,13 @@ async def run(args: argparse.Namespace) -> int:
         async def fetch(symbols: tuple[str, ...]) -> bytes:
             return await fetch_quotes(symbols, api_key)
 
-        poller = MarketPoller(watchlist, fetch, publish_market, on_quotes=portfolio.on_quotes)
+        poller = MarketPoller(
+            watchlist,
+            fetch,
+            publish_market,
+            on_quotes=portfolio.on_quotes,
+            cache=directory / MARKET_CACHE_FILE,  # a restart reuses the last round instead of spending credits
+        )
         pollers.append(poller)
         markets = asyncio.ensure_future(poller.run())
         shown = ", ".join(e.symbol for e in watchlist.display)
