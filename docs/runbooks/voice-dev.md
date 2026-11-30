@@ -76,8 +76,16 @@ What `--lan` changes:
 
 - atlas-ui also listens on the Mac's home-network address (10.x, 172.16–31.x or 192.168.x only; never on every address, and not at all if the Mac has no such address, in which case it says so and stays on localhost).
 - It allows those two origins as well as localhost.
+- `<your-mac>.local` is the Mac's **Local Hostname** (System Settings → General → Sharing; `scutil --get LocalHostName`), which is what the phone resolves. It is often not the same as `hostname`. If the Mac has no usable one, only the IP address is printed.
 - It uses its own certificate in `backend/.atlas-dev/tls-lan/`, naming `<your-mac>.local`, the IP address, and localhost. When the Mac's IP address changes (a new DHCP lease, another network), the next start makes a **new** CA and certificate, and the phone has to trust the new `ca.pem` again. The CA's private key is never saved: it signs that one certificate and is thrown away, so a phone that trusts it can't be fooled about any other site.
 - `--lan` needs a fixed `--port` (the default 8443 is fine).
+- **https://localhost:8443 on the Mac uses that certificate too**, so a Mac that trusts `tls/ca.pem` still warns. Trust the new one (the startup lines print this command with the path filled in), then restart the browser:
+
+  ```sh
+  security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db backend/.atlas-dev/tls-lan/ca.pem
+  ```
+
+  Or click **Advanced → Proceed to localhost**: the microphone and the WebSocket still work after that.
 
 Once per certificate, on an iPhone:
 
