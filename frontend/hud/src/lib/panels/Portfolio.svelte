@@ -129,9 +129,16 @@
       <ul class="list">
         {#each d.top_movers as m (m.symbol)}
           {@const s = m.change_pct > 0 ? 1 : m.change_pct < 0 ? -1 : 0}
+          {@const shares = d.holdings?.find((h) => h.symbol === m.symbol)?.quantity}
           <li class="row">
             <span class="mono">{m.symbol}</span>
-            <span class="sub mono">{m.weight_pct !== undefined ? `${m.weight_pct.toFixed(1)}%` : ''}{m.value ? ` · ${formatDecimal(m.value)}` : ''}</span>
+            <span class="sub mono"
+              >{m.weight_pct !== undefined ? `${m.weight_pct.toFixed(1)}%` : ''}{shares !== undefined
+                ? ` · ${formatDecimal(shares, 0)} sh`
+                : m.value
+                  ? ` · ${formatDecimal(m.value)}`
+                  : ''}</span
+            >
             <span class="mono" class:pos={s > 0} class:neg={s < 0}><span aria-hidden="true">{trendGlyph(s)}</span> {formatPct(m.change_pct)}</span>
           </li>
         {/each}

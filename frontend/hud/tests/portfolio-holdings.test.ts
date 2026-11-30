@@ -14,7 +14,7 @@ const DATA: Unlocked = {
   total_gain: '400.00',
   total_gain_pct: 15.38,
   as_of: NOW,
-  top_movers: [],
+  top_movers: [{ symbol: 'EXMPL', change_pct: 3.45, value: '1500.00', weight_pct: 40.5 }],
   holdings: [
     { symbol: 'EXMPL', kind: 'equity', quantity: '15', price: '100', priced: 'live', value: '1500.00', weight_pct: 40.5, day_change: '50.00', day_change_pct: 3.45, cost_basis: '1200.00', gain: '300.00', gain_pct: 25 },
     { symbol: 'NEWCO', kind: 'equity', quantity: '10', price: '80', priced: 'cost', value: '800.00', weight_pct: 21.6, day_change: '0.00', day_change_pct: 0, cost_basis: '800.00', gain: '0.00', gain_pct: 0 },
@@ -59,6 +59,8 @@ describe('all holdings (events.v1 1.5.0)', () => {
     try {
       expect(withList.target.textContent).toContain('View all 3 holdings');
       expect(withList.target.textContent).toContain('1 not priced live yet');
+      expect(withList.target.textContent).toContain('40.5% · 15 sh'); // shares, not value, in the movers
+      expect(kiosk.target.textContent).toContain('40.5% · 1,500.00'); // no holdings list: value, as before
       const view = [...withList.target.querySelectorAll('button')].find((b) => b.textContent?.startsWith('View all'));
       view?.click();
       await settle();
