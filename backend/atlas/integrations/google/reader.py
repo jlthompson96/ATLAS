@@ -3,8 +3,10 @@
 * Read-only. Bodies, subjects and events live in memory only (here and in atlas-core's index), never on disk (§2.7).
 * Panels: events.v1 ``EmailData`` / ``CalendarData`` (``secret``; atlas-ui redacts per device). Items: what
   ``atlas.core.control.check_item`` accepts, delivered only when new or changed.
-* The grant is re-read from the store when there is none or it failed, so running ``authorize`` again (the weekly
-  re-consent) is picked up without a restart.
+* The grant is re-read from the store at every mail check, so running ``authorize`` again (the weekly re-consent)
+  is picked up within 2 minutes, without a restart.
+* Nothing a sender controls can stop the loop (google-read review B1): every poll catches everything, an item the
+  core refuses is skipped (and logged by class), and an item counts as delivered only once the core took it.
 * Logs carry counts, sizes and error classes only.
 """
 
@@ -21,18 +23,21 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Final
 
 from atlas.integrations.google import api, oauth
+from atlas.integrations.google.api import fit
 from atlas.integrations.google.keychain import CLIENT_ITEM, GRANT_ITEM, SecretStore, StoreError
 
 log = logging.getLogger("atlas.google")
 Json = dict[str, Any]
 PublishPanel = Callable[[Json], Awaitable[None]]
 PublishItems = Callable[[list[Json]], Awaitable[None]]
+Pending = tuple[str, str, Json]  # (key, fingerprint, item)
 
 MAIL_EVERY_S: Final = 120.0
 CALENDAR_EVERY_S: Final = 300.0
 PANEL_MAIL: Final = 25  # events.v1 EmailData.items maxItems
 PANEL_EVENTS: Final = 20  # events.v1 CalendarData.events maxItems
 BATCH: Final = 60  # core.sock items.publish
+MAX_ITEM_BODY: Final = 64 * 1024  # atlas.core.control.check_item
 _PLAIN: Final = re.compile(r"^[A-Za-z0-9_-]{1,60}$")
 
 
@@ -123,6 +128,7 @@ class GoogleReader:
 
     async def poll_mail(self) -> None:
         now = self._clock()
+        self._load()  # a fresh `authorize` applies at the next check
         try:
             ids = await self._call(api.mail_ids)
             unread_ids = set(await self._call(api.mail_ids, api.UNREAD_QUERY))  # read state, without re-fetching
@@ -136,7 +142,7 @@ class GoogleReader:
                     self._delivered.pop("m:" + mid, None)
                 elif self._meta[mid].unread != (mid in unread_ids):
                     self._meta[mid] = dataclasses.replace(self._meta[mid], unread=mid in unread_ids)
-            items = []
+            items: list[Pending] = []
             for mid in ids:
                 meta = self._meta[mid]
                 key = "m:" + mid
@@ -144,19 +150,17 @@ class GoogleReader:
                 if self._delivered.get(key) == fingerprint:
                     continue
                 body = await self._call(api.mail_body, mid)
-                items.append(
-                    {
-                        "kind": "email",
-                        "id": mid,
-                        "observed_at": meta.received_at,
-                        "unread": meta.unread,
-                        "sender": meta.sender or None,
-                        "subject": meta.subject or None,
-                        "media_type": body.media_type,
-                        "body": body.data.decode("utf-8", errors="replace"),
-                    }
-                )
-                self._delivered[key] = fingerprint
+                item = {
+                    "kind": "email",
+                    "id": mid,
+                    "observed_at": meta.received_at,
+                    "unread": meta.unread,
+                    "sender": meta.sender or None,
+                    "subject": meta.subject or None,
+                    "media_type": body.media_type,
+                    "body": fit(body.data.decode("utf-8", errors="replace"), MAX_ITEM_BODY),
+                }
+                items.append((key, fingerprint, item))
             await self._deliver(items)
             self._failed_since.pop("mail", None)
             self._mail_panel = self._email_data(unread, ids)
@@ -164,9 +168,13 @@ class GoogleReader:
             await self._publish("email", self._mail_panel, now)
         except oauth.GrantExpired:
             await self._publish("email", self._mail_panel or {"unread": 0, "items": []}, now)
-        except (api.ApiError, oauth.OAuthError) as exc:
+        except (api.ApiError, oauth.OAuthError) as exc:  # their messages carry no content
             self._failed_since.setdefault("mail", now)
             log.warning("google: mail poll failed: %s", str(exc)[:120])
+            await self._publish("email", self._mail_panel or {"unread": 0, "items": []}, now)
+        except Exception as exc:  # anything else (a hostile message): the class only, the loop goes on
+            self._failed_since.setdefault("mail", now)
+            log.error("google: mail poll failed: %s", type(exc).__name__)
             await self._publish("email", self._mail_panel or {"unread": 0, "items": []}, now)
 
     def _email_data(self, unread: int, ids: list[str]) -> Json:
@@ -192,27 +200,27 @@ class GoogleReader:
         now = self._clock()
         try:
             found: list[api.Event] = await self._call(api.events, now)
-            items, keys = [], set()
+            items: list[Pending] = []
+            keys = set()
             for e in found:
                 key = "e:" + e.id
                 keys.add(key)
-                text = f"{e.title}\n{_local(e.start, e.all_day)} to {_local(e.end, e.all_day)}\n{e.location}\n\n{e.description}"
+                when = f"{_local(e.start, e.all_day)} to {_local(e.end, e.all_day)}"
+                text = fit(f"{e.title}\n{when}\n{e.location}\n\n{e.description}", MAX_ITEM_BODY)
                 fingerprint = hashlib.sha256(text.encode()).hexdigest()
                 if self._delivered.get(key) == fingerprint:
                     continue
-                items.append(
-                    {
-                        "kind": "calendar",
-                        "id": e.id,
-                        "observed_at": e.start,
-                        "unread": False,
-                        "sender": None,
-                        "subject": e.title,
-                        "media_type": "text/plain",
-                        "body": text,
-                    }
-                )
-                self._delivered[key] = fingerprint
+                item = {
+                    "kind": "calendar",
+                    "id": e.id,
+                    "observed_at": e.start,
+                    "unread": False,
+                    "sender": None,
+                    "subject": e.title,
+                    "media_type": "text/plain",
+                    "body": text,
+                }
+                items.append((key, fingerprint, item))
             for key in [k for k in self._delivered if k.startswith("e:") and k not in keys]:
                 del self._delivered[key]
             await self._deliver(items)
@@ -233,12 +241,31 @@ class GoogleReader:
             self._failed_since.setdefault("calendar", now)
             log.warning("google: calendar poll failed: %s", str(exc)[:120])
             await self._publish("calendar", self._cal_panel or {"events": []}, now)
+        except Exception as exc:  # anything else (a hostile invite): the class only, the loop goes on
+            self._failed_since.setdefault("calendar", now)
+            log.error("google: calendar poll failed: %s", type(exc).__name__)
+            await self._publish("calendar", self._cal_panel or {"events": []}, now)
 
     # --- publishing ----------------------------------------------------------------------------------------
 
-    async def _deliver(self, items: list[Json]) -> None:
+    async def _deliver(self, items: list[Pending]) -> None:
+        """Batches; a refused batch is retried one item at a time, so one bad item costs only itself. An item is
+        recorded as delivered only when the core took it (else it is tried again next time)."""
         for i in range(0, len(items), BATCH):
-            await self._publish_items(items[i : i + BATCH])
+            batch = items[i : i + BATCH]
+            try:
+                await self._publish_items([it for _, _, it in batch])
+                done = batch
+            except Exception:
+                done = []
+                for one in batch:
+                    try:
+                        await self._publish_items([one[2]])
+                        done.append(one)
+                    except Exception as exc:
+                        log.warning("google: an item was refused: %s", type(exc).__name__)
+            for key, fingerprint, _ in done:
+                self._delivered[key] = fingerprint
 
     async def _publish(self, panel_id: str, data: Json, now: int) -> None:
         payload: Json = {
@@ -257,11 +284,15 @@ class GoogleReader:
             log.error("google: %s panel not published: %s", panel_id, type(exc).__name__)
 
     async def run(self) -> None:
-        self._load()
         next_cal = 0.0
         while True:
-            await self.poll_mail()
+            for poll, due in ((self.poll_mail, True), (self.poll_calendar, time.monotonic() >= next_cal)):
+                if not due:
+                    continue
+                try:
+                    await poll()
+                except Exception as exc:  # belt and braces: the loop never ends on its own
+                    log.error("google: poll failed: %s", type(exc).__name__)
             if time.monotonic() >= next_cal:
-                await self.poll_calendar()
                 next_cal = time.monotonic() + CALENDAR_EVERY_S
             await asyncio.sleep(MAIL_EVERY_S)

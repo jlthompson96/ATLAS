@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import hashlib
+import http.client
 import http.server
 import json
 import secrets
@@ -22,7 +23,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Final
 
 AUTH_URL: Final = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -51,7 +52,7 @@ class GrantExpired(OAuthError):
 @dataclass(frozen=True)
 class Client:
     client_id: str
-    client_secret: str
+    client_secret: str = field(repr=False)  # review S4: never in a repr, a log line or a traceback
 
     @classmethod
     def from_download(cls, doc: Any) -> Client:
@@ -76,8 +77,8 @@ class Client:
 
 @dataclass(frozen=True)
 class Grant:
-    refresh_token: str
-    consented_at: int  # epoch ms
+    refresh_token: str = field(repr=False)
+    consented_at: int = 0  # epoch ms
 
     @property
     def expires_at(self) -> int:
@@ -133,7 +134,7 @@ def _post(url: str, form: dict[str, str]) -> Json:
         if code == "invalid_grant":
             raise GrantExpired("Google refused the grant (invalid_grant): run authorize again") from None
         raise OAuthError(f"Google refused the request ({code})") from None
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         raise OAuthError(f"Google isn't reachable ({type(exc).__name__})") from None
     if len(raw) > MAX_RESPONSE:
         raise OAuthError("Google's answer is too large")
@@ -173,10 +174,16 @@ def exchange(client: Client, code: str, verifier: str, redirect_uri: str, now_ms
     refresh_token = doc.get("refresh_token")
     try:
         _check_scopes(doc.get("scope"))
-    except OAuthError:
+    except OAuthError as wrong:
+        failed = False
         for token in (doc.get("access_token"), refresh_token):
             if isinstance(token, str):
-                revoke(token)  # a grant broader (or narrower) than asked for is never kept
+                try:
+                    revoke(token)  # a grant broader (or narrower) than asked for is never kept
+                except OAuthError:
+                    failed = True  # review S3: try the other one too, and say so
+        if failed:
+            raise OAuthError(f"{wrong}; revoking failed: remove ATLAS at myaccount.google.com/permissions") from None
         raise
     if not isinstance(refresh_token, str) or not refresh_token:
         raise OAuthError(
@@ -200,7 +207,10 @@ def refresh(client: Client, grant: Grant, now_ms: int) -> tuple[str, int]:
     if not isinstance(token, str) or not token or not isinstance(ttl, int) or not 60 <= ttl <= 86400:
         raise OAuthError("Google's token answer is malformed")
     if "scope" in doc:
-        _check_scopes(doc["scope"])
+        try:
+            _check_scopes(doc["scope"])
+        except OAuthError as exc:  # the grant changed under us: treat it as gone, never use it
+            raise GrantExpired(f"{exc}: run authorize again") from None
     return token, now_ms + (ttl - 60) * 1000
 
 
@@ -259,10 +269,16 @@ class LoopbackReceiver:
         receiver = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
+            timeout = 10  # review S2: an idle connection can't hold the listener past the deadline
+
             def do_GET(self) -> None:
-                query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-                got_state = (query.get("state") or [""])[0]
-                if not secrets.compare_digest(got_state, receiver.state):
+                parts = urllib.parse.urlsplit(self.path)
+                query = urllib.parse.parse_qs(parts.query)
+                if parts.path != "/" or "state" not in query:  # favicon, a scan: answered, ignored
+                    self.send_error(404)
+                    return
+                got_state = query["state"][0]
+                if not secrets.compare_digest(got_state.encode(), receiver.state.encode()):
                     receiver.error = "state mismatch (a stale or foreign redirect)"
                 elif "error" in query:
                     receiver.error = f"Google says {(query['error'][0])[:40]}"

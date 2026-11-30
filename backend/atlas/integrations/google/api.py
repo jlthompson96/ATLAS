@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import http.client
 import json
 import re
 import urllib.error
@@ -94,7 +95,7 @@ def get_json(url: str, token: str) -> Json:
         if exc.code == 401:
             raise AccessExpired("access token expired") from None
         raise ApiError(f"{parts.path.rsplit('/', 1)[-1] or 'call'}: HTTP {exc.code}") from None
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         raise ApiError(f"Google isn't reachable ({type(exc).__name__})") from None
     if len(raw) > MAX_RESPONSE:
         raise ApiError("answer too large")
@@ -109,6 +110,11 @@ def get_json(url: str, token: str) -> Json:
 
 def _text(value: Any, limit: int = MAX_TEXT) -> str:
     return value[:limit] if isinstance(value, str) else ""
+
+
+def fit(text: str, max_bytes: int) -> str:
+    """At most ``max_bytes`` of UTF-8, cut on a character boundary; lone surrogates replaced (review B1)."""
+    return text.encode("utf-8", errors="replace")[:max_bytes].decode("utf-8", errors="ignore")
 
 
 # --- Gmail ---------------------------------------------------------------------------------------------------
@@ -145,7 +151,8 @@ def mail_meta(token: str, mid: str) -> Mail:
         received = int(doc.get("internalDate", 0))
     except (TypeError, ValueError):
         received = 0
-    labels = doc.get("labelIds") or []
+    labels = doc.get("labelIds")
+    labels = labels if isinstance(labels, list) else []
     return Mail(mid, _text(headers.get("from")), _text(headers.get("subject")), max(received, 0), "UNREAD" in labels)
 
 
@@ -176,9 +183,9 @@ def mail_body(token: str, mid: str) -> Body:
                     charset = m.group(1) if m else charset
             try:
                 text = raw.decode(charset, errors="replace")
-            except LookupError:
+            except (LookupError, UnicodeError):  # unknown or hostile charsets (review B1): plain UTF-8 instead
                 text = raw.decode("utf-8", errors="replace")
-            found[mime] = text.encode("utf-8")[:MAX_BODY]
+            found[mime] = fit(text, MAX_BODY).encode("utf-8")
         stack.extend(p for p in reversed(part.get("parts") or []) if isinstance(p, dict))
     for mime in ("text/plain", "text/html"):
         if mime in found:
@@ -242,6 +249,8 @@ def events(token: str, now_ms: int) -> list[Event]:
             continue
         eid, s, f = e.get("id"), _when(e.get("start"), zone), _when(e.get("end"), zone)
         if not isinstance(eid, str) or not EVENT_ID.fullmatch(eid) or s is None or f is None:
+            continue
+        if not 0 <= s[0] < 10**14 or not 0 <= f[0] < 10**14:  # an invite "from 1960" (review B1)
             continue
         out.append(
             Event(eid, _text(e.get("summary")) or "(no title)", s[0], max(f[0], s[0]), s[1], _text(e.get("location")),

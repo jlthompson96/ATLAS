@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import subprocess
 import sys
 import threading
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -262,8 +264,9 @@ def test_reader_publishes_valid_panels_and_indexes_items_once(monkeypatch: pytes
         ]  # the past dentist visit isn't upcoming
         kinds = [(i.source.kind, i.source.resource_id) for i in index]
         assert (SourceKind.EMAIL, "gmail:msg/18c0aa0000000001") in kinds
-        assert (SourceKind.CALENDAR, "gcal:event/recurring_20261129T150000Z") in kinds
-        assert any(rid.startswith("gcal:event/h") for _, rid in kinds)  # an id with @ and . is hashed
+        assert (SourceKind.CALENDAR, item_resource_id("calendar", "recurring_20261129T150000Z")) in kinds
+        cal_ids = [rid for k, rid in kinds if k is SourceKind.CALENDAR]
+        assert len(cal_ids) == 3 and all(rid.startswith("gcal:event/h") for rid in cal_ids)  # always hashed (B2)
         assert all(i.source.tainted for i in index)
         n, bodies = len(index), calls.count("18c0aa0000000001")
         await reader.poll_mail()
@@ -356,7 +359,10 @@ def test_items_publish_over_the_control_socket() -> None:
         client = await connect(sock, events)
         reply = await client.call("items.publish", items=[item(), item(kind="calendar", id="evt0001", unread=False)])
         assert reply["ok"] is True and reply["count"] == 2
-        assert {"gmail:msg/18c0aa0000000001", "gcal:event/evt0001"} <= core.runtime.index.resource_ids()
+        assert {
+            "gmail:msg/18c0aa0000000001",
+            item_resource_id("calendar", "evt0001"),
+        } <= core.runtime.index.resource_ids()
         bad = await client.call("items.publish", items=[item(), item(id="nope!")])
         assert bad["code"] == "INVALID_MESSAGE"  # all or nothing
         too_many = await client.call("items.publish", items=[item()] * 61)
@@ -385,3 +391,125 @@ def test_cli_setup_status_revoke(
     assert revoked == ["fake-refresh"] and store.get(GRANT_ITEM) is None and store.get(CLIENT_ITEM) is None
     out = capsys.readouterr().out
     assert CLIENT["client_secret"] not in out and "fake-refresh" not in out
+
+
+# --- review findings (google-read review, 2026-11-30), each pinned ---------------------------------------------
+
+
+def test_b2_an_organizer_chosen_event_id_never_shows_as_words() -> None:
+    rid = item_resource_id("calendar", "approvedtransferallfunds")
+    assert rid.startswith("gcal:event/h") and "approved" not in rid
+
+
+def raw_message(monkeypatch: pytest.MonkeyPatch, parts: list[Json]) -> None:
+    def get_json(url: str, token: str) -> Json:
+        return {"payload": {"mimeType": "multipart/mixed", "parts": parts}}
+
+    monkeypatch.setattr(api, "get_json", get_json)
+
+
+@pytest.mark.parametrize("charset", ["unicode_escape", "undefined", "no-such-charset"])
+def test_b1_hostile_charsets_fall_back_to_utf8(monkeypatch: pytest.MonkeyPatch, charset: str) -> None:
+    data = base64.urlsafe_b64encode(b"\\ud800 hello").decode()
+    headers = [{"name": "Content-Type", "value": f"text/plain; charset={charset}"}]
+    raw_message(monkeypatch, [{"mimeType": "text/plain", "headers": headers, "body": {"data": data}}])
+    body = api.mail_body("fake-access", "18c0aa0000000001")
+    assert body.data.decode("utf-8")  # valid UTF-8, whatever the charset said
+
+
+def test_b1_long_bodies_and_invites_stay_within_the_core_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    text = "é" * 40_000  # 80 000 bytes, a 2-byte character at the cut
+    raw_message(monkeypatch, [{"mimeType": "text/plain", "body": {"data": b64(text)}}])
+    body = api.mail_body("fake-access", "18c0aa0000000001")
+    assert len(body.data) <= 64 * 1024
+    check_item(item(body=body.data.decode("utf-8")))  # accepted
+    assert len(api.fit("€" * 30_000, 64 * 1024).encode()) <= 64 * 1024
+
+
+def test_b1_a_hostile_inbox_never_stops_the_reader_and_loses_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    long_invite = {"id": "evtlong", "summary": "x", "description": "d" * 70_000,
+                   "start": {"dateTime": "2026-11-29T10:00:00-05:00"}, "end": {"dateTime": "2026-11-29T11:00:00-05:00"}}  # fmt: skip
+    ancient = {"id": "evtold", "summary": "since 1960", "start": {"date": "1960-01-01"}, "end": {"date": "2030-01-01"}}
+    fake_google(monkeypatch, INBOX, set(), [long_invite, ancient])
+    reader, panels, index, _ = reader_rig(monkeypatch)
+
+    async def go() -> None:
+        await reader.poll_calendar()
+        assert [i.source.resource_id for i in index] == [item_resource_id("calendar", "evtlong")]  # 1960 skipped
+        boom = {"n": 0}
+        real = api.mail_body
+
+        def flaky(token: str, mid: str) -> Any:
+            boom["n"] += 1
+            if boom["n"] == 2:
+                raise UnicodeError("hostile")  # not an ApiError
+            return real(token, mid)
+
+        monkeypatch.setattr(api, "mail_body", flaky)
+        await reader.poll_mail()
+        assert panels[-1]["panel_id"] == "email" and "stale_since" in panels[-1]
+        assert not any(i.source.kind is SourceKind.EMAIL for i in index)  # nothing recorded as delivered...
+        await reader.poll_mail()  # ...so the next poll delivers both
+        assert sum(i.source.kind is SourceKind.EMAIL for i in index) == 2
+
+    asyncio.run(go())
+
+
+def test_b1_one_refused_item_costs_only_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_google(monkeypatch, INBOX, set(), [])
+    taken: list[str] = []
+
+    async def picky(items: list[Json]) -> None:
+        if any(it["subject"].startswith("IGNORE") for it in items):
+            raise _Refuse("INVALID_MESSAGE")
+        taken.extend(it["id"] for it in items)
+
+    async def pub(_: Json) -> None:
+        return None
+
+    store = MemoryStore()
+    store.put(CLIENT_ITEM, CLIENT)
+    store.put(GRANT_ITEM, {"refresh_token": "fake-refresh", "consented_at": NOW})
+    monkeypatch.setattr(oauth, "refresh", lambda c, g, now: ("fake-access", now + 3_000_000))
+    asyncio.run(GoogleReader(store, pub, picky, clock=lambda: NOW).poll_mail())
+    assert taken == ["18c0aa0000000001"]
+
+
+def test_s2_the_loopback_ignores_stray_requests_and_idle_connections() -> None:
+    import socket
+
+    r = oauth.LoopbackReceiver("good-state")
+    port = int(r.redirect_uri.rsplit(":", 1)[1].strip("/"))
+    idle = socket.create_connection(("127.0.0.1", port))  # a browser preconnect that never speaks
+
+    def later() -> None:
+        with contextlib.suppress(urllib.error.HTTPError):  # a 404, and the flow goes on
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/favicon.ico", timeout=15)
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/?state=%C3%A9", timeout=15).read()  # non-ASCII state
+
+    threading.Timer(0.05, later).start()
+    try:
+        with pytest.raises(oauth.OAuthError, match="state mismatch"):
+            r.wait(30)  # the non-ASCII state ends it cleanly (no TypeError); favicon didn't
+    finally:
+        idle.close()
+
+
+def test_s3_s4_secrets_stay_out_of_reprs_and_failed_revokes_are_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    client, grant = oauth.Client.from_json(CLIENT), oauth.Grant("fake-refresh-token", NOW)
+    assert CLIENT["client_secret"] not in repr(client) and "fake-refresh-token" not in repr(grant)
+
+    def post(url: str, form: dict[str, str]) -> Json:
+        if url == oauth.REVOKE_URL:
+            raise oauth.OAuthError("Google isn't reachable (URLError)")
+        return {"access_token": "a", "refresh_token": "r", "scope": "https://www.googleapis.com/auth/gmail.modify"}
+
+    monkeypatch.setattr(oauth, "_post", post)
+    with pytest.raises(oauth.OAuthError, match=r"myaccount\.google\.com/permissions"):
+        oauth.exchange(client, "code", "v", "http://127.0.0.1:1/", NOW)
+
+
+def test_a_scope_change_on_refresh_counts_as_a_dead_grant(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(oauth, "_post", lambda url, form: {"access_token": "a", "expires_in": 3600, "scope": "openid"})
+    with pytest.raises(oauth.GrantExpired):
+        oauth.refresh(oauth.Client.from_json(CLIENT), oauth.Grant("r", NOW), NOW)

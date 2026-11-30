@@ -81,8 +81,8 @@ class KeychainStore:
         target = " ".join(f'"{k}"' for k in self._keychain)  # a temp-file path in tests; never user input
         command = f'add-generic-password -a {ACCOUNT} -s {item} -w "{_encode(value)}" -U {target}\n'
         done = self._run(["-i"], stdin=command)
-        if done.returncode != 0 or "error" in done.stderr.lower():
-            raise StoreError(f"can't write {item} to the Keychain")
+        if done.returncode != 0 or "error" in done.stderr.lower() or self.get(item) != dict(value):
+            raise StoreError(f"can't write {item} to the Keychain")  # read back: a cut-off line is caught
 
     def delete(self, item: str) -> None:
         done = self._run(["delete-generic-password", "-a", ACCOUNT, "-s", item, *self._keychain])

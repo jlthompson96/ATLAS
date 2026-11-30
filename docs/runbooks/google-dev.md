@@ -4,7 +4,9 @@ Source: PLAN §2.10 (R-MAIL: Gmail API, split grants, Testing status, weekly re-
 
 This is the Phase 4 proof of concept on the Mac. ATLAS gets **read-only** access: `gmail.readonly` and `calendar.readonly`. It can't send, delete, label or change anything; sending is a separate grant that only `atlas-executor` will hold, later.
 
-**Decision recorded 2026-11-30 (owner):** PLAN §7.0 keeps real OAuth tokens off the Mac. For this PoC the owner chose to authorize on the Mac, with the token encrypted at rest in the macOS Keychain (never a plain file), read scopes only, and Google's 7-day expiry. It moves to the Pi (systemd-creds, `google-read-refresh-token`) when atlas-google is deployed there.
+**Decision recorded 2026-11-30 (owner):** PLAN §7.0 keeps real OAuth tokens off the Mac. For this PoC the owner chose to authorize on the Mac, with the token in the macOS Keychain (encrypted at rest, never a plain file), read scopes only, and Google's 7-day expiry. It moves to the Pi (systemd-creds, `google-read-refresh-token`) when atlas-google is deployed there.
+
+**What the Keychain does and doesn't protect** (review S1): it keeps the token off disk in plain form (a copied home folder or backup doesn't contain it readable). It does **not** keep it from other programs running as you: items written with `/usr/bin/security` can be read back by any process of your user without a prompt. The real limits on a stolen token are its scopes (read only) and Google's 7-day expiry; and `revoke` ends it at once.
 
 ## Privacy rules (read once)
 
@@ -38,7 +40,6 @@ rm ~/Downloads/client_secret_*.json                                             
 
 `authorize` opens Google's consent page in your browser. Expect **"Google hasn't verified this app"**: that's your own Testing app; choose *Continue*. Check that it asks only to **read** your email and **see** your calendars, then allow. The browser returns to `http://127.0.0.1:<port>/` on this Mac, ATLAS exchanges the code (PKCE, state checked) and stores the refresh token in the Keychain. Nothing is printed except "Authorized until <date>".
 
-macOS may ask whether `security` (or Python) may access the Keychain item: allow.
 
 ## Run it
 
@@ -50,7 +51,7 @@ macOS may ask whether `security` (or Python) may access the Keychain item: allow
 - **Email panel:** unread count and the latest messages (sender, subject, time), refreshed every 2 minutes. Privacy mode: the count only.
 - **Calendar panel:** the next 7 days, refreshed every 5 minutes. Privacy mode: the next event's time only.
 - **Ask:** "any email from Dana today?", "what's on my calendar tomorrow?". The model lists items as references and reads a message only through the isolated reader; it can't act on what a message says, and nothing is sent.
-- **Weekly:** from 24 h before the token expires the panels say *expiring*; after, *expired*. Run `authorize` again (two clicks), then restart the dev server.
+- **Weekly:** from 24 h before the token expires the panels say *expiring*; after, *expired*. Run `authorize` again (two clicks); the running dev server picks it up at its next mail check (within 2 minutes).
 
 ## Revoke
 
@@ -65,3 +66,4 @@ Or at <https://myaccount.google.com/permissions> → ATLAS → Remove access. Pa
 - The HUD re-authorization flow (§2.10) and its redirect on the Pi (no browser on the Pi: needs a spike and an events proposal).
 - atlas-google on the Pi: unit, systemd-creds, egress through `atlas-egress` (allowlist in services.md §3), packet capture for the final host list.
 - RT-1..7 red-team runs against real-looking mail.
+- Mail that leaves the 7-day window and cancelled events stay in atlas-core's in-memory index until a restart (there's no `items.remove` yet), so ATLAS could still mention a cancelled meeting that day.

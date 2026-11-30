@@ -792,20 +792,15 @@ MAX_ITEM_BODY: Final = 64 * 1024
 MAX_ITEM_TEXT: Final = 500
 _GMAIL_ID: Final = re.compile(r"^[0-9a-f]{6,32}$")
 _EVENT_ID: Final = re.compile(r"^[A-Za-z0-9_@.-]{1,1024}$")
-_PLAIN_PATH: Final = re.compile(r"^[A-Za-z0-9_-]{1,52}$")
 
 
 def item_resource_id(kind: str, provider_id: str) -> str:
-    """``gmail:msg/<id>`` or ``gcal:event/<id>``. Calendar IDs can be long or carry ``@`` / ``.``: those are hashed,
-    so the resource ID stays an opaque provider-derived token (atlas.core.taint, review F4)."""
+    """``gmail:msg/<hex id>`` or ``gcal:event/h<hash>``. Calendar event IDs are **always** hashed: whoever creates an
+    event may choose its ID, and an invite keeps it, so it could carry words into the planner's view (review F4;
+    google-read review B2). Gmail IDs are assigned by Gmail (hex)."""
     if kind == "email":
         return f"gmail:msg/{provider_id}"
-    path = (
-        provider_id
-        if _PLAIN_PATH.fullmatch(provider_id)
-        else "h" + hashlib.sha256(provider_id.encode()).hexdigest()[:40]
-    )
-    return f"gcal:event/{path}"
+    return f"gcal:event/h{hashlib.sha256(provider_id.encode()).hexdigest()[:40]}"
 
 
 def check_item(payload: Any) -> UntrustedContent:
