@@ -29,11 +29,34 @@ def _name(cn: str) -> x509.Name:
     )
 
 
+def _san(name: str) -> x509.GeneralName:
+    try:
+        return x509.IPAddress(ipaddress.ip_address(name))
+    except ValueError:
+        return x509.DNSName(name)
+
+
+def _covers(cert_pem: Path, names: Sequence[str]) -> bool:
+    """Does the existing server certificate already name all of ``names``? (A LAN address can change.)"""
+    try:
+        cert = x509.load_pem_x509_certificate(cert_pem.read_bytes())
+        sans = set(cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value)
+    except (OSError, ValueError, x509.ExtensionNotFound):
+        return False
+    return {_san(n) for n in names} <= sans
+
+
 def make_dev_tls(directory: Path, names: Sequence[str] = ()) -> tuple[Path, Path, Path]:
-    """Create (or reuse) ``ca.pem``, ``server.pem``, ``server.key`` in ``directory``."""
+    """Create (or reuse) ``ca.pem``, ``server.pem``, ``server.key`` in ``directory``.
+
+    The CA's private key is never written anywhere: it signs the one server certificate and is discarded, so trusting
+    ``ca.pem`` (on your Mac, or on a phone with ``--lan``) can't be abused to vouch for any other site. When ``names``
+    (DNS names or IP addresses) aren't all in the existing certificate, a new CA and certificate are made, and the
+    new ``ca.pem`` has to be trusted again.
+    """
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     ca_pem, cert_pem, key_pem = directory / "ca.pem", directory / "server.pem", directory / "server.key"
-    if ca_pem.exists() and cert_pem.exists() and key_pem.exists():
+    if ca_pem.exists() and cert_pem.exists() and key_pem.exists() and _covers(cert_pem, names):
         return ca_pem, cert_pem, key_pem
     now = dt.datetime.now(dt.UTC)
     ca_key = ec.generate_private_key(ec.SECP256R1())
@@ -63,7 +86,7 @@ def make_dev_tls(directory: Path, names: Sequence[str] = ()) -> tuple[Path, Path
         x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
         x509.IPAddress(ipaddress.ip_address("::1")),
     ]
-    sans += [x509.DNSName(n) for n in names]
+    sans += [_san(n) for n in names if _san(n) not in sans]
     cert = (
         x509.CertificateBuilder()
         .subject_name(_name("localhost"))

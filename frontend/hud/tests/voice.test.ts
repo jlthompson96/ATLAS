@@ -157,3 +157,81 @@ describe('voice badge', () => {
     expect(voiceBadge({ ...host, voice: { status: 'unavailable', wake_word: 'off' } }).text).toMatch(/UNAVAILABLE/);
   });
 });
+
+import { Endpointer } from '../src/lib/voice/endpoint';
+
+const quiet = (ms: number, level = 0.05): number[] => Array(Math.round(ms / 16)).fill(level);
+const loud = (ms: number, level = 0.4): number[] => Array(Math.round(ms / 16)).fill(level);
+
+describe('end of turn (tap mode)', () => {
+  it('ends about 700 ms after speech stops', () => {
+    const e = new Endpointer();
+    expect(e.push(quiet(300))).toBeNull();
+    expect(e.push(loud(1200))).toBeNull();
+    expect(e.push(quiet(600))).toBeNull(); // a pause shorter than the end window
+    expect(e.push(loud(400))).toBeNull();
+    expect(e.push(quiet(720))).toBe('end');
+    expect(e.push(quiet(1000))).toBeNull(); // only once
+  });
+
+  it('gives up when nothing sounds like speech', () => {
+    const e = new Endpointer();
+    expect(e.push(quiet(5900))).toBeNull();
+    expect(e.push(quiet(200))).toBe('no-speech');
+  });
+
+  it('ignores clicks shorter than real speech', () => {
+    const e = new Endpointer();
+    e.push(quiet(200));
+    e.push(loud(100)); // a tap on the phone, a cough
+    expect(e.push(quiet(2000))).toBeNull();
+    expect(e.heardSpeech).toBe(false);
+  });
+
+  it('adapts to a noisy room and still hears speech above it', () => {
+    const e = new Endpointer();
+    e.push(quiet(500, 0.2)); // fan noise above the minimum threshold
+    expect(e.threshold).toBeGreaterThan(0.25);
+    expect(e.push(loud(800, 0.55))).toBeNull();
+    expect(e.heardSpeech).toBe(true);
+    expect(e.push(quiet(720, 0.2))).toBe('end');
+  });
+
+  it('starting to talk on the very first frame still works', () => {
+    const e = new Endpointer();
+    expect(e.push(loud(600))).toBeNull();
+    expect(e.heardSpeech).toBe(true);
+  });
+});
+
+describe('tap mode in the store', () => {
+  it('the Talk button stops by itself when you stop talking', async () => {
+    const { store, t, voice } = rig();
+    await store.togglePtt();
+    expect(store.pttActive).toBe(true);
+    for (let i = 0; i < 12; i++) voice.onChunk?.({ pcm: 'QUJD', levels: loud(100) });
+    for (let i = 0; i < 8; i++) voice.onChunk?.({ pcm: 'QUJD', levels: quiet(100) });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(store.pttActive).toBe(false);
+    expect(t.last('ptt.stop')?.payload).toEqual({});
+  });
+
+  it('tap mode with silence cancels and says so', async () => {
+    const { store, t, voice } = rig();
+    await store.togglePtt();
+    for (let i = 0; i < 64; i++) voice.onChunk?.({ pcm: 'QUJD', levels: quiet(100) }); // 64 x 96 ms > 6 s
+    await Promise.resolve();
+    expect(t.last('ptt.stop')?.payload).toEqual({ cancel: true });
+    expect(store.notices.at(-1)?.text).toMatch(/didn't hear anything/);
+  });
+
+  it('holding Space never ends on silence', async () => {
+    const { store, voice } = rig();
+    await store.startTalk('hold');
+    for (let i = 0; i < 12; i++) voice.onChunk?.({ pcm: 'QUJD', levels: loud(100) });
+    for (let i = 0; i < 30; i++) voice.onChunk?.({ pcm: 'QUJD', levels: quiet(100) });
+    await Promise.resolve();
+    expect(store.pttActive).toBe(true);
+  });
+});

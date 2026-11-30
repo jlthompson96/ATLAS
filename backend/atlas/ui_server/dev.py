@@ -34,12 +34,15 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import io
+import ipaddress
 import json
 import logging
 import os
 import shutil
 import signal
+import socket
 import sys
 import tempfile
 import time
@@ -207,9 +210,27 @@ async def _idle_sleep_loop(controller: HostPowerController) -> None:
             log.info("idle sleep: %s", type(answer).__name__)
 
 
-def ensure_dev_files(directory: Path) -> tuple[Path, Path, bytes, str]:
+def lan_identity() -> tuple[str, str] | None:
+    """(this Mac's LAN IPv4 address, its Bonjour name ``<host>.local``), or None without a private LAN address.
+
+    The UDP "connect" sends nothing; it only asks the OS which local address would route outward.
+    """
+    with contextlib.suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect(("192.0.2.1", 9))  # TEST-NET-1: never contacted
+        ip = s.getsockname()[0]
+        if ipaddress.ip_address(ip).is_private and not ipaddress.ip_address(ip).is_loopback:
+            host = socket.gethostname().split(".")[0].lower()
+            return ip, f"{host}.local"
+    return None
+
+
+def ensure_dev_files(directory: Path, lan: tuple[str, str] | None = None) -> tuple[Path, Path, bytes, str]:
+    """``lan``: also serve the HUD on the home network (``--lan``), with its own certificate in ``tls-lan/``."""
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    _, cert, tls_key = make_dev_tls(directory / "tls")
+    if lan is None:
+        _, cert, tls_key = make_dev_tls(directory / "tls")
+    else:
+        _, cert, tls_key = make_dev_tls(directory / "tls-lan", names=lan)
     key_file, pin_file = directory / "device-token-key", directory / "stepup-pin-hash"
     if not key_file.exists():
         fd = os.open(key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -373,7 +394,10 @@ async def start_voice(args: argparse.Namespace, directory: Path, sock: Path) -> 
 
 async def run(args: argparse.Namespace) -> int:
     directory = Path(args.dir)
-    cert, tls_key, device_key, pin_hash = ensure_dev_files(directory)
+    lan = lan_identity() if args.lan else None
+    if args.lan and lan is None:
+        print("--lan: this Mac has no private LAN address right now; serving on localhost only.")
+    cert, tls_key, device_key, pin_hash = ensure_dev_files(directory, lan)
     static_dir = Path(args.static_dir)
     if not (static_dir / "index.html").is_file():
         print(f"The HUD is not built: run `npm ci --ignore-scripts && npm run build` in {static_dir.parent}")
@@ -484,12 +508,19 @@ async def run(args: argparse.Namespace) -> int:
         core_socket=sock,
         voice_socket=voice_sock if voice is not None else None,
         market_socket=sock_dir / "market.sock",
+        hosts=("127.0.0.1", lan[0]) if lan else ("127.0.0.1",),
+        extra_origins=tuple(f"https://{name}:{args.port}" for name in lan) if lan else (),
     )
     server = build_server(cfg)
     await server.start()
     await asyncio.wait_for(server.core_connected.wait(), 10)
     url = f"https://localhost:{server.bound_port}"
     print(f"\nATLAS dev server: {url}")
+    if lan is not None:
+        print(
+            f"On your home network (phone): https://{lan[1]}:{server.bound_port} or https://{lan[0]}:{server.bound_port}"
+            f"  (trust {directory}/tls-lan/ca.pem on the phone first: docs/runbooks/voice-dev.md)"
+        )
     print(f"Pairing code (remote device, 10 min, single use): {server.pairing.create('remote')}")
     if args.kiosk_code:
         print(f"Pairing code (kiosk, view-only): {server.pairing.create('kiosk')}")
@@ -568,6 +599,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--no-markets", action="store_true", help="don't fetch market data this run")
     parser.add_argument(
         "--voice", action="store_true", help="tap-to-talk: run atlas-voice (docs/runbooks/voice-dev.md)"
+    )
+    parser.add_argument(
+        "--lan", action="store_true", help="also serve on this Mac's home-network address, for a phone (voice-dev.md)"
     )
     parser.add_argument("--voice-python", default=str(REPO / "backend" / ".venv-voice" / "bin" / "python"))
     parser.add_argument("--voice-models", default=None, help="default: DIR/models")

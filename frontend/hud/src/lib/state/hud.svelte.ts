@@ -19,6 +19,7 @@ import type {
 import { REQUEST_RESULT_MESSAGES, resultMessage } from '../format/codes';
 import { safeText } from '../format/text';
 import { EnvelopeBuffer } from '../orb/envelope';
+import { Endpointer } from '../voice/endpoint';
 import { announceText } from '../orb/spec';
 import type { ClockSync } from '../protocol/clock';
 import type { ConnectionStatus } from '../protocol/client';
@@ -117,7 +118,13 @@ export class HudStore {
   private noticeSeq = 0;
   private transport: Transport | null = null;
   private voiceIO: VoiceIO | null = null;
-  private talk: { chunk: number; accepted: boolean; queued: string[]; timer: ReturnType<typeof setTimeout> | null } | null = null;
+  private talk: {
+    chunk: number;
+    accepted: boolean;
+    queued: string[];
+    timer: ReturnType<typeof setTimeout> | null;
+    endpoint: Endpointer | null; // tap mode: ends the turn when you stop talking
+  } | null = null;
   private talkStarting: Promise<void> | null = null;
   private clientNow: () => number;
 
@@ -365,20 +372,27 @@ export class HudStore {
 
   // --- tap-to-talk (ADR 0003) -------------------------------------------------------------------------
 
+  /** The Talk button: tap once and speak; the turn ends when you stop talking (or tap again). */
   async togglePtt(): Promise<void> {
     if (this.pttActive || this.talkStarting) await this.stopTalk();
-    else await this.startTalk();
+    else await this.startTalk('tap');
   }
 
   /**
    * Start a recording. The microphone opens at once (so the first word isn't lost while ptt.start travels);
    * its chunks are held until the server accepts, then sent as ptt.audio, 100 ms each, with no reply expected.
    */
-  async startTalk(): Promise<void> {
+  async startTalk(mode: 'hold' | 'tap' = 'hold'): Promise<void> {
     if (this.pttActive || this.talkStarting) return;
     this.voiceIO?.unlock();
     this.voiceIO?.stopPlayback();
-    const talk = { chunk: 0, accepted: false, queued: [] as string[], timer: null as ReturnType<typeof setTimeout> | null };
+    const talk = {
+      chunk: 0,
+      accepted: false,
+      queued: [] as string[],
+      timer: null as ReturnType<typeof setTimeout> | null,
+      endpoint: mode === 'tap' ? new Endpointer() : null
+    };
     this.talk = talk;
     let done!: () => void;
     this.talkStarting = new Promise<void>((resolve) => (done = resolve));
@@ -419,6 +433,12 @@ export class HudStore {
     this.audio.mic.push(this.serverNow(), 16, c.levels);
     if (this.talk !== talk) return;
     if (talk.accepted) this.sendAudio(talk, c.pcm);
+    const ended = talk.endpoint?.push(c.levels, 16) ?? null;
+    if (ended === 'end') void this.stopTalk();
+    else if (ended === 'no-speech') {
+      this.notify('info', "I didn't hear anything. Tap Talk and speak, or type below.");
+      void this.stopTalk(true);
+    }
     else if (talk.queued.length < 40) talk.queued.push(c.pcm); // at most 4 s before the server answers
   }
 
