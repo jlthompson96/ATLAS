@@ -67,20 +67,20 @@
     <text x="375.4" y="262" class="mono" font-size="12" fill="#486676">Server built</text>
   </g>
 
-  <g opacity="0.55">
-    <path d="M533.0999999999999 190H676.8V268L666.8 278H523.0999999999999V200Z" fill="#ffffff" fill-opacity="0.85" stroke="#486676" stroke-width="1.5" stroke-dasharray="4 4"/>
-    <rect x="523.0999999999999" y="200" width="3" height="68" fill="#486676"/>
-    <text x="539.0999999999999" y="216" class="mono" font-size="13" letter-spacing="1.5" fill="#486676">PHASE 3</text>
+  <g opacity="1">
+    <path d="M533.0999999999999 190H676.8V268L666.8 278H523.0999999999999V200Z" fill="#ffffff" fill-opacity="0.85" stroke="#a86200" stroke-width="1.5"/>
+    <rect x="523.0999999999999" y="200" width="3" height="68" fill="#a86200"/>
+    <text x="539.0999999999999" y="216" class="mono" font-size="13" letter-spacing="1.5" fill="#a86200">PHASE 3</text>
     <text x="539.0999999999999" y="240" class="sans" font-size="17" fill="#0b2230">Voice</text>
-    <text x="539.0999999999999" y="262" class="mono" font-size="12" fill="#486676">Planned</text>
+    <text x="539.0999999999999" y="262" class="mono" font-size="12" fill="#486676">Started · on Mac</text>
   </g>
 
-  <g opacity="0.55">
-    <path d="M696.8 190H840.5V268L830.5 278H686.8V200Z" fill="#ffffff" fill-opacity="0.85" stroke="#486676" stroke-width="1.5" stroke-dasharray="4 4"/>
-    <rect x="686.8" y="200" width="3" height="68" fill="#486676"/>
-    <text x="702.8" y="216" class="mono" font-size="13" letter-spacing="1.5" fill="#486676">PHASE 4</text>
+  <g opacity="1">
+    <path d="M696.8 190H840.5V268L830.5 278H686.8V200Z" fill="#ffffff" fill-opacity="0.85" stroke="#a86200" stroke-width="1.5"/>
+    <rect x="686.8" y="200" width="3" height="68" fill="#a86200"/>
+    <text x="702.8" y="216" class="mono" font-size="13" letter-spacing="1.5" fill="#a86200">PHASE 4</text>
     <text x="702.8" y="240" class="sans" font-size="17" fill="#0b2230">Integrations</text>
-    <text x="702.8" y="262" class="mono" font-size="12" fill="#486676">Planned</text>
+    <text x="702.8" y="262" class="mono" font-size="12" fill="#486676">Started · on Mac</text>
   </g>
 
   <g opacity="0.55">

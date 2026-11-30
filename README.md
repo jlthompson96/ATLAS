@@ -26,8 +26,9 @@ plan, with every decision, benchmark and acceptance test, is
 [docs/PLAN.md](docs/PLAN.md). The interfaces that hold it together are versioned in
 [contracts/](contracts/).
 
-**Status (2026-11-23): the software for a text-only ATLAS runs on the development Mac;
-the Pi is provisioned and runs the audit log and the egress proxy.**
+**Status (2026-11-30): ATLAS runs on the development Mac with voice, a portfolio and
+read-only Gmail and Calendar; the Pi is provisioned and runs the audit log and the egress
+proxy.**
 
 - **Built:**
   - The contracts and the HUD.
@@ -38,15 +39,16 @@ the Pi is provisioned and runs the audit log and the egress proxy.**
 - **Can do today:**
   - Chat with your own model from a terminal, or through the HUD in a browser, with every request going through the policy engine.
   - Approve a proposed action with a PIN.
+  - On the Mac: talk to it, check your portfolio, and ask about your mail and calendar (read-only).
 - **Tested so far:**
-  - About 1,700 backend tests, on the Mac and again on Python 3.13 in an ARM64 Debian VM (a few run on only one of the two).
+  - About 2,100 backend tests and 245 HUD tests on the Mac; the backend tests run again on Python 3.13 in an ARM64 Debian VM (a few run on only one of the two).
   - The VM also gets the same provisioning and deploy as the Pi. Egress test PT-1 passes there, the audit log survives hard power cuts, and a release that crash-loops is rolled back automatically.
   - The nightly backup ([restic to two rotated USB drives](docs/runbooks/backup.md)) backs up, restores and refuses unknown or doubled drives in the VM. On the Pi it's installed but off: no backup drive for now, and its password has to be set at the Pi's console (no display yet).
   - The [WireGuard link](docs/runbooks/wireguard.md), Pi side: in the VM, only `atlas-core` reaches the fake desktop's LM Studio and `atlas-hostd` ports under the real firewall. The Windows side (WireGuard for Windows and a firewall script) is untested until the desktop.
 - **On the Pi so far:** Pi OS installed and updated, with the final card layout (16 GiB root, 103 GiB data partition). Base setup done and checked: key-only SSH, wired only, swap in RAM, logs kept 30 days on the data partition. Provisioned: firewall loaded, first release deployed, `atlas-audit` and `atlas-egress` running, PT-1 and PT-13 pass, the root filesystem is read-only, and the boot partition (which held a copy of the admin's password hash) is readable by root only. B10: 36.1 MB/day of card writes over 24 h, within the 100 MB/day budget ([result](bench/results/B10-2026-11-24.md)). Backup units and WireGuard key installed 2026-11-25.
 - **Not yet run on real hardware:** `atlas-hostd` (only tested against a simulated Windows layer), WireGuard, and the rest of ATLAS on the Pi (core, voice, UI and the integrations).
 - **Voice: proof of concept on the Mac** (Phase 3 started 2026-11-29). Hold Space or press Talk in the HUD, speak, and ATLAS answers out loud: Moonshine speech-to-text and Piper text-to-speech run locally, audio never leaves the machine ([docs/runbooks/voice-dev.md](docs/runbooks/voice-dev.md)). About 1.3 s from letting go to the first word of the answer, with Gemma on the same Mac. Press Talk and ATLAS notices when you've stopped speaking; `--lan` lets a phone on the same Wi-Fi use it too (tried on an iPhone). Not on the Pi yet.
-- **Gmail and Calendar, read-only, on the Mac** (Phase 4, 2026-11-30): ATLAS holds only the read grant (`gmail.readonly` + `calendar.readonly`, Google project in Testing so the token dies after 7 days), kept in the macOS Keychain. The Email and Calendar panels fill from your account, and you can ask about mail and your calendar; message text reaches the model only through the taint-isolated reader, and nothing is stored on disk. Setup: [docs/runbooks/google-dev.md](docs/runbooks/google-dev.md).
+- **Gmail and Calendar, read-only, on the Mac** (Phase 4, 2026-11-30): ATLAS holds only the read grant (`gmail.readonly` + `calendar.readonly`, Google project in Testing so the token dies after 7 days), kept in the macOS Keychain. The Email and Calendar panels fill from your account, and you can ask about mail and your calendar, then follow up ("summarize it"): ATLAS keeps the last six exchanges, as references. Message text reaches the model only through the taint-isolated reader. A subject or sender in an answer is shown to you in quotes and flagged untrusted, and never goes back to the model. Nothing is stored on disk, and `--google` replaces the sample inbox with yours. Setup: [docs/runbooks/google-dev.md](docs/runbooks/google-dev.md).
 - **Portfolio on the Mac** (Phase 4 started 2026-11-29): import a Fidelity Positions CSV in your terminal; holdings live in one AES-256-GCM file unlocked with a passphrase in the HUD, valued with live quotes, shown in the Portfolio panel (amounts hidden in privacy mode), "how's my portfolio?" is answered in percentages without the model, and other questions ("which holding is my biggest?") go to the model through a read-only tool that adds dollar amounts only when you ask for them. Alerts: any holding that moves ±5% in a day, plus your own move or price-level rules, show in the panel with a chime and are mentioned at your next turn. Later imports can be dropped into the Portfolio panel: you see what changes and save with your PIN. View all lists every holding, and a daily value history (saved encrypted, one point per close) draws a chart ([docs/runbooks/portfolio-dev.md](docs/runbooks/portfolio-dev.md)). Decoy tickers are drawn per install, so neither the card nor this public repo reveals your holdings.
 
 Open problems are tracked in [docs/known-issues.md](docs/known-issues.md).
@@ -241,7 +243,7 @@ rehearsed).
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/phases-light.svg">
-    <img src="docs/assets/phases.svg" alt="Build status: Step C0, atlas-hostd, the HUD and the Pi foundations merged; Phase 0 in progress (Pi bring-up); Phase 1 and Phase 2 software built; Phases 3 to 6 planned" width="100%">
+    <img src="docs/assets/phases.svg" alt="Build status: Step C0, atlas-hostd, the HUD and the Pi foundations merged; Phase 0 in progress (Pi bring-up); Phase 1 and Phase 2 software built; Phases 3 and 4 started on the Mac; Phases 5 and 6 planned" width="100%">
   </picture>
 </p>
 
@@ -268,6 +270,9 @@ works as one coherent design.
 | WireGuard link (Phase 1) | `wg0` under systemd-networkd with an encrypted key, firewall mark (known issue D1), Windows tunnel template and firewall script | **Merged**; Pi side tested in the VM, the Pi's key created 2026-11-25; Windows side untested until the desktop |
 | Core-to-desktop link (Phase 1) | atlas-core's model flags from the owner's `/etc/atlas/core-link.conf`, checked against an allowlist and written as a systemd drop-in by `provision-pi.sh`; the LM Studio token as a credential ([core-link.md](docs/runbooks/core-link.md)) | **Merged**; tested on the Mac and in the VM (systemd 257). Applying it needs the desktop's WireGuard side and a Pi window |
 | Pi checks | `pi-verify.sh` (the root-only checklist items) and the plan for the next window ([window-2026-11-24.md](docs/runbooks/window-2026-11-24.md)) | **Merged**; all checks pass in a provisioned VM and on the Pi (window 2026-11-25) |
+| Voice on the Mac (Phase 3) | Tap-to-talk in the HUD with local Moonshine and Piper, end-of-speech detection, `--lan` for a phone on the same Wi-Fi ([voice-dev.md](docs/runbooks/voice-dev.md)) | **Merged**; works on an iPhone; not on the Pi yet |
+| Portfolio on the Mac (Phase 4) | Encrypted holdings, CSV import (terminal or HUD with a PIN), live quotes, alerts, holdings view and value history ([portfolio-dev.md](docs/runbooks/portfolio-dev.md)) | **Merged** (events.v1 1.6.0) |
+| Gmail and Calendar on the Mac (Phase 4) | Read-only grant in the macOS Keychain, Email and Calendar panels, questions through the isolated reader, follow-ups by reference ([google-dev.md](docs/runbooks/google-dev.md)) | **Merged** after a security review (the follow-up commit for quoted subjects and follow-ups was not reviewed) |
 
 Every phase ends with an ADR and recorded benchmarks.
 
