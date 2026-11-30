@@ -835,7 +835,7 @@ The decoys cost credits, but they fit the free-tier budget above.
 | atlas-core, integrations, egress, audit, ui server | 5% / 30% | 600 MB | See §3.3 | — |
 | Research sandbox (no browser) | 0 / 1 core | 400 MB | Small | Lowest |
 | SearXNG (private, rev 2) | 0 / 1 core during searches | 300 MB (unverified) | 0 | Lowest |
-| atlas-market (rev 2.2) | < 1% / brief spikes on polls | 100 MB | A few KB/day (daily closes) | Low |
+| atlas-market (rev 2.2) | < 1% / brief spikes on polls | 160 MB (≈ 40 MB steady; ≈ 100 MB while unlocking: Argon2id takes 64 MiB, measured on the Mac 2026-11-30, recheck on the Pi) | A few KB/day (daily closes) | Low |
 | Headless Chromium (opt-in) | 0 / 2 cores | +1.0 GB | tmpfs profile | Off by default |
 | Chromium kiosk (if a display is attached) | 10–25% / 50% | 1.2 GB | tmpfs cache | Auto-degrades (§4.3) |
 | **Total peak (no headless browser)** | — | **≈ 5.3 GB** | — | ≈ 2.7 GB headroom; zram 2 GB |

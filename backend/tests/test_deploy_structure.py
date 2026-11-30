@@ -325,6 +325,7 @@ def test_hardening_extras_and_no_secrets_in_units(name: str) -> None:
 def test_budgeted_services_set_memory_max() -> None:
     assert unit("atlas-voice").one("MemoryMax") == "1300M"  # 150 + 800 + 300 MB, PLAN 3.1
     assert unit("atlas-fallback").one("MemoryMax") == "1G"
+    assert unit("atlas-market").one("MemoryMax") == "192M"  # 160 MB budget, ~100 MB peak on unlock, PLAN 3.1
 
 
 def test_audit_unit_specifics() -> None:
