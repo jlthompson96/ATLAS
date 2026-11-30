@@ -42,6 +42,13 @@ Operations for atlas-market::
     portfolio.figures {figures}  per-holding figures for the ``get_portfolio`` tool, or null when locked. Kept in
                                  atlas-core's memory only, never sent to the HUD (``atlas.core.portfolio_figures``)
 
+Operations for atlas-google (read grant only; PLAN §2.10, §2.15)::
+
+    panel.publish    {payload}   ``email`` and ``calendar`` (both secret: atlas-ui redacts them per device)
+    items.publish    {items}     up to 60 mail or calendar items for the index behind ``read_index``: each becomes
+                                 ``UntrustedContent`` (``check_item``), so the model sees metadata as tainted
+                                 references and the text only through the quarantined reader. Memory only.
+
 ``decide`` is forwarded to ``ApprovalService``, which enforces the approval rules itself (device policy,
 step-up token, hash, expiry, replay), so a confused or compromised atlas-ui cannot widen what a kiosk or
 an unverified request can do beyond what step-up tokens it registered.
@@ -54,9 +61,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import os
+import re
 import socket
 import stat
 from collections.abc import Awaitable, Callable, Mapping
@@ -71,7 +80,7 @@ from atlas.core.pending import PendingActionStore
 from atlas.core.portfolio_answer import alert_notice, portfolio_answer
 from atlas.core.portfolio_figures import FiguresRefused
 from atlas.core.prompt import PromptPart, TrustedText
-from atlas.core.taint import VariableStore
+from atlas.core.taint import Source, SourceKind, TaintedStr, UntrustedContent, VariableStore
 from atlas.policy.types import DecisionChannel
 
 log = logging.getLogger("atlas.core.control")
@@ -81,6 +90,7 @@ MAX_LINE: Final = 4 * 1024 * 1024
 SUBSCRIBER_QUEUE: Final = 2000
 EXPIRY_SWEEP_S: Final = 5.0
 MAX_TEXT: Final = 2000
+MAX_CHAT_TURNS: Final = 6  # kept in RAM; the planner sees these parts, never the revealed reply text
 SPEAKING_MIN_S: Final = 5.0
 SPEAKING_MAX_S: Final = 300.0
 CHARS_PER_S: Final = 12.0  # Piper reads about 15 characters a second; err long
@@ -107,7 +117,7 @@ UI_OPS: Final = frozenset(
 PEER_OPS: Final[dict[str, frozenset[str]]] = {
     "atlas-ui": UI_OPS,
     "atlas-voice": frozenset({"ping"}),
-    "atlas-google": frozenset({"ping"}),
+    "atlas-google": frozenset({"ping", "panel.publish", "items.publish"}),
     "atlas-discord": frozenset({"ping"}),
     "atlas-panels": frozenset({"ping", "panel.publish"}),
     "atlas-market": frozenset({"ping", "panel.publish", "portfolio.figures"}),
@@ -116,12 +126,19 @@ PEER_OPS: Final[dict[str, frozenset[str]]] = {
 }
 
 #: ``panel.publish``: the panels each peer may feed, and the sensitivity events.v1 fixes for each. Never redacted:
-#: atlas-ui applies each panel's redacted form per device (privacy mode). Email and calendar don't come this way.
+#: atlas-ui applies each panel's redacted form per device (privacy mode).
 PEER_PANELS: Final[dict[str, frozenset[str]]] = {
     "atlas-panels": frozenset({"weather"}),
     "atlas-market": frozenset({"markets", "portfolio"}),
+    "atlas-google": frozenset({"email", "calendar"}),
 }
-PANEL_SENSITIVITY: Final[dict[str, str]] = {"weather": "public", "markets": "personal", "portfolio": "secret"}
+PANEL_SENSITIVITY: Final[dict[str, str]] = {
+    "weather": "public",
+    "markets": "personal",
+    "portfolio": "secret",
+    "email": "secret",
+    "calendar": "secret",
+}
 PANEL_KEYS: Final = frozenset({"panel_id", "sensitivity", "redacted", "updated_at", "stale_since", "data"})
 PANEL_REQUIRED: Final = frozenset({"panel_id", "sensitivity", "redacted", "updated_at", "data"})
 MAX_PANEL_BYTES: Final = 64 * 1024
@@ -274,12 +291,71 @@ class TextHooks(Protocol):
 _CONTROL_STRIP = {c: None for c in [*range(0, 32), 127] if c not in (9, 10)}
 
 
-def reply_text(parts: tuple[PromptPart, ...], store: VariableStore) -> str:
-    """The user-visible reply as plain text. Untrusted values appear as their descriptions only."""
-    out = []
-    for part in parts:
-        out.append(part.text if isinstance(part, TrustedText) else f"[{store.describe(part)}]")
-    return "".join(out).translate(_CONTROL_STRIP)
+MAX_SHOWN_VALUE: Final = 200
+
+
+@dataclass(frozen=True)
+class Reply:
+    text: str
+    provenance: Json | None  # events.v1 Provenance when any part came from untrusted content
+
+
+def reply_text(parts: tuple[PromptPart, ...], store: VariableStore) -> Reply:
+    """The user-visible reply (PLAN §2.9 rule 1: tainted variables are *shown to the user* by reference and never
+    re-enter the planner prompt).
+
+    * A short untrusted value (a subject, a sender, a reader's summary) is shown in quotes, whitespace collapsed,
+      at most 200 characters; a whole item (an email, an event) only by its label, e.g. ``[email item]``.
+    * The planner is shown ``$NAME [tainted label, size, from kind id]`` and often copies that whole phrase, or
+      wraps it in brackets. The copied description is dropped, and one pair of brackets wrapped around the
+      reference is dropped with it.
+    * Then the reply carries ``provenance`` (tainted, with its sources), so the HUD renders it as plain text with
+      the "untrusted source" flag, never as Markdown (contracts/README.md, "Untrusted text").
+    * This revealed text goes to the transcript (the HUD and speech) only. The next turn is shown the parts
+      (references, not these quotes), so a follow-up can say "it" without the content re-entering the prompt.
+    """
+    out: list[str] = []
+    sources: set[Source] = set()
+    i = 0
+    while i < len(parts):
+        part = parts[i]
+        if isinstance(part, TrustedText):
+            out.append(part.text)
+            i += 1
+            continue
+        var = store.get(part)
+        sources.update(var.provenance.tainted_sources())
+        if not isinstance(var.value, TaintedStr):  # a whole item: its label only
+            out.append(f"[{var.label}]")
+        else:
+            shown = " ".join(var.value._reveal().split())  # display to the user only (pinned: test_core_taint)
+            out.append(f"\u201c{shown[:MAX_SHOWN_VALUE]}{'…' if len(shown) > MAX_SHOWN_VALUE else ''}\u201d")
+        i += 1
+        if i >= len(parts):
+            continue
+        nxt = parts[i]
+        if not isinstance(nxt, TrustedText):
+            continue
+        rest = nxt.text
+        # describe() is "$NAME" plus this tail. The model copies the tail; it is not part of the answer.
+        tail = store.describe(part)[len(part.name) :]
+        changed = False
+        if rest.startswith(tail):
+            rest = rest[len(tail) :]
+            changed = True
+        if len(out) >= 2 and out[-2].endswith("[") and rest.startswith("]"):
+            out[-2] = out[-2][:-1]
+            rest = rest[1:]
+            changed = True
+        if changed:
+            if rest:
+                out.append(rest)
+            i += 1
+    provenance = None
+    if sources:
+        refs = [{"kind": s.kind.value, "ref": s.resource_id} for s in sorted(sources)[:20]]
+        provenance = {"tainted": True, "sources": refs}
+    return Reply("".join(out).translate(_CONTROL_STRIP), provenance)
 
 
 FAILURE_TEXT: Final = {
@@ -323,6 +399,7 @@ class ControlServer:
         self._busy = False
         self._utterance = 0
         self._announced_alerts: set[str] = set()  # portfolio alert ids already mentioned (RAM only)
+        self._chat: list[tuple[str, tuple[PromptPart, ...]]] = []  # recent turns, parts only (not revealed text)
         self._listening: str | None = None  # device recording right now (voice.start .. voice.input/cancel)
         self._voice_rest: Json | None = None  # the resting state a voice turn returns to
         self._speaking: asyncio.Task[None] | None = None  # leaves `speaking` if voice.spoken never comes
@@ -474,6 +551,15 @@ class ControlServer:
         await self._hub.emit("panel.update", check_panel_update(peer, req.get("payload")))
         return {"ok": True}
 
+    async def _op_items_publish(self, req: Json) -> Json:
+        items = req.get("items")
+        if not isinstance(items, list) or len(items) > MAX_ITEMS_PER_CALL:
+            raise _Refuse("INVALID_MESSAGE")
+        checked = [check_item(it) for it in items]  # all or nothing
+        for item in checked:
+            self._orchestrator.deps.index.add(item)
+        return {"ok": True, "count": len(checked)}
+
     async def _op_portfolio_figures(self, req: Json) -> Json:
         try:
             self._orchestrator.deps.portfolio.update(req.get("figures"))
@@ -606,6 +692,7 @@ class ControlServer:
                 local = await hooks.local_answer(text)
             if local is not None:
                 spoken += await self._say(f"a{self._utterance}", local, source)
+                self._remember(text, (TrustedText(local),))
                 return
             if self._hub.model.state["state"] != "thinking":
                 await emit("state.changed", {"state": "thinking"})
@@ -614,6 +701,7 @@ class ControlServer:
                 if self._hub.model.state["state"] == "llm_unreachable":
                     resting = None  # the wake gate's verdict stands
                 spoken += await self._say(f"a{self._utterance}", ready.line, source)
+                self._remember(text, (TrustedText(ready.line),))
                 return
             if hooks is not None:
                 resting = {"state": "idle"}  # the model answered, so whatever was wrong before is over
@@ -634,22 +722,38 @@ class ControlServer:
                 await self._hub.emit("state.changed", resting)
             self._busy = False
 
-    async def _ask(self, text: str) -> str:
-        outcome = await self._orchestrator.handle(text, store=self._store)
-        reply = reply_text(outcome.reply, self._store) if outcome.reply else ""
-        if not reply:
-            reply = FAILURE_TEXT.get(outcome.phase, "Done.") + (f" ({outcome.code})" if outcome.code else "")
+    def _remember(self, user: str, parts: tuple[PromptPart, ...]) -> None:
+        """Keep this turn for the next one. Parts only: the revealed reply (quoted subjects, summaries) stays out."""
+        if user and parts:
+            self._chat.append((user, parts))
+            del self._chat[:-MAX_CHAT_TURNS]
+
+    async def _ask(self, text: str) -> Reply:
+        outcome = await self._orchestrator.handle(text, store=self._store, history=tuple(self._chat))
+        if outcome.reply:
+            reply = reply_text(outcome.reply, self._store)
+            parts = outcome.reply
+        else:
+            reply = Reply("", None)
+            parts = ()
+        if not reply.text:
+            failed = FAILURE_TEXT.get(outcome.phase, "Done.") + (f" ({outcome.code})" if outcome.code else "")
+            reply = Reply(failed, None)
+            parts = (TrustedText(failed),)
+        self._remember(text, parts)
         return reply
 
-    async def _say(self, aid: str, reply: str, source: str = "text") -> int:
+    async def _say(self, aid: str, reply: str | Reply, source: str = "text") -> int:
         """One assistant message: streamed deltas, then the final transcript entry. Returns its length."""
-        reply = reply[:4000]
-        for chunk in _chunks(reply, 80):
+        text, provenance = (reply.text, reply.provenance) if isinstance(reply, Reply) else (reply, None)
+        text = text[:4000]
+        for chunk in _chunks(text, 80):
             await self._hub.emit("assistant.delta", {"utterance_id": aid, "text": chunk})
-        await self._hub.emit(
-            "transcript.final", {"utterance_id": aid, "role": "assistant", "text": reply, "source": source}
-        )
-        return len(reply)
+        final: Json = {"utterance_id": aid, "role": "assistant", "text": text, "source": source}
+        if provenance is not None:
+            final["provenance"] = provenance
+        await self._hub.emit("transcript.final", final)
+        return len(text)
 
     # --- voice turns (atlas-ui records and plays; core only runs the turn and the orb) ---
 
@@ -760,6 +864,64 @@ def check_panel_update(peer: str, payload: Any) -> Json:
     if not isinstance(payload["data"], dict) or len(json.dumps(payload)) > MAX_PANEL_BYTES:
         raise PanelRefused("INVALID_MESSAGE")
     return payload
+
+
+MAX_ITEMS_PER_CALL: Final = 60
+MAX_ITEM_BODY: Final = 64 * 1024
+MAX_ITEM_TEXT: Final = 500
+_GMAIL_ID: Final = re.compile(r"^[0-9a-f]{6,32}$")
+_EVENT_ID: Final = re.compile(r"^[A-Za-z0-9_@.-]{1,1024}$")
+
+
+def item_resource_id(kind: str, provider_id: str) -> str:
+    """``gmail:msg/<hex id>`` or ``gcal:event/h<hash>``. Calendar event IDs are **always** hashed: whoever creates an
+    event may choose its ID, and an invite keeps it, so it could carry words into the planner's view (review F4;
+    google-read review B2). Gmail IDs are assigned by Gmail (hex)."""
+    if kind == "email":
+        return f"gmail:msg/{provider_id}"
+    return f"gcal:event/h{hashlib.sha256(provider_id.encode()).hexdigest()[:40]}"
+
+
+def check_item(payload: Any) -> UntrustedContent:
+    """An item atlas-google delivers, as ``UntrustedContent``, or raise ``_Refuse("INVALID_MESSAGE")``.
+
+    ``{kind: "email"|"calendar", id, observed_at, unread, sender?, subject?, media_type, body}``: ``id`` is Google's
+    opaque ID; ``observed_at`` is the receive time (mail) or the start (events); ``body`` is text, at most 64 KiB.
+    """
+    keys = {"kind", "id", "observed_at", "unread", "sender", "subject", "media_type", "body"}
+    if (
+        not isinstance(payload, dict)
+        or not {"kind", "id", "observed_at", "unread", "media_type", "body"} <= payload.keys() <= keys
+    ):
+        raise _Refuse("INVALID_MESSAGE")
+    kind, pid, at, unread = payload["kind"], payload["id"], payload["observed_at"], payload["unread"]
+    media, body = payload["media_type"], payload["body"]
+    ok = (
+        kind in ("email", "calendar")
+        and isinstance(pid, str)
+        and (_GMAIL_ID if kind == "email" else _EVENT_ID).fullmatch(pid) is not None
+        and isinstance(at, int)
+        and not isinstance(at, bool)
+        and 0 <= at < 10**14
+        and isinstance(unread, bool)
+        and media in ("text/plain", "text/html")
+        and isinstance(body, str)
+        and len(body.encode("utf-8", errors="replace")) <= MAX_ITEM_BODY
+    )
+    for key in ("sender", "subject"):
+        value = payload.get(key)
+        ok = ok and (value is None or (isinstance(value, str) and len(value) <= MAX_ITEM_TEXT))
+    if not ok:
+        raise _Refuse("INVALID_MESSAGE")
+    source = Source(SourceKind.EMAIL if kind == "email" else SourceKind.CALENDAR, item_resource_id(kind, pid), at)
+    return UntrustedContent(
+        body.encode("utf-8", errors="replace"),
+        source=source,
+        media_type=media,
+        sender=payload.get("sender"),
+        subject=payload.get("subject"),
+        unread=unread,
+    )
 
 
 def _id(req: Json, key: str) -> str:

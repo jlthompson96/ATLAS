@@ -126,9 +126,10 @@ def test_peer_table_matches_services_md() -> None:
     listed = {part.strip(" `") for part in row.split("|")[3].split(",")}
     assert listed == set(PEER_OPS)
     assert PEER_OPS["atlas-ui"] == UI_OPS
-    publishers = ("atlas-panels", "atlas-market")
+    publishers = ("atlas-panels", "atlas-market", "atlas-google")
     assert PEER_OPS["atlas-panels"] == {"ping", "panel.publish"}
     assert PEER_OPS["atlas-market"] == {"ping", "panel.publish", "portfolio.figures"}  # figures: core memory only
+    assert PEER_OPS["atlas-google"] == {"ping", "panel.publish", "items.publish"}  # the read grant only
     assert all(ops == {"ping"} for name, ops in PEER_OPS.items() if name not in ("atlas-ui", *publishers))
 
 
@@ -316,3 +317,41 @@ def test_start_replaces_a_stale_socket_but_refuses_to_replace_a_file() -> None:
 
 def test_control_server_type_is_exported() -> None:
     assert ControlServer.__name__ == "ControlServer"
+
+
+def test_a_follow_up_is_shown_the_previous_turn_not_the_quoted_text() -> None:
+    from atlas.core.fake_llm import ScriptedBackend, text_turn
+    from atlas.core.taint import Provenance, Source, SourceKind, TaintedStr
+    from atlas.llm.interface import Role
+
+    calls: list[tuple[Any, ...]] = []
+
+    def responder(messages: Any, tools: Any, schema: Any) -> Any:
+        calls.append(tuple(messages))
+        return text_turn("The subject is $SUBJECT_1.")
+
+    core = build_core(
+        peers=SameUserPeers(),
+        executor=InstantExecutor(),
+        backend=ScriptedBackend(responder=responder),
+        demo_mail=False,
+    )
+    phrase = "Saturday plans at the park"
+    core.runtime.store.bind_text(
+        "SUBJECT",
+        TaintedStr(phrase, Provenance.of(Source(SourceKind.EMAIL, "gmail:msg/demo1", 1))),
+        "subject",
+    )
+
+    async def go() -> None:
+        first = await core.control._ask("look at my email")
+        assert phrase in first.text  # the user is shown it; the next prompt must not be
+        await core.control._ask("summarize it")
+
+    asyncio.run(go())
+    second = calls[1]
+    assert second[-1].role is Role.USER and second[-1].content == "summarize it"
+    assert any(m.role is Role.USER and m.content == "look at my email" for m in second)
+    assistant = [m for m in second if m.role is Role.ASSISTANT]
+    assert len(assistant) == 1 and "$SUBJECT_1" in assistant[0].content and phrase not in assistant[0].content
+    assert phrase not in "\n".join(m.content for m in second)

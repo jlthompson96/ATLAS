@@ -16,7 +16,7 @@ from atlas.core.fake_llm import ScriptedBackend, call_turn, text_turn
 from atlas.core.orchestrator import TRANSITIONS, Budget, Outcome, Phase
 from atlas.core.prompt import TrustedText
 from atlas.core.taint import VarRef
-from atlas.llm.interface import AuthenticationFailed, Delta, LLMError, Message, ToolCall, ToolSpec
+from atlas.llm.interface import AuthenticationFailed, Delta, LLMError, Message, Role, ToolCall, ToolSpec
 from atlas.policy.types import Context
 from tests.core_support import Harness
 
@@ -70,6 +70,66 @@ def test_planner_runs_only_in_interactive_or_unattended() -> None:
     for context in (Context.QUARANTINED, Context.SYSTEM):
         with pytest.raises(ValueError):
             run(h.run("hi", context=context))
+
+
+def test_a_follow_up_sees_the_earlier_turn_but_not_untrusted_content() -> None:
+    """'summarize it' is shown the previous turn. Quoted content from that turn stays out of the prompt."""
+    phrase = "swordfish-alpha-bravo hidden phrase"
+    seen: list[tuple[Message, ...]] = []
+
+    def responder(
+        messages: Sequence[Message], tools: Sequence[ToolSpec] | None, schema: Mapping[str, Any] | None
+    ) -> Any:
+        seen.append(tuple(messages))
+        return text_turn("ok")
+
+    h = Harness(backend=ScriptedBackend(responder=responder))
+    item = h.add_item(phrase)
+    store = h.runtime.store
+    mail = store.bind_item("EMAIL", item, "email item")
+    out = run(
+        h.runtime.orchestrator.handle(
+            "summarize it",
+            store=store,
+            history=(
+                (
+                    "look at my email",
+                    (TrustedText(f"The body says {phrase} and then "), mail, TrustedText(".")),
+                ),
+            ),
+        )
+    )
+    assert out.phase is Phase.DONE
+    messages = seen[0]
+    assistant = next(m for m in messages if m.role is Role.ASSISTANT)
+    assert phrase not in assistant.content
+    assert "[omitted]" in assistant.content and "$EMAIL_1" in assistant.content
+    assert phrase not in "\n".join(m.content for m in messages)
+    assert messages[-1].role is Role.USER and messages[-1].content == "summarize it"
+    assert any(m.role is Role.USER and m.content == "look at my email" for m in messages)
+
+
+def test_an_expired_reference_in_history_is_a_placeholder() -> None:
+    seen: list[tuple[Message, ...]] = []
+
+    def responder(
+        messages: Sequence[Message], tools: Sequence[ToolSpec] | None, schema: Mapping[str, Any] | None
+    ) -> Any:
+        seen.append(tuple(messages))
+        return text_turn("ok")
+
+    h = Harness(backend=ScriptedBackend(responder=responder))
+    item = h.add_item("hello there, this is a long enough body")
+    ref = h.runtime.store.bind_item("EMAIL", item, "email item")
+    h.clock.advance(7 * 3600)  # past the variable TTL; handle() prunes before replaying history
+    out = run(
+        h.runtime.orchestrator.handle(
+            "summarize it", store=h.runtime.store, history=(("look at my email", (TrustedText("See "), ref)),)
+        )
+    )
+    assert out.phase is Phase.DONE
+    assistant = next(m for m in seen[0] if m.role is Role.ASSISTANT)
+    assert assistant.content == "See [expired reference]"
 
 
 def test_reply_references_become_var_refs_and_unknown_ones_are_marked() -> None:

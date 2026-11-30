@@ -253,6 +253,7 @@ REVEAL_ALLOWED = {
         "atlas/core/pending.py",  # payload building (goes to the HUD and executor, never the planner)
         "atlas/core/index.py",  # exact-match of the sender address against configured contacts
         "atlas/core/cli.py",  # /show: display to the user
+        "atlas/core/control.py",  # reply_text: short values shown to the user in quotes (PLAN §2.9 rule 1)
         "atlas/memory/store.py",  # persisting tainted memory, tainted
     },
     "_raw_bytes": {"atlas/core/taint.py", "atlas/core/reader.py"},
