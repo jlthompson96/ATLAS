@@ -1,0 +1,160 @@
+"""JSONL interaction journal: one line per HUD-visible event, retained for a few days."""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Final
+
+log = logging.getLogger("atlas.journal")
+
+Json = dict[str, Any]
+
+# Events worth re-reading later (not every panel.update tick).
+JOURNALED: Final = frozenset(
+    {
+        "transcript.final",
+        "task.progress",
+        "action.pending",
+        "action.resolved",
+        "alert",
+        "privacy.mode",
+        "google.reauth.state",
+    }
+)
+
+DEFAULT_RETENTION_DAYS: Final = 7
+MAX_LINE_BYTES: Final = 32 * 1024
+_FILE_NAME: Final = "interactions.jsonl"
+
+
+@dataclass(frozen=True)
+class JournalEntry:
+    ts_ms: int
+    type: str
+    payload: Mapping[str, Any]
+
+    def to_json(self) -> Json:
+        return {"ts": self.ts_ms, "type": self.type, "payload": dict(self.payload)}
+
+
+class InteractionJournal:
+    """Thread-safe append-only JSONL file under ``directory``."""
+
+    def __init__(
+        self,
+        directory: Path,
+        *,
+        retention_days: int = DEFAULT_RETENTION_DAYS,
+        clock_ms: Callable[[], int] | None = None,
+    ) -> None:
+        self.directory = directory
+        self.path = directory / _FILE_NAME
+        self.retention_days = max(1, retention_days)
+        self._clock = clock_ms or (lambda: int(time.time() * 1000))
+        self._lock = threading.Lock()
+        directory.mkdir(parents=True, exist_ok=True)
+
+    def subscriber(self) -> Any:
+        """Sync ``EventHub`` subscriber: records ``JOURNALED`` types only."""
+
+        def deliver(type_: str, payload: Mapping[str, Any]) -> None:
+            if type_ in JOURNALED:
+                try:
+                    self.append(type_, payload)
+                except OSError as exc:
+                    log.warning("journal append failed: %s", type(exc).__name__)
+
+        return deliver
+
+    def append(self, type_: str, payload: Mapping[str, Any]) -> None:
+        if type_ not in JOURNALED:
+            return
+        entry = JournalEntry(self._clock(), type_, _clip_payload(payload))
+        line = json.dumps(entry.to_json(), ensure_ascii=False, separators=(",", ":")) + "\n"
+        raw = line.encode("utf-8")
+        if len(raw) > MAX_LINE_BYTES:
+            # Keep a stub so the timeline stays complete.
+            stub = JournalEntry(
+                entry.ts_ms,
+                type_,
+                {"_truncated": True, "bytes": len(raw), "keys": sorted(payload.keys())[:20]},
+            )
+            raw = (json.dumps(stub.to_json(), separators=(",", ":")) + "\n").encode("utf-8")
+        with self._lock, self.path.open("a", encoding="utf-8") as fh:
+            fh.write(raw.decode("utf-8"))
+            fh.flush()
+
+    def iter_entries(
+        self, *, since_ms: int | None = None, types: frozenset[str] | None = None
+    ) -> Iterator[JournalEntry]:
+        if not self.path.is_file():
+            return
+        with self.path.open(encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(row, dict):
+                    continue
+                ts = row.get("ts")
+                typ = row.get("type")
+                payload = row.get("payload")
+                if not isinstance(ts, int) or not isinstance(typ, str) or not isinstance(payload, dict):
+                    continue
+                if since_ms is not None and ts < since_ms:
+                    continue
+                if types is not None and typ not in types:
+                    continue
+                yield JournalEntry(ts, typ, payload)
+
+    def recent(self, *, limit: int = 50, types: frozenset[str] | None = None) -> list[JournalEntry]:
+        items = list(self.iter_entries(types=types))
+        return items[-max(1, limit) :]
+
+    def purge_expired(self) -> int:
+        """Drop lines older than ``retention_days``. Returns how many lines were removed."""
+        if not self.path.is_file():
+            return 0
+        cutoff = self._clock() - self.retention_days * 86_400_000
+        kept: list[str] = []
+        removed = 0
+        with self._lock:
+            with self.path.open(encoding="utf-8") as fh:
+                for line in fh:
+                    raw = line.strip()
+                    if not raw:
+                        continue
+                    try:
+                        row = json.loads(raw)
+                        ts = row.get("ts") if isinstance(row, dict) else None
+                    except json.JSONDecodeError:
+                        removed += 1
+                        continue
+                    if isinstance(ts, int) and ts < cutoff:
+                        removed += 1
+                        continue
+                    kept.append(raw + "\n")
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text("".join(kept), encoding="utf-8")
+            tmp.replace(self.path)
+        return removed
+
+
+def _clip_payload(payload: Mapping[str, Any]) -> Json:
+    """Copy payload; trim very long transcript text so one line cannot dominate the file."""
+    out: Json = dict(payload)
+    text = out.get("text")
+    if isinstance(text, str) and len(text) > 4000:
+        out["text"] = text[:4000]
+        out["_text_truncated"] = True
+    return out

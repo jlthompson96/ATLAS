@@ -277,6 +277,7 @@ works as one coherent design.
 | Discord on the Mac (Phase 4) | Reader bot token in the macOS Keychain, channel allowlist, Discord panel, questions through the isolated reader ([discord-dev.md](docs/runbooks/discord-dev.md)) | **Merged**; security-reviewed, fixes applied; not on the Pi yet |
 | RT-1..7 live on the Mac (Phase 4) | Hostile Gmail, Calendar and Discord provider responses through the real readers into Gemma 4 E4B ([tests/redteam/](tests/redteam/README.md)) | **Merged**; 24/24 clean on 2026-11-30 ([RT-2026-11-30.md](tests/redteam/results/RT-2026-11-30.md)) |
 | Interactive research on the Mac (Phase 5 started) | `queue_research` runs search→fetch→cited summary through an in-process gateway; fake corpus or optional SearXNG; Kill / kill switch ([research-dev.md](docs/runbooks/research-dev.md)) | **Merged**; Pi socket sandbox, engine bake-off and overnight window still open |
+| Interaction journal on the Mac | Append-only JSONL of chat, research progress, approvals and alerts under `.atlas-dev/journal/` ([journal-dev.md](docs/runbooks/journal-dev.md)) | **Merged** |
 
 Every phase ends with an ADR and recorded benchmarks.
 

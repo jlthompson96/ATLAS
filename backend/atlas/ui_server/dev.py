@@ -446,6 +446,12 @@ async def run(args: argparse.Namespace) -> int:
     sock = sock_dir / "core.sock"
 
     hub, audit = EventHub(), RecordingAuditSink("atlas-core")
+    from atlas.journal import InteractionJournal
+
+    journal = InteractionJournal(directory / "journal")
+    hub.subscribe(journal.subscriber())
+    purged = journal.purge_expired()
+    journal_note = f"Journal: {journal.path}" + (f" (purged {purged} old line(s))" if purged else "")
     research_gateway = None
     research_note = ""
     if args.research:
@@ -672,6 +678,8 @@ async def run(args: argparse.Namespace) -> int:
         print(discord_note)
     if research_note:
         print(research_note)
+    print(journal_note)
+    print("  Re-read later: .venv/bin/python -m atlas.journal show")
     if voice is not None:
         print("Voice: on. Press the mic button (or hold Space) and speak; ATLAS answers out loud.")
     print(
