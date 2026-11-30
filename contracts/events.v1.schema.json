@@ -3,7 +3,7 @@
   "$id": "urn:atlas:contracts:events:v1",
   "title": "ATLAS backend <-> HUD event stream, v1",
   "description": "Every WebSocket text frame on /ws/events is one JSON envelope. Validate server->client frames against #/$defs/ServerMessage and client->server frames against #/$defs/ClientMessage. Source: PLAN.md §4.5. Versioning rules: contracts/README.md.",
-  "x-atlas-schema-revision": "1.7.0",
+  "x-atlas-schema-revision": "1.8.0",
   "oneOf": [
     { "$ref": "#/$defs/ServerMessage" },
     { "$ref": "#/$defs/ClientMessage" }
@@ -38,7 +38,7 @@
                 "assistant.delta", "panel.update", "host.status", "task.progress",
                 "action.pending", "action.resolved", "alert", "privacy.mode",
                 "clock.pong", "sync.snapshot", "stepup.granted", "request.result",
-                "tts.audio", "portfolio.preview"
+                "tts.audio", "portfolio.preview", "google.reauth.state"
               ]
             }
           }
@@ -60,7 +60,8 @@
         { "if": { "properties": { "type": { "const": "stepup.granted" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/StepupGranted" } } } },
         { "if": { "properties": { "type": { "const": "request.result" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/RequestResult" } } } },
         { "if": { "properties": { "type": { "const": "tts.audio" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/TtsAudio" } } } },
-        { "if": { "properties": { "type": { "const": "portfolio.preview" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PortfolioPreview" } } } }
+        { "if": { "properties": { "type": { "const": "portfolio.preview" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PortfolioPreview" } } } },
+        { "if": { "properties": { "type": { "const": "google.reauth.state" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/GoogleReauthState" } } } }
       ]
     },
 
@@ -74,7 +75,8 @@
                 "text.input", "ptt.start", "ptt.stop", "action.decide", "task.kill",
                 "killswitch.all", "privacy.set", "portfolio.unlock", "layout.save",
                 "clock.ping", "sync.request", "stepup.verify", "activity.ping", "ptt.audio",
-                "portfolio.import", "portfolio.import.decide", "portfolio.alert_rule"
+                "portfolio.import", "portfolio.import.decide", "portfolio.alert_rule",
+                "google.reauth"
               ]
             }
           }
@@ -95,7 +97,8 @@
         { "if": { "properties": { "type": { "const": "activity.ping" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/Empty" } } } },
         { "if": { "properties": { "type": { "const": "portfolio.import" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PortfolioImport" } } } },
         { "if": { "properties": { "type": { "const": "portfolio.import.decide" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PortfolioImportDecide" } } } },
-        { "if": { "properties": { "type": { "const": "portfolio.alert_rule" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PortfolioAlertRule" } } } }
+        { "if": { "properties": { "type": { "const": "portfolio.alert_rule" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PortfolioAlertRule" } } } },
+        { "if": { "properties": { "type": { "const": "google.reauth" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/GoogleReauth" } } } }
       ]
     },
 
@@ -949,6 +952,50 @@
             "change": { "const": "default" },
             "move_pct": { "oneOf": [{ "$ref": "#/$defs/Decimal" }, { "type": "null" }], "description": "0 < value <= 100; null turns the default off." }
           }
+        }
+      ]
+    },
+    "GoogleReauth": {
+      "description": "Since 1.8.0. Reconnect Google (the weekly re-authorization of the read grant, PLAN §2.10; proposal 2026-11-30-google-reauth). Only from a device with can_approve (FORBIDDEN_DEVICE). Goes from atlas-ui to atlas-google (google.sock) only, never through atlas-core. Answered by request.result (codes REAUTH_INVALID, UNKNOWN_FLOW, GOOGLE_REFUSED, ACCOUNT_CHANGED, EXPIRED, FORBIDDEN_DEVICE, STEP_UP_REQUIRED, RATE_LIMITED, NOT_AVAILABLE). start: a google.reauth.state {state: consent} follows to this device only; at most 5 in 10 minutes per device. finish: the address the browser landed on after consent (http://127.0.0.1:<port>/?state=...&code=...), with a step-up token. cancel: drops the flow.",
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["step"],
+          "properties": { "step": { "const": "start" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["step", "flow_id", "redirect_url", "step_up_token"],
+          "properties": {
+            "step": { "const": "finish" },
+            "flow_id": { "$ref": "#/$defs/Id" },
+            "redirect_url": { "type": "string", "minLength": 1, "maxLength": 2048, "x-atlas-sensitive": true, "description": "Carries a one-time authorization code bound to atlas-google's PKCE verifier. Held in memory only, never logged." },
+            "step_up_token": { "type": "string", "pattern": "^[A-Za-z0-9_-]{16,128}$", "x-atlas-sensitive": true }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["step", "flow_id"],
+          "properties": { "step": { "const": "cancel" }, "flow_id": { "$ref": "#/$defs/Id" } }
+        }
+      ]
+    },
+    "GoogleReauthState": {
+      "description": "Since 1.8.0. A Google reconnect flow's progress, to the device that started it only; never in sync.snapshot. consent: open consent_url (only if it matches the pattern; built by atlas-google, never from third-party text) and finish by expires_at (10 minutes). done: the new grant expires at expires_at; the Email and Calendar panels republish. failed: the flow ended with code (for a finish that had no request to answer, e.g. the browser on the same machine).",
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["flow_id", "state", "consent_url", "expires_at"],
+          "properties": {
+            "flow_id": { "$ref": "#/$defs/Id" },
+            "state": { "const": "consent" },
+            "consent_url": { "type": "string", "maxLength": 2048, "pattern": "^https://accounts\\.google\\.com/o/oauth2/v2/auth\\?" },
+            "expires_at": { "$ref": "#/$defs/EpochMs" }
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["flow_id", "state", "expires_at"],
+          "properties": { "flow_id": { "$ref": "#/$defs/Id" }, "state": { "const": "done" }, "expires_at": { "$ref": "#/$defs/EpochMs" } }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["flow_id", "state", "code"],
+          "properties": { "flow_id": { "$ref": "#/$defs/Id" }, "state": { "const": "failed" }, "code": { "$ref": "#/$defs/Code" } }
         }
       ]
     },

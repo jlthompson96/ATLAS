@@ -1,0 +1,17 @@
+# atlas-google.socket: /run/atlas/google.sock
+# Client: atlas-ui only (Google reconnect, events.v1 1.8.0). Group atlas-ui contains only the atlas-ui user.
+# Mode 0660 and a group that only the permitted clients belong to (contracts/services.md section 2).
+
+[Unit]
+Description=ATLAS Google socket
+
+[Socket]
+ListenStream=/run/atlas/google.sock
+SocketUser=atlas-google
+SocketGroup=atlas-ui
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

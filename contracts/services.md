@@ -1,6 +1,6 @@
 # ATLAS services, v1
 
-**Schema revision:** 1.7.2 · **Sources:** PLAN.md §0.2, §1.2, §2.9–2.16, §5.1–5.3 · Versioning rules: [README.md](README.md)
+**Schema revision:** 1.8.0 · **Sources:** PLAN.md §0.2, §1.2, §2.9–2.16, §5.1–5.3 · Versioning rules: [README.md](README.md)
 
 This file is the single source for service names, Unix users, listeners, secrets and egress allowlists. nftables rules, systemd units, the egress proxy config and the audit `actor` enum are all generated from or checked against it.
 
@@ -42,6 +42,7 @@ Each Pi service runs as its own system user, named the same as the service (`atl
 | `atlas-core` control socket | `/run/atlas/core.sock` | `atlas-ui`, `atlas-voice`, `atlas-google`, `atlas-discord`, `atlas-panels`, `atlas-market`, `atlas-research`, `atlas-fallback` | Unix socket; peer identity from `SO_PEERCRED`. |
 | `atlas-voice` socket | `/run/atlas/voice.sock` | `atlas-ui` only | Newline JSON; peer identity from `SO_PEERCRED`. `stt` (one recording of base64 PCM, answered with the text) and `tts` (text in, a stream of PCM chunks out). Audio is held in memory only, never logged or written to disk (ADR 0003). |
 | `atlas-market` socket | `/run/atlas/market.sock` | `atlas-ui` only | Newline JSON, one request per connection; peer identity from `SO_PEERCRED`. Operations: `portfolio.unlock` (the passphrase), `portfolio.import.preview` (the CSV text), `portfolio.import.save`, `portfolio.import.discard` (the HUD's CSV import, events.v1 1.4.0), `portfolio.alert_rule` (one alert-rule change, events.v1 1.7.0), `ping` (no payload). Answers are `{"ok": true, ...}` or `{"ok": false, "code", "message"?}` with codes `BAD_PASSPHRASE`, `RATE_LIMITED`, `NOT_AVAILABLE`, `PORTFOLIO_LOCKED`, `IMPORT_INVALID`, `UNKNOWN_IMPORT`, `RULE_INVALID`, `UNKNOWN_RULE`, and `INVALID_MESSAGE` for anything malformed, too long or unknown. The passphrase and the derived key never leave atlas-market's memory and are never logged (D21). The CSV text is held in atlas-market's memory only while it is parsed, and the parsed pending import until it is saved, discarded or 10 minutes pass; neither is logged or written anywhere but the encrypted portfolio file. |
+| `atlas-google` socket | `/run/atlas/google.sock` | `atlas-ui` only | Newline JSON, one request per connection; peer identity from `SO_PEERCRED`. Operations: `reauth.start`, `reauth.finish` (the address the browser landed on after consent), `reauth.cancel` (the HUD's Google reconnect, events.v1 1.8.0), `ping` (no payload). Answers are `{"ok": true, ...}` or `{"ok": false, "code", "message"?}` with codes `REAUTH_INVALID`, `UNKNOWN_FLOW`, `EXPIRED`, `GOOGLE_REFUSED`, `ACCOUNT_CHANGED`, `RATE_LIMITED`, `NOT_AVAILABLE`, and `INVALID_MESSAGE` for anything malformed, too long or unknown. atlas-ui checks the device and consumes the step-up token on `core.sock` (`stepup.consume`) before forwarding `reauth.finish`; the token never reaches atlas-google. The pasted address, the code, the PKCE verifier and the tokens stay in atlas-google's memory and are never logged. No loopback redirect listener on the Pi (the Mac dev server only). atlas-google may also call `alert.publish` on `core.sock`, for `GOOGLE_REAUTH_DUE` only. |
 | `atlas-executor` socket | `/run/atlas/executor.sock` | `atlas-core` only | Accepts signed approval records + payloads. |
 | `atlas-audit` socket | `/run/atlas/audit.sock` | every Pi service that writes audit records | `actor` is taken from `SO_PEERCRED`, never from the record body. |
 | `atlas-egress` CONNECT proxy | one loopback port **per caller** (table below) | the caller named for that port | The port identifies the caller: nftables lets only that caller's `skuid` connect to it (TCP has no `SO_PEERCRED`). Per-caller hostname allowlist; SNI must equal the CONNECT host. |
@@ -79,6 +80,7 @@ Unix sockets live in `/run/atlas/` (tmpfs), created by systemd socket units with
 | `egress-research.sock` | `atlas-research` | `atlas-research` only |
 | `voice.sock` | `atlas-ui` | `atlas-ui` only |
 | `market.sock` | `atlas-ui` | `atlas-ui` only |
+| `google.sock` | `atlas-ui` | `atlas-ui` only |
 
 A group named `atlas-<consumer>` is used only for a socket with exactly one client, and then contains only that user. Sockets with several clients get an `atlas-<service>-clients` group.
 

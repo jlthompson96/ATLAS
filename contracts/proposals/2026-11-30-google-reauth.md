@@ -4,7 +4,7 @@
 - **Author:** Claude Code session with the owner (Phase 4, Gmail and Calendar on the Mac)
 - **Contracts:** `contracts/events.v1.schema.json` (now 1.7.0), `contracts/services.md` (now 1.7.2), the code catalogue and a new "Google sign-in" note in `contracts/README.md`
 - **Bumps:** events.v1 MINOR to **1.8.0** (one new client message, one new server message, new codes; all additive); services.md MINOR to **1.8.0** (new listener `google.sock`)
-- **Status:** PROPOSED. Owner decision taken 2026-11-30: paste the redirect address (works from any device), finishing on its own when the browser is on the same machine as atlas-google.
+- **Status:** Approved by the owner 2026-11-30, applied in events.v1 1.8.0 and services.md 1.8.0. Owner decision taken 2026-11-30: paste the redirect address (works from any device), finishing on its own when the browser is on the same machine as atlas-google.
 
 ## What
 
