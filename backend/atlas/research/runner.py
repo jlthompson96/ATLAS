@@ -13,7 +13,6 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
-from atlas.core.sanitize import sanitize
 from atlas.egress.research_api import (
     BUDGET_INTERACTIVE,
     BUDGET_UNATTENDED,
@@ -23,6 +22,7 @@ from atlas.egress.research_api import (
     SearchRequest,
 )
 from atlas.research.citations import Source, collapse_ws, extractive_claims, verify
+from atlas.research.page_text import extract_research_text
 from atlas.research.store import ResearchResult, ResultStore
 
 log = logging.getLogger("atlas.research")
@@ -118,10 +118,16 @@ async def run_task(
             await emit("running", step=step)
             continue
         used["bytes"] = min(emit_budget["bytes"], used["bytes"] + len(page.body))
-        text = sanitize(page.body, media_type="text/html").text
-        if not text.strip():
-            text = sanitize(page.body, media_type="text/plain").text
-        text = collapse_ws(text)
+        extracted = extract_research_text(page.body, status=page.status)
+        if extracted is None:
+            log.info("research fetch skipped %s: non_content", hit.url.split("?", 1)[0][:60])
+            await emit("running", step=step)
+            continue
+        text = collapse_ws(extracted.text)
+        if not text:
+            log.info("research fetch skipped %s: empty_text", hit.url.split("?", 1)[0][:60])
+            await emit("running", step=step)
+            continue
         sid = f"src-{len(sources) + 1}"
         sources.append(
             Source(
@@ -134,8 +140,9 @@ async def run_task(
         )
         await emit("running", step=step)
 
-    if not sources:
+    if len(sources) < LOW_COVERAGE_HITS:
         flags.append("low_source_coverage")
+    if not sources:
         await emit("failed", step=step, extra_flags=flags)
         return "failed"
 
