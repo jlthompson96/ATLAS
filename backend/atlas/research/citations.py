@@ -12,8 +12,52 @@ from typing import Final
 from urllib.parse import urlparse
 
 MAX_CLAIM_CHARS: Final = 280
+MAX_PASSAGE_CHARS: Final = 900  # verified quote window for the LLM evidence pack
 MAX_CLAIMS: Final = 12
 _MIN_CLAIM_WORDS: Final = 6  # skip bare titles like "Solar panel."
+_STOP: Final = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "and",
+        "or",
+        "of",
+        "to",
+        "in",
+        "on",
+        "for",
+        "with",
+        "about",
+        "from",
+        "what",
+        "when",
+        "where",
+        "why",
+        "how",
+        "who",
+        "is",
+        "are",
+        "was",
+        "were",
+        "be",
+        "been",
+        "it",
+        "its",
+        "this",
+        "that",
+        "these",
+        "those",
+        "as",
+        "by",
+        "at",
+        "into",
+        "over",
+        "research",
+        "summarize",
+        "history",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -70,15 +114,15 @@ def verify(claims: list[Claim], sources: dict[str, Source]) -> VerifiedReport:
 
 
 def extractive_claims(sources: list[Source], *, question: str, max_claims: int = 6) -> list[Claim]:
-    """Build short claims from the first substantive sentence of each source (no LLM)."""
-    del question  # kept in the signature for callers; the quote itself is the claim
+    """Build claims from question-relevant sentences in each source (no LLM)."""
+    q_words = _question_words(question)
     claims: list[Claim] = []
     for src in sources:
         body = collapse_ws(src.text)
-        sentence = _first_substantive_sentence(body)
-        if not sentence:
+        passage = _best_passage(body, q_words)
+        if not passage:
             continue
-        quote = sentence[:MAX_CLAIM_CHARS]
+        quote = passage[:MAX_PASSAGE_CHARS]
         host = urlparse(src.url).hostname or "source"
         claims.append(
             Claim(
@@ -92,11 +136,63 @@ def extractive_claims(sources: list[Source], *, question: str, max_claims: int =
     return claims
 
 
+def _question_words(question: str) -> frozenset[str]:
+    words = re.findall(r"[a-z0-9][a-z0-9'-]*", question.lower())
+    return frozenset(w for w in words if w not in _STOP and len(w) > 2)
+
+
+def _best_passage(text: str, q_words: frozenset[str]) -> str:
+    """Pick a multi-sentence window scored by overlap with the question; skip SEO title lines."""
+    if not text:
+        return ""
+    sentences = [s for s in _sentences(text) if not _looks_like_seo_title(s)]
+    if not sentences:
+        sentences = list(_sentences(text))
+    substantive = [s for s in sentences if len(s.rstrip(".?!").split()) >= _MIN_CLAIM_WORDS]
+    if not substantive:
+        return max(sentences, key=len)[:MAX_PASSAGE_CHARS] if sentences else text[:MAX_PASSAGE_CHARS]
+
+    scored: list[tuple[int, int, str]] = []
+    for i, sentence in enumerate(substantive):
+        scored.append((_overlap(sentence, q_words), -i, sentence))
+    scored.sort(reverse=True)
+    # Anchor on the best sentence, then take neighbours in document order for context.
+    best = scored[0][2]
+    try:
+        anchor = substantive.index(best)
+    except ValueError:
+        return best[:MAX_PASSAGE_CHARS]
+    start = max(0, anchor - 1)
+    end = min(len(substantive), anchor + 3)
+    passage = " ".join(substantive[start:end]).strip()
+    return passage[:MAX_PASSAGE_CHARS]
+
+
+def _overlap(sentence: str, q_words: frozenset[str]) -> int:
+    if not q_words:
+        return 0
+    words = set(re.findall(r"[a-z0-9][a-z0-9'-]*", sentence.lower()))
+    return len(words & q_words)
+
+
+def _looks_like_seo_title(sentence: str) -> bool:
+    """Pipe titles and short all-caps heads are not usable quotes."""
+    s = sentence.strip()
+    if "|" in s and len(s.split()) <= 14:
+        return True
+    letters = [c for c in s if c.isalpha()]
+    return bool(
+        letters and sum(1 for c in letters if c.isupper()) / len(letters) > 0.7 and len(s.split()) <= 10
+    )
+
+
 def _first_substantive_sentence(text: str) -> str:
     """First sentence with enough words to be more than a heading. Substring of ``text``."""
     if not text:
         return ""
     for sentence in _sentences(text):
+        if _looks_like_seo_title(sentence):
+            continue
         words = sentence.rstrip(".?!").split()
         if len(words) >= _MIN_CLAIM_WORDS:
             return sentence[:MAX_CLAIM_CHARS]

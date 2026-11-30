@@ -10,6 +10,7 @@ we fall back to ``atlas.core.sanitize`` visible text. Plain text never goes thro
 
 from __future__ import annotations
 
+import html
 import logging
 import re
 from dataclasses import dataclass
@@ -92,10 +93,15 @@ def extract_research_text(body: bytes, *, status: int = 200) -> PageText | None:
     if _looks_like_markup_dump(text):
         return None
 
-    text = text[:_MAX_TEXT_CHARS]
-    # Prefer a real title at the front when the body does not already lead with it.
-    combined = f"{title}\n{text}" if title and not _title_already_leads(title, text) else text
-    return PageText(title=title, text=combined)
+    # Keep title separate: prepending it used to become the "first sentence" claim (SEO title only).
+    title = html.unescape(title).strip()[:200]
+    text = html.unescape(text)[:_MAX_TEXT_CHARS].strip()
+    if title and _title_already_leads(title, text):
+        # Drop a duplicated leading heading so claims start on real prose.
+        text = text[len(title) :].lstrip(" .-:\n\t")
+    if not _has_signal(text):
+        return None
+    return PageText(title=title, text=text)
 
 
 def _html_body_text(raw: str, body: bytes) -> str:
