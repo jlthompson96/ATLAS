@@ -2,15 +2,15 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.3.0" as const;
+export const SCHEMA_REVISION = "1.4.0" as const;
 
-export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio"] as const;
+export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
-export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio"] as const;
+export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide"] as const;
 export type ClientType = (typeof CLIENT_TYPES)[number];
 
 /** Fields that must never be logged (x-atlas-sensitive). */
-export const SENSITIVE_KEYS: readonly string[] = ["passphrase","pcm","pin","step_up_token","text","token"];
+export const SENSITIVE_KEYS: readonly string[] = ["csv","passphrase","pcm","pin","step_up_token","text","token"];
 
 export const STATE_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
   "idle": [
@@ -112,6 +112,32 @@ export type AudioLevel = {
   t_play: number;
   frame_ms: 16;
   levels: number[];
+};
+
+/** Since 1.4.0. What a portfolio.import would change, for confirmation (§2.16). Sent only to the device that sent the CSV, never while it is in privacy mode; never logged; not part of sync.snapshot. */
+export type PortfolioPreview = {
+  import_id: Id;
+  /** 10 minutes after the preview was made; a later save gets UNKNOWN_IMPORT. */
+  expires_at: EpochMs;
+  export_date?: Date;
+  accounts: number;
+  positions: number;
+  changes: ({
+    /** Masked account number (…0001). */
+    account: string;
+    symbol: Symbol;
+    /** Quantity now; null: not held. */
+    before: Decimal | null;
+    /** Quantity after saving; null: no longer held. */
+    after: Decimal | null;
+  })[];
+  /** Positions whose quantity stays the same. */
+  unchanged: number;
+  skipped: ({
+    /** A symbol or "row N" from the file. */
+    what: UntrustedText;
+    why: ShortText;
+  })[];
 };
 
 /** Spoken reply audio. Sent only to the device that started the voice turn, never while that device is in privacy mode (contracts/README.md, voice rules). */
@@ -535,6 +561,20 @@ export type PortfolioUnlock = {
   passphrase: string;
 };
 
+/** Since 1.4.0. Only from a device with can_unlock_portfolio, not in privacy mode, while the portfolio is unlocked. Answered by request.result; when ok, a portfolio.preview follows to this device only. At most 10 in 10 minutes (RATE_LIMITED). */
+export type PortfolioImport = {
+  /** The Fidelity Positions export's text, read in the browser. Goes from atlas-ui straight to atlas-market (market.sock), never through atlas-core; held in memory only, never logged or written anywhere but the encrypted portfolio file (§2.16). */
+  csv: string;
+};
+
+/** Since 1.4.0. Save replaces the holdings (alert rules kept) and the Portfolio panel updates as usual; codes UNKNOWN_IMPORT, STEP_UP_REQUIRED, PRIVACY_MODE, PORTFOLIO_LOCKED. */
+export type PortfolioImportDecide = {
+  import_id: Id;
+  decision: "save" | "discard";
+  /** Required for save (STEP_UP_REQUIRED otherwise); not needed to discard. */
+  step_up_token?: string;
+};
+
 export type LayoutSave = {
   profile: LayoutProfile;
   slots: LayoutSlots;
@@ -571,6 +611,7 @@ export interface ServerPayloads {
   "stepup.granted": StepupGranted;
   "request.result": RequestResult;
   "tts.audio": TtsAudio;
+  "portfolio.preview": PortfolioPreview;
 }
 
 /** Payload type of each client -> server message. */
@@ -589,4 +630,6 @@ export interface ClientPayloads {
   "sync.request": SyncRequest;
   "stepup.verify": StepupVerify;
   "activity.ping": Empty;
+  "portfolio.import": PortfolioImport;
+  "portfolio.import.decide": PortfolioImportDecide;
 }

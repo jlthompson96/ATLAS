@@ -4,7 +4,7 @@
 - **Author:** Claude Code session with the owner (Phase 4, portfolio on the Mac)
 - **Contracts:** `contracts/events.v1.schema.json` (now 1.3.0), `contracts/services.md` (now 1.7.0), the code catalogue in `contracts/README.md`
 - **Bumps:** events.v1 MINOR to **1.4.0** (two new client messages, one new server event, all additive); services.md PATCH to **1.7.1** (the `market.sock` row names its operations; no new listener)
-- **Status:** Proposed
+- **Status:** Approved by the owner 2026-11-30 (PIN on save confirmed), applied in events.v1 1.4.0 and services.md 1.7.1
 
 ## What
 
