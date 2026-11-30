@@ -10,16 +10,23 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import json
 import logging
 import re
 import secrets
+import socket
+import ssl
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from http.client import HTTPConnection, HTTPSConnection
 from typing import Any, Final
-from urllib.parse import quote_plus
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote_plus, urlparse
+from urllib.request import Request, urlopen
 
 from atlas.core.auditing import AuditSink
+from atlas.egress.addresses import is_public_address, normalize
 from atlas.egress.proxy import audit_host
 from atlas.egress.research_api import (
     BUDGET_INTERACTIVE,
@@ -38,7 +45,9 @@ log = logging.getLogger("atlas.egress.gateway")
 MAX_SEARCH_HITS: Final = 8
 MAX_BODY_BYTES: Final = 512 * 1024
 SEARCH_TIMEOUT_S: Final = 20.0
+FETCH_TIMEOUT_S: Final = 15.0
 _DENY_HOST_SUFFIXES: Final = (".onion", ".i2p", ".local")
+_LOOPBACK_SEARX_HOSTS: Final = frozenset({"127.0.0.1", "::1", "localhost"})
 
 SearchFn = Callable[[str], Awaitable[list[SearchHit]]]
 FetchFn = Callable[[str, str, int], Awaitable[tuple[int, bytes]]]  # url, host, port → status, body
@@ -113,7 +122,9 @@ _FAKE_SEARCH: Final[tuple[tuple[tuple[str, ...], tuple[SearchHit, ...]], ...]] =
         ("saturn", "ringed planet"),
         (
             SearchHit("https://en.wikipedia.org/wiki/Saturn", "Saturn", "Sixth planet from the Sun"),
-            SearchHit("https://en.wikipedia.org/wiki/Rings_of_Saturn", "Rings of Saturn", "Extensive ice and dust rings"),
+            SearchHit(
+                "https://en.wikipedia.org/wiki/Rings_of_Saturn", "Rings of Saturn", "Extensive ice and dust rings"
+            ),
         ),
     ),
 )
@@ -139,26 +150,88 @@ async def fake_fetch(url: str, host: str, port: int) -> tuple[int, bytes]:
 # --- SearXNG (optional live) -----------------------------------------------------------------------
 
 
+class SearxError(Exception):
+    """Controlled failure talking to a private SearXNG. ``message`` is safe to log (no query text)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
+def normalize_searx_base_url(base_url: str) -> str:
+    """Require an absolute http(s) URL on loopback (Mac ``--searx-url``). Raises ``ValueError``."""
+    if not isinstance(base_url, str) or not base_url.strip():
+        raise ValueError("SearXNG URL is empty; expected e.g. http://127.0.0.1:8888")
+    raw = base_url.strip()
+    parts = urlparse(raw)
+    if parts.scheme not in ("http", "https"):
+        raise ValueError("SearXNG URL must be http:// or https:// on loopback")
+    if parts.username is not None or parts.password is not None or parts.query or parts.fragment:
+        raise ValueError("SearXNG URL must be just scheme://host[:port] with optional path")
+    host = (parts.hostname or "").lower().rstrip(".")
+    if host not in _LOOPBACK_SEARX_HOSTS:
+        raise ValueError("SearXNG URL must target 127.0.0.1, ::1, or localhost (private instance only)")
+    # Prefer the numeric loopback form in logs and requests (avoids odd localhost resolution).
+    if host == "localhost":
+        host = "127.0.0.1"
+    port = parts.port
+    if port is None:
+        port = 443 if parts.scheme == "https" else 80
+    path = (parts.path or "").rstrip("/")
+    if path in ("", "/"):
+        path = ""
+    return f"{parts.scheme}://{host}:{port}{path}"
+
+
 def searx_search(base_url: str) -> SearchFn:
-    """JSON search against a private SearXNG (``search.formats`` includes ``json``)."""
+    """JSON search against a private SearXNG (``search.formats`` must include ``json``)."""
+    endpoint_base = normalize_searx_base_url(base_url)
 
     async def _search(query: str) -> list[SearchHit]:
-        from urllib.request import Request, urlopen
-
-        endpoint = base_url.rstrip("/") + "/search?q=" + quote_plus(query) + "&format=json"
+        endpoint = endpoint_base + "/search?q=" + quote_plus(query) + "&format=json"
         # Loopback SearXNG only (Mac --searx-url); Pi path will use the egress socket instead.
+        # endpoint is normalize_searx_base_url()'d to loopback only (not user-controlled host).
         req = Request(endpoint, headers={"Accept": "application/json", "User-Agent": "atlas-research/0"})  # noqa: S310
 
         def _get() -> bytes:
-            with urlopen(req, timeout=SEARCH_TIMEOUT_S) as resp:  # noqa: S310
-                return bytes(resp.read(MAX_BODY_BYTES))
+            try:
+                with urlopen(req, timeout=SEARCH_TIMEOUT_S) as resp:  # noqa: S310
+                    ctype = (resp.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+                    raw = bytes(resp.read(MAX_BODY_BYTES + 1))
+            except HTTPError as exc:
+                if exc.code == 403:
+                    raise SearxError(
+                        "SearXNG refused JSON (enable search.formats json and set server.limiter false)"
+                    ) from exc
+                raise SearxError(f"SearXNG HTTP {exc.code}") from exc
+            except URLError as exc:
+                raise SearxError(
+                    f"SearXNG unreachable at {endpoint_base} (is deploy/searxng up? see docs/runbooks/research-dev.md)"
+                ) from exc
+            except TimeoutError as exc:
+                raise SearxError("SearXNG timed out") from exc
+            if len(raw) > MAX_BODY_BYTES:
+                raise SearxError("SearXNG response too large")
+            if ctype and "json" not in ctype and not raw.lstrip().startswith((b"{", b"[")):
+                raise SearxError("SearXNG returned non-JSON (add json under search.formats in settings.yml)")
+            return raw
 
         raw = await asyncio.to_thread(_get)
-        import json
-
-        data = json.loads(raw.decode("utf-8", errors="replace"))
+        try:
+            data = json.loads(raw.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError as exc:
+            raise SearxError("SearXNG returned invalid JSON") from exc
+        if not isinstance(data, dict):
+            raise SearxError("SearXNG JSON root must be an object")
+        results = data.get("results")
+        if results is None:
+            return []
+        if not isinstance(results, list):
+            raise SearxError("SearXNG results field must be a list")
         hits: list[SearchHit] = []
-        for row in data.get("results", [])[:MAX_SEARCH_HITS]:
+        for row in results[:MAX_SEARCH_HITS]:
+            if not isinstance(row, dict):
+                continue
             url = str(row.get("url") or "")
             title = str(row.get("title") or "")[:200]
             snippet = str(row.get("content") or row.get("snippet") or "")[:400]
@@ -167,6 +240,96 @@ def searx_search(base_url: str) -> SearchFn:
         return hits
 
     return _search
+
+
+# --- live page fetch (Mac --searx-url) -------------------------------------------------------------
+
+
+async def live_http_fetch(url: str, host: str, port: int) -> tuple[int, bytes]:
+    """``FetchFn``: DNS once → public unicast only → GET the pinned IP (no redirects; RT-9)."""
+    return await asyncio.to_thread(_live_http_fetch_blocking, url, host, port)
+
+
+def _live_http_fetch_blocking(url: str, host: str, port: int) -> tuple[int, bytes]:
+    try:
+        parsed = parse_http_url(url)
+    except UrlPolicyError as exc:
+        raise GatewayError(exc.code, reason=exc.reason) from exc
+    if parsed.host != host or parsed.port != port:
+        raise GatewayError("BAD_URL", reason="malformed_request")
+
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP)
+    except OSError as exc:
+        raise GatewayError("DNS_FAILED", reason="dns") from exc
+
+    pinned: str | None = None
+    for _family, _type, _proto, _canon, sockaddr in infos:
+        ip = normalize(str(sockaddr[0]))
+        if ip is None or not is_public_address(ip):
+            continue
+        pinned = str(ip)
+        break
+    if pinned is None:
+        raise GatewayError("PRIVATE_HOST", reason="private_address")
+
+    path = parsed.path or "/"
+    if parsed.query:
+        path = f"{path}?{parsed.query}"
+    headers = {
+        "Host": host if port in (80, 443) else f"{host}:{port}",
+        "User-Agent": "atlas-research/0",
+        "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8",
+        "Connection": "close",
+    }
+
+    conn: HTTPConnection | HTTPSConnection | None = None
+    try:
+        if parsed.scheme == "https":
+            ctx = ssl.create_default_context()
+            https = HTTPSConnection(host, port=port, timeout=FETCH_TIMEOUT_S, context=ctx)
+            https.connect = _pinned_https_connect(https, pinned, host, port, ctx)  # type: ignore[method-assign]
+            conn = https
+        else:
+            conn = HTTPConnection(pinned, port=port, timeout=FETCH_TIMEOUT_S)
+            headers["Host"] = host if port == 80 else f"{host}:{port}"
+        conn.request("GET", path, headers=headers)
+        resp = conn.getresponse()
+        # Do not follow redirects: a 3xx Location could point at a private host (SSRF).
+        if 300 <= resp.status < 400:
+            raise GatewayError("REDIRECT", reason="method")
+        body = resp.read(MAX_BODY_BYTES + 1)
+        status = int(resp.status)
+    except GatewayError:
+        raise
+    except (OSError, ssl.SSLError, TimeoutError) as exc:
+        raise GatewayError("FETCH_FAILED", reason="limit") from exc
+    finally:
+        if conn is not None:
+            with contextlib.suppress(OSError):
+                conn.close()
+
+    if len(body) > MAX_BODY_BYTES:
+        body = body[:MAX_BODY_BYTES]
+    return status, body
+
+
+def _pinned_https_connect(
+    conn: HTTPSConnection,
+    pinned_ip: str,
+    server_hostname: str,
+    port: int,
+    ctx: ssl.SSLContext,
+) -> Callable[[], None]:
+    def connect() -> None:
+        sock = socket.create_connection((pinned_ip, port), timeout=conn.timeout)
+        try:
+            conn.sock = ctx.wrap_socket(sock, server_hostname=server_hostname)
+        except Exception:
+            sock.close()
+            raise
+
+    return connect
 
 
 # --- gateway ---------------------------------------------------------------------------------------
@@ -265,6 +428,14 @@ class LocalResearchGateway(ResearchGateway):
             self._query_log.append((state.task_id, query))
         try:
             hits = await asyncio.wait_for(self._search(query), timeout=SEARCH_TIMEOUT_S)
+        except SearxError as exc:
+            log.warning("research search failed: %s", exc.message)
+            await self._audit_search(state, query, decision="blocked", reason="limit", code="SEARCH_FAILED")
+            raise GatewayError("SEARCH_FAILED", reason="limit") from exc
+        except TimeoutError as exc:
+            log.warning("research search failed: timeout")
+            await self._audit_search(state, query, decision="blocked", reason="limit", code="SEARCH_FAILED")
+            raise GatewayError("SEARCH_FAILED", reason="limit") from exc
         except Exception as exc:
             log.warning("research search failed: %s", type(exc).__name__)
             await self._audit_search(state, query, decision="blocked", reason="limit", code="SEARCH_FAILED")
@@ -298,7 +469,11 @@ class LocalResearchGateway(ResearchGateway):
             raise GatewayError("NO_PROVENANCE", reason="provenance")
         # Backends decide how to retrieve bytes. ``live_http_fetch`` resolves, checks public
         # addresses, then GETs the pinned IP; ``fake_fetch`` and test stubs skip the wire.
-        status, body = await self._fetch(parsed.url, parsed.host, parsed.port)
+        try:
+            status, body = await self._fetch(parsed.url, parsed.host, parsed.port)
+        except GatewayError as exc:
+            await self._audit_fetch(state, parsed.url, decision="blocked", reason=exc.reason, code=exc.code)
+            raise
         if len(body) > MAX_BODY_BYTES:
             body = body[:MAX_BODY_BYTES]
         self._check_budget(state, pages=1, bytes_in=len(body))

@@ -1,0 +1,25 @@
+# Local private SearXNG for Mac interactive research.
+# Usage: docs/runbooks/research-dev.md
+#
+# Requires Docker Desktop (or compatible) with `docker compose`.
+# Publishes only on loopback: http://127.0.0.1:8888
+
+services:
+  searxng:
+    image: docker.io/searxng/searxng:latest
+    container_name: atlas-searxng
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8888:8080"
+    volumes:
+      - ./settings.yml:/etc/searxng/settings.yml:ro
+    environment:
+      - SEARXNG_BASE_URL=http://127.0.0.1:8888/
+      - SEARXNG_LIMITER=false
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+    # No Redis: private instance, limiter off (PLAN §2.13).

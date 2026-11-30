@@ -588,9 +588,10 @@ class ResearchQueue:
         else:
             text = (
                 f"Research found no usable sources for: {task.question[:120]}\n\n"
-                "With the Mac fake corpus, only a few demo topics are indexed "
-                "(try: solar panels, hiking boots, TTS voices, Saturn). "
-                "Or start with --searx-url for a real private SearXNG."
+                "If you started with --searx-url, check SearXNG is up on loopback "
+                "(deploy/searxng; docs/runbooks/research-dev.md) and that search.formats "
+                "includes json. Without --searx-url the Mac fake corpus only covers "
+                "solar panels, hiking boots, TTS voices, and Saturn."
             )[:4000]
             provenance = {"tainted": False, "sources": [{"kind": "system", "ref": task.task_id}]}
         await self._events.emit(

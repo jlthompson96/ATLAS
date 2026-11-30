@@ -4,14 +4,25 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
+import json
 import time
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from atlas.core.auditing import RecordingAuditSink
 from atlas.core.pending import ListEventSink
 from atlas.core.tools import ResearchQueue
-from atlas.egress.gateway import LocalResearchGateway, fake_fetch, fake_search
+from atlas.egress.gateway import (
+    LocalResearchGateway,
+    SearxError,
+    fake_fetch,
+    fake_search,
+    live_http_fetch,
+    normalize_searx_base_url,
+    searx_search,
+)
 from atlas.egress.research_api import FetchRequest, GatewayError, SearchRequest
 from atlas.egress.url_policy import UrlPolicyError, parse_http_url
 from atlas.research.citations import Claim, Source, extractive_claims, verify
@@ -206,6 +217,113 @@ def test_extractive_claims_come_from_source_text() -> None:
     ]
     claims = extractive_claims(sources, question="hiking boots")
     assert claims and claims[0].quote in sources[0].text
+
+
+# --- SearXNG + live fetch (mocked; no real network) ------------------------------------------------
+
+
+def test_normalize_searx_base_url_requires_loopback() -> None:
+    assert normalize_searx_base_url("http://127.0.0.1:8888") == "http://127.0.0.1:8888"
+    assert normalize_searx_base_url("http://localhost:8888/") == "http://127.0.0.1:8888"
+    with pytest.raises(ValueError, match=r"127\.0\.0\.1"):
+        normalize_searx_base_url("http://searx.example.org:8888")
+    with pytest.raises(ValueError, match=r"127\.0\.0\.1"):
+        normalize_searx_base_url("http://192.168.1.10:8888")
+
+
+def test_searx_search_parses_json_hits() -> None:
+    payload = {
+        "results": [
+            {
+                "url": "https://en.wikipedia.org/wiki/Saturn",
+                "title": "Saturn",
+                "content": "Sixth planet from the Sun",
+            },
+            {"url": "https://example.org/no-title", "content": "skipped"},
+        ]
+    }
+    raw = json.dumps(payload).encode()
+
+    class _Resp(io.BytesIO):
+        def __init__(self, data: bytes) -> None:
+            super().__init__(data)
+            self.headers = {"Content-Type": "application/json"}
+
+        def __enter__(self) -> _Resp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    search = searx_search("http://127.0.0.1:8888")
+    with patch("atlas.egress.gateway.urlopen", return_value=_Resp(raw)) as mocked:
+        hits = run(search("saturn rings"))
+    assert len(hits) == 1
+    assert hits[0].url.endswith("/wiki/Saturn") and hits[0].title == "Saturn"
+    called_url = mocked.call_args[0][0].full_url
+    assert "format=json" in called_url and called_url.startswith("http://127.0.0.1:8888/search?")
+
+
+def test_searx_search_unreachable_is_clear() -> None:
+    from urllib.error import URLError
+
+    search = searx_search("http://127.0.0.1:8888")
+    with (
+        patch("atlas.egress.gateway.urlopen", side_effect=URLError("connection refused")),
+        pytest.raises(SearxError, match="unreachable"),
+    ):
+        run(search("anything"))
+
+
+def test_gateway_surfaces_searx_failure() -> None:
+    async def boom(query: str):
+        raise SearxError("SearXNG unreachable at http://127.0.0.1:8888")
+
+    g = LocalResearchGateway(RecordingAuditSink("atlas-egress"), search=boom, fetch=fake_fetch)
+    token = g.issue("task-searx-down")
+    with pytest.raises(GatewayError) as err:
+        run(g.search(SearchRequest("task-searx-down", "saturn", token)))
+    assert err.value.code == "SEARCH_FAILED"
+
+
+def test_live_http_fetch_blocks_private_resolved_address() -> None:
+    """RT-9: even if the URL hostname looks public, private DNS answers must not be fetched."""
+
+    def fake_getaddrinfo(host: str, port: int, *args: object, **kwargs: object):
+        return [(None, None, None, None, ("169.254.169.254", port))]
+
+    with (
+        patch("atlas.egress.gateway.socket.getaddrinfo", side_effect=fake_getaddrinfo),
+        pytest.raises(GatewayError) as err,
+    ):
+        run(live_http_fetch("https://evil.example/meta", "evil.example", 443))
+    assert err.value.reason == "private_address"
+
+
+def test_live_http_fetch_gets_pinned_public_ip() -> None:
+    def fake_getaddrinfo(host: str, port: int, *args: object, **kwargs: object):
+        # 1.0.0.1 is public unicast (not in the forbidden tables).
+        return [(None, None, None, None, ("1.0.0.1", port))]
+
+    body = b"<html><body><p>ok</p></body></html>"
+    mock_resp = MagicMock()
+    mock_resp.status = 200
+    mock_resp.read.return_value = body
+
+    mock_conn = MagicMock()
+    mock_conn.getresponse.return_value = mock_resp
+
+    with (
+        patch("atlas.egress.gateway.socket.getaddrinfo", side_effect=fake_getaddrinfo),
+        patch("atlas.egress.gateway.HTTPSConnection", return_value=mock_conn) as https_cls,
+        patch("atlas.egress.gateway._pinned_https_connect", return_value=lambda: None),
+    ):
+        status, got = run(live_http_fetch("https://example.com/page", "example.com", 443))
+    assert status == 200 and got == body
+    https_cls.assert_called_once()
+    mock_conn.request.assert_called_once()
+    path = mock_conn.request.call_args[0][1]
+    assert path == "/page"
 
 
 def test_runner_injection_page_cannot_force_unprovenanced_fetch() -> None:
