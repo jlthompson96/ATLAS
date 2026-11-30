@@ -42,6 +42,8 @@ describe('portfolio CSV import (events.v1 1.4.0)', () => {
     const { store, t } = rig();
     expect((await store.importPortfolio('  \n')).code).toBe('IMPORT_INVALID');
     expect((await store.importPortfolio('x'.repeat(MAX_IMPORT_CHARS + 1))).code).toBe('IMPORT_INVALID');
+    // Under the character limit, but over atlas-ui's 256 KiB frame once JSON-escaped (review: the socket would close).
+    expect((await store.importPortfolio('"'.repeat(130_000))).code).toBe('IMPORT_INVALID');
     expect(t.sent.filter((s) => s.type === 'portfolio.import')).toHaveLength(0);
   });
 

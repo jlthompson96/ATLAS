@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Final
 
 CALL_TIMEOUT_S: Final = 10.0
-IMPORT_TIMEOUT_S: Final = 20.0  # parsing a large export on the Pi
+IMPORT_TIMEOUT_S: Final = 8.0  # parsing a large export on the Pi; under the HUD's 10 s wait for an answer
 READ_LIMIT: Final = 1024 * 1024  # a preview of 300 changes is well under this
 CODES: Final = frozenset({"BAD_PASSPHRASE", "RATE_LIMITED", "NOT_AVAILABLE", "INVALID_MESSAGE"})
 IMPORT_CODES: Final = frozenset(

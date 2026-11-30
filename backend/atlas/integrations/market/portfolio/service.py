@@ -93,8 +93,10 @@ class _Pending:
 
 
 def _masked(number: str) -> str:
-    """events.v1 ``PortfolioPreview`` account: ``…`` and the last 4 letters or digits."""
-    return "\u2026" + re.sub(r"[^A-Za-z0-9]", "", number)[-4:]
+    """events.v1 ``PortfolioPreview`` account: ``…`` and the last 4 letters or digits, as ``model.mask``: nothing
+    of a number that short (review nit: ``X-12`` would otherwise be shown whole)."""
+    clean = re.sub(r"[^A-Za-z0-9]", "", number)
+    return "\u2026" + (clean[-4:] if len(clean) > 4 else "")
 
 
 class PortfolioService:

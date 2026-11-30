@@ -108,6 +108,8 @@ $P alerts --dir .atlas-dev default 4                        # the rule for every
 - Checking the importer against your real export (`--dry-run` on your Mac), then a redacted fixture from it (CLAUDE.md: no account numbers, no real quantities).
 - Activity/history import (dividends, trades) and the transaction ledger; positions are a snapshot per import for now.
 - The first `init` stays a terminal step (choosing the passphrase).
+- The HUD preview lists at most 300 changed positions without saying when there are more (needs a contract field; a positions export rarely has that many).
+- A terminal `alerts` change made while the server runs is overwritten by a HUD import saved before the next unlock (atlas-market keeps the rules it unlocked with).
 - Setting alerts from the HUD (needs an events.v1 proposal for a new client message); a whole-portfolio rule ("down 2% today"); picking up rule changes without a re-unlock.
 - On the Pi: atlas-market as a service with its runtime lock (a `market` extra: `cryptography`, `argon2-cffi`), unit and `market.sock`; `MemoryMax=` for the unit (Argon2id needs 64 MiB per unlock, more than §3.1's 100 MB budget allows with Python around it: settle the budget then).
 - On the Pi, run the CLI as the service user (`sudo -u atlas-market ...`; it refuses a state directory owned by someone else) and copy the CSV to tmpfs (`/run/user/...` or `/dev/shm`), never to the card (it warns otherwise).

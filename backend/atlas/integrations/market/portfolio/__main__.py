@@ -203,8 +203,11 @@ def main(argv: list[str] | None = None) -> int:
             if input("Save this as your portfolio? [y/N] ").strip().lower() != "y":
                 print("Nothing changed.")
                 return 1
+            try:  # the request set first (D22): never a saved holding that isn't requested (review of the HUD import)
+                new = requestset.add_extra(args.dir, imported.priced_symbols)
+            except requestset.RequestSetError as exc:
+                raise SystemExit(f"Nothing changed: the market request set refused the new symbols ({exc}).") from None
             vault.save(imported.to_json())
-            new = requestset.add_extra(args.dir, imported.priced_symbols)
             print(f"Saved. {new} new symbol(s) added to the market request set.")
             _show(imported)
             return 0

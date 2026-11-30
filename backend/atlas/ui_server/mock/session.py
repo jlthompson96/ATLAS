@@ -296,10 +296,10 @@ class Session:
         panel = self.model.panels.get("portfolio")
         return panel is not None and panel["data"].get("locked") is False
 
-    async def _import_refused(self, seq: int) -> bool:
+    async def _import_refused(self, seq: int, *, discard: bool = False) -> bool:
         if not self.device["can_unlock_portfolio"]:
             await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't change the portfolio")
-        elif self.model.privacy["on"]:
+        elif self.model.privacy["on"] and not discard:
             await self._result(seq, False, "PRIVACY_MODE", "Leave privacy mode to import")
         elif not self._portfolio_unlocked():
             await self._result(seq, False, "PORTFOLIO_LOCKED", "Unlock the portfolio first")
@@ -342,7 +342,7 @@ class Session:
         )
 
     async def _on_portfolio_import_decide(self, seq: int, p: Json) -> None:
-        if await self._import_refused(seq):
+        if await self._import_refused(seq, discard=p["decision"] == "discard"):
             return
         if p["import_id"] != self._import_id:
             await self._result(seq, False, "UNKNOWN_IMPORT", "That import has expired; drop the file again")

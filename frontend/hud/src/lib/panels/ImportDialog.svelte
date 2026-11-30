@@ -71,7 +71,7 @@
       <table>
         <thead><tr><th scope="col">Account</th><th scope="col">Symbol</th><th scope="col">Now</th><th scope="col">After</th></tr></thead>
         <tbody>
-          {#each preview.changes as c (c.account + c.symbol)}
+          {#each preview.changes as c, i (i)}
             <tr class:new={c.before === null} class:gone={c.after === null}>
               <td class="mono">{safeText(c.account, 8)}</td>
               <td class="mono">{safeText(c.symbol, 12)}</td>

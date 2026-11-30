@@ -8,6 +8,7 @@ import json
 import logging
 import shutil
 import tempfile
+import time
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -284,8 +285,8 @@ def test_ui_refuses_the_kiosk_and_privacy_mode_and_withholds_previews() -> None:
         await s.client(1, "privacy.set", {"on": True})
         await s.client(2, "portfolio.import", {"csv": CSV})
         assert _result(s)["code"] == "PRIVACY_MODE" and seen == []
-        await s.client(3, "portfolio.import.decide", {"import_id": PREVIEW["import_id"], "decision": "discard"})
-        assert _result(s)["code"] == "PRIVACY_MODE"
+        await s.client(3, "portfolio.import.decide", {"import_id": PREVIEW["import_id"], "decision": "save"})
+        assert _result(s)["code"] == "PRIVACY_MODE"  # discard is allowed: test_r_discard_is_allowed_in_privacy_mode
         await s.session.emit("portfolio.preview", PREVIEW)  # even if one were produced, it is never sent
         assert "portfolio.preview" not in s.types()
 
@@ -346,3 +347,115 @@ def test_add_extra_never_writes_a_request_set_the_poller_would_refuse(tmp_path: 
         requestset.add_extra(tmp_path, ("NEWCO",))
     assert requestset.load(tmp_path)[1] == tuple(full)  # unchanged and still loadable
     assert requestset.add_extra(tmp_path, ("X000",)) == 0  # already there: fine
+
+
+# --- review fixes (2026-11-30) -----------------------------------------------------------------------------
+
+
+def test_r1_an_oversized_csv_is_refused_without_echoing_it() -> None:
+    async def go() -> None:
+        s, seen = _session()
+        await s.session.snapshot()
+        await s.client(1, "portfolio.import", {"csv": "Account Number,Symbol\nZ12345678,EXMPL\n" + "x" * 200_000})
+        result = _result(s)
+        assert result["code"] == "INVALID_MESSAGE" and seen == []
+        assert "Z12345678" not in json.dumps(result) and "Account Number" not in json.dumps(result)
+        await s.client(2, "portfolio.unlock", {"passphrase": "secret-" + "p" * 1100})
+        assert "secret-" not in json.dumps(_result(s))  # older surfaces too
+
+    asyncio.run(go())
+
+
+def test_r2_one_pin_one_action_across_approvals_imports_and_privacy() -> None:
+    async def go() -> None:
+        s, seen = _session()
+        await s.session.snapshot()
+        await s.client(1, "portfolio.import", {"csv": CSV})
+        await s.client(2, "stepup.verify", {"pin": "1234"})
+        token = s.frames[-1]["payload"]["token"]
+        decide = {"import_id": PREVIEW["import_id"], "decision": "save", "step_up_token": token}
+        await s.client(3, "portfolio.import.decide", decide)
+        assert _result(s)["ok"] is True
+        assert ("stepup.consume", {"token": token}) in s.backend.calls  # core can't approve with it now
+        # The other way round: a token spent on an approval can't save an import.
+        await s.client(4, "stepup.verify", {"pin": "1234"})
+        token2 = s.frames[-1]["payload"]["token"]
+        approve = {"action_id": "act-1", "decision": "approve", "payload_sha256": "0" * 64, "step_up_token": token2}
+        await s.client(5, "action.decide", approve)
+        await s.client(6, "portfolio.import.decide", {**decide, "step_up_token": token2})
+        assert _result(s)["code"] == "STEP_UP_REQUIRED" and seen[-1][0] == "save" and len(seen) == 2
+        # Leaving privacy mode spends it too.
+        await s.client(7, "privacy.set", {"on": True})
+        await s.client(8, "stepup.verify", {"pin": "1234"})
+        token3 = s.frames[-1]["payload"]["token"]
+        await s.client(9, "privacy.set", {"on": False, "step_up_token": token3})
+        assert ("stepup.consume", {"token": token3}) in s.backend.calls
+        await s.client(10, "portfolio.import.decide", {**decide, "step_up_token": token3})
+        assert _result(s)["code"] == "STEP_UP_REQUIRED"
+
+    asyncio.run(go())
+
+
+def test_r2_core_consumes_a_token_on_request() -> None:
+    from atlas.core.approvals import StepUpRegistry
+
+    reg = StepUpRegistry(lambda: NOW)
+    reg.register("dev-1", "t" * 24, NOW + 60_000)
+    assert reg.valid("dev-1", "t" * 24)
+    reg.consume("t" * 24)
+    assert not reg.valid("dev-1", "t" * 24)
+
+
+def test_r2_stepup_consume_over_the_control_socket() -> None:
+    from atlas.core.control import SameUserPeers
+    from tests.test_core_control import connect, with_core
+
+    async def body(core: Any, sock: Path, events: list[tuple[str, Json]]) -> None:
+        client = await connect(sock, events)
+        token = "u" * 24
+        assert (await client.call("stepup.register", device_id="dev-1", token=token, expires_at=int(time.time() * 1000) + 30_000))["ok"]
+        assert core.stepups.valid("dev-1", token)
+        assert (await client.call("stepup.consume", token=token))["ok"] is True
+        assert not core.stepups.valid("dev-1", token)
+        too_short = "x" * 4
+        assert (await client.call("stepup.consume", token=too_short))["code"] == "INVALID_MESSAGE"
+        await client.close()
+
+    with_core(SameUserPeers(), body)
+
+
+def test_r_discard_is_allowed_in_privacy_mode() -> None:
+    async def go() -> None:
+        s, seen = _session()
+        await s.session.snapshot()
+        await s.client(1, "privacy.set", {"on": True})
+        await s.client(2, "portfolio.import.decide", {"import_id": PREVIEW["import_id"], "decision": "discard"})
+        assert _result(s)["ok"] is True and seen == [("discard", PREVIEW["import_id"])]
+
+    asyncio.run(go())
+
+
+def test_r3_cli_import_updates_the_request_set_before_the_vault(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import functools
+
+    from atlas.integrations.market.portfolio import __main__ as cli
+
+    monkeypatch.setattr(cli, "Vault", functools.partial(Vault, params=FAST))
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt="": PASS)
+    monkeypatch.setattr("builtins.input", lambda prompt="": "y")
+    assert cli.main(["init", "--dir", str(tmp_path)]) == 0
+    requestset.save(tmp_path, {"symbols": ["SPY"], "extra": [f"X{i:03d}" for i in range(requestset.MAX_EXTRA)]})
+    with pytest.raises(SystemExit, match="Nothing changed"):
+        cli.main(["import", str(FIXTURE), "--dir", str(tmp_path)])
+    assert Vault(tmp_path / "portfolio.atlas", params=FAST).unlock(PASS)["accounts"] == []
+
+
+@pytest.mark.parametrize(
+    ("number", "shown"), [("X00000001", "…0001"), ("X-12", "…"), ("1234", "…"), ("AB-CD-EF", "…CDEF")]
+)
+def test_r_short_account_numbers_are_not_shown(number: str, shown: str) -> None:
+    from atlas.integrations.market.portfolio.service import _masked
+
+    assert _masked(number) == shown

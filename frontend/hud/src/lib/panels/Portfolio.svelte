@@ -4,6 +4,7 @@
   import { useHud } from '../ctx';
   import { decimalSign, formatClock, formatDecimal, formatPct, safeText, trendGlyph } from '../format/text';
   import { portfolioUnlocked, typed, type PortfolioPanel } from './data';
+  import { MAX_IMPORT_FILE_BYTES } from '../state/hud.svelte';
 
   let { collapsible = false }: { collapsible?: boolean } = $props();
   const { store } = useHud();
@@ -33,8 +34,12 @@
 
   async function importFile(file: File | undefined): Promise<void> {
     if (!file || importing || !canImport) return;
-    importing = true;
     importError = '';
+    if (file.size > MAX_IMPORT_FILE_BYTES) {
+      importError = 'That file is too large for a positions export.'; // never read into memory
+      return;
+    }
+    importing = true;
     try {
       const r = await store.importPortfolio(await file.text());
       if (!r.ok) importError = r.message;
@@ -71,9 +76,16 @@
   collapsed={collapsible}
 >
   {#if !p}
-    <p class="empty">No portfolio data.</p>
+    <p class="empty">No portfolio yet.</p>
+    {#if store.canUnlock}
+      <p class="sub">
+        Create it once in your terminal (that's where you choose its passphrase):
+        <code>python -m atlas.integrations.market.portfolio init</code>. Then unlock it here and drop in your Fidelity
+        positions CSV.
+      </p>
+    {/if}
   {:else if p.data.locked}
-    <p class="empty">Locked until you enter the passphrase. Market data keeps updating.</p>
+    <p class="empty">Locked until you enter the passphrase. Market data keeps updating. Unlock to import a CSV.</p>
     {#if store.canUnlock && !p.redacted}
       <form onsubmit={unlock} class="unlock">
         <label class="sub" for="pf-pass">Portfolio passphrase</label>

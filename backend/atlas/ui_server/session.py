@@ -213,7 +213,11 @@ class Session:
                 len(raw),
                 len(errors),
             )
-            await self._result(seq if isinstance(seq, int) else -1, False, "INVALID_MESSAGE", errors[0][:200])
+            # Shapes, never the schema's message: it quotes the offending value (an oversized CSV, passphrase, text).
+            shapes = self.contract.shapes("client", frame)
+            await self._result(
+                seq if isinstance(seq, int) else -1, False, "INVALID_MESSAGE", (shapes or ["invalid"])[0][:200]
+            )
             return
         if seq <= self._client_seq:
             await self._result(seq, False, "SEQ_NOT_INCREASING")
@@ -288,10 +292,18 @@ class Session:
     def _step_up_ok(self, token: str | None) -> bool:
         return token is not None and self._tokens.get(token, 0) > self._wall()
 
+    async def _spend(self, token: str) -> None:
+        """One PIN entry, one action: forget the token here and in atlas-core (which would still accept it for an
+        approval). Best effort in core: if it is unreachable, the token expires there within 60 s anyway."""
+        self._tokens.pop(token, None)
+        await self._backend.core_call("stepup.consume", token=token)
+
     async def _on_privacy_set(self, seq: int, p: Json) -> None:
         if not p["on"] and self.device.role == "remote" and not self._step_up_ok(p.get("step_up_token")):
             await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to leave privacy mode")
             return
+        if not p["on"] and p.get("step_up_token"):
+            await self._spend(str(p["step_up_token"]))
         await self._result(seq, True)
         await self.emit("privacy.mode", {"on": p["on"], "reason": "user"})
 
@@ -312,11 +324,11 @@ class Session:
 
     # --- portfolio import from the HUD (events.v1 1.4.0; contracts/README.md "Portfolio import") -------------
 
-    async def _import_allowed(self, seq: int) -> bool:
+    async def _import_allowed(self, seq: int, *, discard: bool = False) -> bool:
         if not self.device.can_unlock_portfolio:
             await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't change the portfolio")
             return False
-        if self.privacy["on"]:
+        if self.privacy["on"] and not discard:  # discarding only reduces exposure
             await self._result(seq, False, "PRIVACY_MODE", "Leave privacy mode to import")
             return False
         return True
@@ -333,14 +345,14 @@ class Session:
         await self.emit("portfolio.preview", preview)  # this device only; the privacy filter withholds it too
 
     async def _on_portfolio_import_decide(self, seq: int, p: Json) -> None:
-        if not await self._import_allowed(seq):
+        if not await self._import_allowed(seq, discard=p["decision"] == "discard"):
             return
         if p["decision"] == "save":
             token = p.get("step_up_token")
             if not self._step_up_ok(token):
                 await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to save the import")
                 return
-            self._tokens.pop(str(token), None)  # single use
+            await self._spend(str(token))  # single use, here and in atlas-core
         code, message = await self._backend.portfolio_import_decide(p["import_id"], p["decision"])
         await self._result(seq, code is None, code, message)
 
@@ -357,6 +369,7 @@ class Session:
             payload_sha256=p["payload_sha256"],
             step_up_token=p["step_up_token"],
         )
+        self._tokens.pop(p["step_up_token"], None)  # core consumed it; it can't save an import either
 
     async def _on_task_kill(self, seq: int, p: Json) -> None:
         await self._forward(seq, "task.kill", task_id=p["task_id"])

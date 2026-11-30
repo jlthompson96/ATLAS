@@ -55,6 +55,10 @@ export interface VoiceIO {
 
 /** events.v1 PortfolioImport.csv maxLength. */
 export const MAX_IMPORT_CHARS = 200_000;
+/** atlas-ui closes a WebSocket frame over 256 KiB; keep the JSON-escaped, UTF-8 CSV well under it. */
+export const MAX_IMPORT_FRAME_BYTES = 240_000;
+/** A positions export is tens of KB: refuse anything bigger before reading it into memory. */
+export const MAX_IMPORT_FILE_BYTES = 1_000_000;
 
 /** Recordings end on their own just before the server's 30 s limit. */
 export const MAX_TALK_MS = 29_000;
@@ -503,7 +507,9 @@ export class HudStore {
    */
   async importPortfolio(csv: string): Promise<Outcome> {
     if (!csv.trim()) return fail('IMPORT_INVALID', 'That file is empty.');
-    if (csv.length > MAX_IMPORT_CHARS) return fail('IMPORT_INVALID', 'That file is too large for a positions export.');
+    if (csv.length > MAX_IMPORT_CHARS || new TextEncoder().encode(JSON.stringify(csv)).length > MAX_IMPORT_FRAME_BYTES) {
+      return fail('IMPORT_INVALID', 'That file is too large for a positions export.');
+    }
     this.importPreview = null;
     return this.ask('portfolio.import', { csv }, { silent: true });
   }
