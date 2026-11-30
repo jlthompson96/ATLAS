@@ -63,6 +63,7 @@ Producers validate strictly against the schema, which is closed (`additionalProp
   - Allowed from a device with `can_unlock_portfolio`, not in privacy mode (`PRIVACY_MODE`), while the portfolio is unlocked (`PORTFOLIO_LOCKED`); at most 10 in 10 minutes (`RATE_LIMITED`). An unusable file: `IMPORT_INVALID`, whose `message` names columns, never values.
   - `portfolio.preview` goes only to the device that sent the CSV, never while it is in privacy mode, and is not part of `sync.snapshot`. One pending import at a time; a new one replaces it; it expires after 10 minutes.
   - `portfolio.import.decide` `save` needs a step-up token (`STEP_UP_REQUIRED`); `discard` doesn't. An unknown or expired `import_id`: `UNKNOWN_IMPORT`.
+- **Portfolio holdings (since events.v1 1.5.0).** `PortfolioData.holdings` (every position, with quantities) is never sent to a `kiosk` device: atlas-ui removes it from that device's snapshot and `panel.update` frames, in privacy mode or not. Privacy mode drops it for every device (redacted shape).
   - Voice can never approve (unchanged).
 - **Money** is a decimal string, never a JSON number.
 - **Decoy tickers** (D22) never appear in `panel.update`.

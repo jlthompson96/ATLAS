@@ -2,7 +2,7 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.4.0" as const;
+export const SCHEMA_REVISION = "1.5.0" as const;
 
 export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
@@ -347,6 +347,24 @@ export type PortfolioData = {
     alert_id: Id;
     symbol: Symbol;
     message: string;
+  })[];
+  /** Since 1.5.0. Every position, one row per symbol across accounts, largest value first. Never sent to a kiosk device (atlas-ui removes it); absent in the redacted shape (privacy mode). */
+  holdings?: ({
+    /** Cash is one CASH row. */
+    symbol: Symbol;
+    kind: "equity" | "fund" | "cash";
+    /** Shares; dollars for cash. */
+    quantity: Decimal;
+    price: Decimal;
+    /** live: a market quote; export: the import's last price (funds' NAV, or before the first quote); cost: your average cost (a simple holdings list, before the first quote). */
+    priced: "live" | "export" | "cost";
+    value: Decimal;
+    weight_pct: Pct;
+    day_change: Decimal;
+    day_change_pct: SignedPct;
+    cost_basis?: Decimal;
+    gain?: Decimal;
+    gain_pct?: SignedPct;
   })[];
 };
 
