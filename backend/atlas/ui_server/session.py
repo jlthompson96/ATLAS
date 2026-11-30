@@ -47,6 +47,14 @@ class Backend(Protocol):
         """Hand the passphrase to atlas-market (market.sock). None on success, else the contract code."""
         ...
 
+    async def portfolio_import_preview(self, csv_text: str) -> tuple[str | None, str | None, Json | None]:
+        """The CSV text to atlas-market (market.sock, never core): (code, message, events.v1 PortfolioPreview)."""
+        ...
+
+    async def portfolio_import_decide(self, import_id: str, decision: str) -> tuple[str | None, str | None]:
+        """``save`` or ``discard`` a pending import: (code, message); code None on success."""
+        ...
+
     def device_can_talk(self, device_id: str) -> bool:
         """The device's current voice permission (read live, so ``voice DEVICE off`` applies at once)."""
         ...
@@ -301,6 +309,40 @@ class Session:
             await self._result(seq, False, code, "Too many attempts; try again in a few minutes")
         else:
             await self._result(seq, False, code if code == "BAD_PASSPHRASE" else "NOT_AVAILABLE")
+
+    # --- portfolio import from the HUD (events.v1 1.4.0; contracts/README.md "Portfolio import") -------------
+
+    async def _import_allowed(self, seq: int) -> bool:
+        if not self.device.can_unlock_portfolio:
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't change the portfolio")
+            return False
+        if self.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", "Leave privacy mode to import")
+            return False
+        return True
+
+    async def _on_portfolio_import(self, seq: int, p: Json) -> None:
+        if not await self._import_allowed(seq):
+            return
+        # The CSV goes straight to atlas-market and nowhere else (never core, never a log, never disk; §2.16).
+        code, message, preview = await self._backend.portfolio_import_preview(p["csv"])
+        if code is not None or preview is None:
+            await self._result(seq, False, code or "NOT_AVAILABLE", message)
+            return
+        await self._result(seq, True)
+        await self.emit("portfolio.preview", preview)  # this device only; the privacy filter withholds it too
+
+    async def _on_portfolio_import_decide(self, seq: int, p: Json) -> None:
+        if not await self._import_allowed(seq):
+            return
+        if p["decision"] == "save":
+            token = p.get("step_up_token")
+            if not self._step_up_ok(token):
+                await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to save the import")
+                return
+            self._tokens.pop(str(token), None)  # single use
+        code, message = await self._backend.portfolio_import_decide(p["import_id"], p["decision"])
+        await self._result(seq, code is None, code, message)
 
     async def _on_action_decide(self, seq: int, p: Json) -> None:
         if not self.device.can_approve:

@@ -15,6 +15,11 @@ export const REQUEST_RESULT_MESSAGES: Readonly<Record<string, string>> = {
   EXPIRED: 'That request has expired.',
   BUSY: 'ATLAS is busy. Try again in a moment.',
   NOT_LISTENING: 'ATLAS is not listening.',
+  NOT_AVAILABLE: "That isn't available right now.",
+  PORTFOLIO_LOCKED: 'Unlock the portfolio first.',
+  PRIVACY_MODE: 'Leave privacy mode to do that.',
+  IMPORT_INVALID: "That file isn't a Fidelity positions export.",
+  UNKNOWN_IMPORT: 'That import has expired. Drop the file again.',
   MOCK_SCENARIO_PLAYING: 'A mock scenario is playing. Run the mock with --scenario interactive to try this.'
 };
 

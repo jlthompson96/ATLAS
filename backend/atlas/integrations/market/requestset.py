@@ -433,6 +433,8 @@ def add_extra(directory: Path, symbols: tuple[str, ...]) -> int:
         if not SYMBOL_RE.fullmatch(s):
             raise RequestSetError("not a ticker symbol")
     merged = sorted(set(extra) | set(symbols))
+    if len(merged) > MAX_EXTRA:  # never write a file that load() refuses: the poller couldn't start
+        raise RequestSetError(f"the request set would list more than {MAX_EXTRA} extra symbols")
     save(directory, {"symbols": shown, "extra": merged})
     return len(merged) - len(extra)
 

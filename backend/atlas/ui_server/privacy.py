@@ -13,7 +13,9 @@ from typing import Any
 Json = dict[str, Any]
 
 #: Server frame types withheld entirely while privacy mode is on.
-WITHHELD_TYPES = frozenset({"transcript.partial", "transcript.final", "assistant.delta", "tts.audio"})
+WITHHELD_TYPES = frozenset(
+    {"transcript.partial", "transcript.final", "assistant.delta", "tts.audio", "portfolio.preview"}
+)
 
 
 def redact_panel(update: Mapping[str, Any], now_ms: int) -> Json:

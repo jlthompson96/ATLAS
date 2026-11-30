@@ -12,28 +12,39 @@ SECURITY-CRITICAL (portfolio encryption, PLAN.md §2.16 D21): reviewer agent bef
 * After unlocking, the holdings' symbols are handed to ``on_holdings`` so the market poller requests them as hidden
   symbols (D22); they are never shown in the Markets panel. Symbols that only have alert rules go the same way.
 * Alert rules (``alerts``) are checked on every publish; what fired today goes in the panel's ``alerts``.
+* **CSV import from the HUD** (events.v1 1.4.0, services.md 1.7.1): ``portfolio.import.preview`` parses the CSV text
+  in memory (never written, never logged) and keeps one pending import for 10 minutes; ``portfolio.import.save``
+  writes it to the vault (alert rules kept), adds new holdings to the request set (D22, as the terminal import does)
+  and republishes; ``portfolio.import.discard`` forgets it. Only while unlocked; at most 10 previews in 10 minutes.
+  atlas-ui checks the device, privacy mode and the step-up PIN before it asks for a save.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import logging
 import os
+import re
+import secrets
 import socket
 import stat
 import time
 from collections.abc import Awaitable, Callable, Mapping
+from datetime import date
 from pathlib import Path
 from typing import Any, Final
 
 from atlas.audit.peercred import PeerCredentialError
+from atlas.integrations.market import requestset
 from atlas.integrations.market.portfolio.alerts import AlertEngine
+from atlas.integrations.market.portfolio.fidelity import ImportError_, diff, parse_positions, quantity_text
 from atlas.integrations.market.portfolio.link import CALL_TIMEOUT_S, MarketClient
 from atlas.integrations.market.portfolio.model import Portfolio, figures, panel, valuation
-from atlas.integrations.market.portfolio.vault import BadPassphrase, Vault
-from atlas.integrations.market.twelvedata import RawQuote
+from atlas.integrations.market.portfolio.vault import BadPassphrase, Vault, VaultError
+from atlas.integrations.market.twelvedata import SYMBOL_RE, RawQuote
 from atlas.uipeer import UI_PEER, PeerAuthenticator
 
 log = logging.getLogger("atlas.market.portfolio")
@@ -44,7 +55,14 @@ OnHoldings = Callable[[tuple[str, ...]], None]
 
 MAX_FAILURES: Final = 5
 LOCKOUT_S: Final = 300.0
-MAX_LINE: Final = 8192  # a 1024-character passphrase, JSON-escaped
+MAX_LINE: Final = 512 * 1024  # a 200 000-character CSV, JSON-escaped (events.v1 PortfolioImport)
+MAX_CSV: Final = 200_000
+PREVIEW_TTL_MS: Final = 600_000
+MAX_IMPORTS: Final = 10  # previews per IMPORT_WINDOW_MS
+IMPORT_WINDOW_MS: Final = 600_000
+MAX_CHANGES: Final = 300  # events.v1 PortfolioPreview.changes
+MAX_SKIPPED: Final = 50
+IMPORT_ID_RE: Final = re.compile(r"^imp-[0-9a-f]{16}$")
 
 __all__ = ["MarketClient", "MarketServer", "PortfolioService", "UnlockLimiter"]
 
@@ -67,6 +85,18 @@ class UnlockLimiter:
         self._failures, self._until = 0, 0.0
 
 
+@dataclasses.dataclass(frozen=True)
+class _Pending:
+    import_id: str
+    portfolio: Portfolio
+    expires_at: int
+
+
+def _masked(number: str) -> str:
+    """events.v1 ``PortfolioPreview`` account: ``…`` and the last 4 letters or digits."""
+    return "\u2026" + re.sub(r"[^A-Za-z0-9]", "", number)[-4:]
+
+
 class PortfolioService:
     def __init__(
         self,
@@ -77,6 +107,7 @@ class PortfolioService:
         publish_figures: PublishFigures | None = None,
         clock: Callable[[], int] = lambda: time.time_ns() // 1_000_000,
         limiter: UnlockLimiter | None = None,
+        request_dir: Path | None = None,
     ) -> None:
         self._vault = vault
         self._publish = publish
@@ -88,6 +119,9 @@ class PortfolioService:
         self.portfolio: Portfolio | None = None
         self._quotes: dict[str, RawQuote] = {}
         self._alerts = AlertEngine()
+        self._request_dir = request_dir  # market.json lives here; None: the request set isn't updated (tests)
+        self._pending: _Pending | None = None
+        self._previews: list[int] = []
 
     @property
     def unlocked(self) -> bool:
@@ -129,6 +163,99 @@ class PortfolioService:
         except Exception as exc:  # unlocked is unlocked; the panel catches up on the next market round
             log.error("portfolio publish after unlock failed: %s", type(exc).__name__)
         return None
+
+    # --- CSV import from the HUD ------------------------------------------------------------------------------
+
+    async def import_preview(self, csv_text: str) -> tuple[str | None, str | None, Json | None]:
+        """(code, message, preview). On success the preview is the events.v1 ``PortfolioPreview`` payload."""
+        async with self._lock:
+            if self.portfolio is None:
+                return "PORTFOLIO_LOCKED", "Unlock the portfolio first", None
+            now = self._clock()
+            self._previews = [t for t in self._previews if t > now - IMPORT_WINDOW_MS]
+            if len(self._previews) >= MAX_IMPORTS:
+                return "RATE_LIMITED", "Too many imports; try again in a few minutes", None
+            self._previews.append(now)
+            if not 1 <= len(csv_text) <= MAX_CSV:
+                return "IMPORT_INVALID", "The file is empty or too large for a positions export", None
+            try:
+                data = csv_text.encode("utf-8")
+                result = await asyncio.to_thread(
+                    parse_positions, data, export_date=date.today().isoformat(), imported_at=now
+                )
+            except ImportError_ as exc:  # names columns and row numbers, never values (reviewed)
+                return "IMPORT_INVALID", str(exc)[:200], None
+            except Exception as exc:  # never a traceback, never the text
+                log.warning("portfolio import: unreadable file (%s)", type(exc).__name__)
+                return "IMPORT_INVALID", "The file isn't a readable Fidelity positions export", None
+            new = dataclasses.replace(result.portfolio, alerts=self.portfolio.alerts)  # your alert rules stay
+            rows, unchanged = diff(self.portfolio, new)
+            changes = []
+            for number, symbol, before, after in rows[:MAX_CHANGES]:
+                shown = symbol if SYMBOL_RE.fullmatch(symbol) else "CASH"
+                changes.append(
+                    {
+                        "account": _masked(number),
+                        "symbol": shown,
+                        "before": None if before is None else quantity_text(before),
+                        "after": None if after is None else quantity_text(after),
+                    }
+                )
+            pending = _Pending(f"imp-{secrets.token_hex(8)}", new, now + PREVIEW_TTL_MS)
+            self._pending = pending  # one at a time: a new preview replaces the last
+            preview: Json = {
+                "import_id": pending.import_id,
+                "expires_at": pending.expires_at,
+                "accounts": len(new.accounts),
+                "positions": sum(len(a.positions) for a in new.accounts),
+                "changes": changes,
+                "unchanged": unchanged,
+                "skipped": [{"what": what[:100], "why": why[:200]} for what, why in result.skipped[:MAX_SKIPPED]],
+            }
+            if new.export_date:
+                preview["export_date"] = new.export_date
+            log.info("portfolio import preview: %d changes, %d unchanged", len(rows), unchanged)
+            return None, None, preview
+
+    async def import_save(self, import_id: str) -> tuple[str | None, str | None]:
+        async with self._lock:
+            pending, now = self._pending, self._clock()
+            if self.portfolio is None:
+                return "PORTFOLIO_LOCKED", "Unlock the portfolio first"
+            if pending is None or pending.import_id != import_id or now > pending.expires_at:
+                self._pending = None if pending is not None and now > pending.expires_at else pending
+                return "UNKNOWN_IMPORT", "That import has expired; drop the file again"
+            new = pending.portfolio
+            if (
+                self._request_dir is not None
+            ):  # the request set first (review S2 of the alerts): never a holding unrequested
+                try:
+                    await asyncio.to_thread(requestset.add_extra, self._request_dir, new.priced_symbols)
+                except requestset.RequestSetError as exc:
+                    log.error("portfolio import: request set refused the new symbols: %s", type(exc).__name__)
+                    return "NOT_AVAILABLE", "The market request set is full or unreadable; nothing changed"
+            try:
+                await asyncio.to_thread(self._vault.save, new.to_json())
+            except (VaultError, OSError) as exc:
+                log.error("portfolio import: save failed: %s", type(exc).__name__)
+                return "NOT_AVAILABLE", "The portfolio file couldn't be written; nothing changed"
+            self.portfolio, self._pending = new, None
+            n = sum(len(a.positions) for a in new.accounts)
+            log.info("portfolio imported: %d accounts, %d positions", len(new.accounts), n)
+        try:
+            if self._on_holdings is not None:
+                self._on_holdings(tuple(sorted({*new.priced_symbols, *new.alerts.symbols})))
+            await self.publish()
+        except Exception as exc:  # saved is saved; the panel catches up on the next market round
+            log.error("portfolio publish after import failed: %s", type(exc).__name__)
+        return None, None
+
+    async def import_discard(self, import_id: str) -> str | None:
+        async with self._lock:
+            if self._pending is None or self._pending.import_id != import_id:
+                return "UNKNOWN_IMPORT"
+            self._pending = None
+            return None
 
     async def on_quotes(self, quotes: Mapping[str, RawQuote], now_ms: int) -> None:
         """Every good market round (``MarketPoller(on_quotes=...)``)."""
@@ -225,13 +352,33 @@ class MarketServer:
             return {"ok": False, "code": "INVALID_MESSAGE"}
         if req.get("op") == "ping":
             return {"ok": True}
-        if req.get("op") == "portfolio.unlock":
+        op = req.get("op")
+        if op == "portfolio.unlock":
             passphrase = req.get("passphrase")
             if not isinstance(passphrase, str) or not 1 <= len(passphrase) <= 1024:
                 return {"ok": False, "code": "INVALID_MESSAGE"}
             code = await self._service.unlock(passphrase)
             return {"ok": True} if code is None else {"ok": False, "code": code}
+        if op == "portfolio.import.preview":
+            csv_text = req.get("csv")
+            if not isinstance(csv_text, str) or not 1 <= len(csv_text) <= MAX_CSV:
+                return {"ok": False, "code": "INVALID_MESSAGE"}
+            code, message, preview = await self._service.import_preview(csv_text)
+            return {"ok": True, "preview": preview} if code is None else _refusal(code, message)
+        if op in ("portfolio.import.save", "portfolio.import.discard"):
+            import_id = req.get("import_id")
+            if not isinstance(import_id, str) or not IMPORT_ID_RE.fullmatch(import_id):
+                return {"ok": False, "code": "UNKNOWN_IMPORT"}
+            if op == "portfolio.import.save":
+                code, message = await self._service.import_save(import_id)
+            else:
+                code, message = await self._service.import_discard(import_id), None
+            return {"ok": True} if code is None else _refusal(code, message)
         return {"ok": False, "code": "INVALID_MESSAGE"}
+
+
+def _refusal(code: str, message: str | None) -> Json:
+    return {"ok": False, "code": code, "message": message} if message else {"ok": False, "code": code}
 
 
 def _remove_stale_socket(path: Path) -> None:

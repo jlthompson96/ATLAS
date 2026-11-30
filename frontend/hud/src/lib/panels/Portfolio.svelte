@@ -1,5 +1,6 @@
 <script lang="ts">
   import Panel from '../ui/Panel.svelte';
+  import ImportDialog from './ImportDialog.svelte';
   import { useHud } from '../ctx';
   import { decimalSign, formatClock, formatDecimal, formatPct, safeText, trendGlyph } from '../format/text';
   import { portfolioUnlocked, typed, type PortfolioPanel } from './data';
@@ -21,6 +22,40 @@
     busy = false;
     passphrase = ''; // never kept around after sending
     if (!r.ok) error = r.message;
+  }
+
+  // --- CSV import (events.v1 1.4.0): the file is read here and sent over the WebSocket; never stored. ---
+  let importing = $state(false);
+  let importError = $state('');
+  let dragging = $state(false);
+  let picker = $state<HTMLInputElement | null>(null);
+  const canImport = $derived(!!p && !p.redacted && !p.data.locked && store.canUnlock && !store.privacy.on);
+
+  async function importFile(file: File | undefined): Promise<void> {
+    if (!file || importing || !canImport) return;
+    importing = true;
+    importError = '';
+    try {
+      const r = await store.importPortfolio(await file.text());
+      if (!r.ok) importError = r.message;
+    } catch {
+      importError = "That file couldn't be read.";
+    } finally {
+      importing = false;
+      if (picker) picker.value = ''; // the same file can be picked again
+    }
+  }
+
+  function onDrop(e: DragEvent): void {
+    e.preventDefault();
+    dragging = false;
+    void importFile(e.dataTransfer?.files[0]);
+  }
+
+  function onDragOver(e: DragEvent): void {
+    if (!canImport) return;
+    e.preventDefault();
+    dragging = true;
   }
 </script>
 
@@ -83,6 +118,15 @@
         {/each}
       </ul>
     {/if}
+    {#if canImport}
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div class="drop" class:dragging ondragover={onDragOver} ondragleave={() => (dragging = false)} ondrop={onDrop}>
+        <button class="btn" type="button" disabled={importing} onclick={() => picker?.click()}>{importing ? 'Reading…' : 'Import CSV…'}</button>
+        <span class="sub">or drop a Fidelity Positions export here</span>
+        <input bind:this={picker} class="hidden" type="file" accept=".csv,text/csv" tabindex="-1" aria-label="Fidelity positions CSV file" onchange={(e) => importFile(e.currentTarget.files?.[0])} />
+      </div>
+      {#if importError}<p class="err" role="alert">{importError}</p>{/if}
+    {/if}
     {#if d.alerts?.length}
       <ul class="list alerts" aria-label="Portfolio alerts">
         {#each d.alerts as a (a.alert_id)}
@@ -92,6 +136,10 @@
     {/if}
   {/if}
 </Panel>
+
+{#if store.importPreview && canImport}
+  <ImportDialog preview={store.importPreview} />
+{/if}
 
 <style>
   .unlock {
@@ -124,5 +172,21 @@
   .alerts {
     margin-top: 6px;
     font-size: 0.82rem;
+  }
+  .drop {
+    margin-top: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 6px;
+    border: 1px dashed var(--line-dim);
+    border-radius: 4px;
+  }
+  .drop.dragging {
+    border-color: var(--accent);
+  }
+  .hidden {
+    display: none;
   }
 </style>

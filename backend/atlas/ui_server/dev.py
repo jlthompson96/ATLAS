@@ -491,7 +491,11 @@ async def run(args: argparse.Namespace) -> int:
         core.runtime.deps.portfolio.update(figures)
 
     portfolio = PortfolioService(
-        Vault(vault_path(directory)), publish_market, on_holdings=on_holdings, publish_figures=publish_figures
+        Vault(vault_path(directory)),
+        publish_market,
+        on_holdings=on_holdings,
+        publish_figures=publish_figures,
+        request_dir=directory,  # market.json: a HUD import adds new holdings (D22)
     )
     await portfolio.start()
     market_server = MarketServer(portfolio, SameUserPeer())

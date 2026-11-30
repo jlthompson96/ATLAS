@@ -169,14 +169,15 @@ def parse_positions(data: bytes, *, export_date: str | None = None, imported_at:
     return ImportResult(portfolio, skipped)
 
 
+def _table(p: Portfolio) -> dict[tuple[str, str], Decimal]:
+    return {(a.number, pos.symbol): pos.quantity for a in p.accounts for pos in a.positions}
+
+
 def changes(old: Portfolio, new: Portfolio) -> list[str]:
-    """Human-readable differences for the confirmation step (shown only to the owner, in their terminal or HUD)."""
+    """Human-readable differences for the confirmation step (shown only to the owner, in their terminal)."""
     from atlas.integrations.market.portfolio.model import mask
 
-    def table(p: Portfolio) -> dict[tuple[str, str], Decimal]:
-        return {(a.number, pos.symbol): pos.quantity for a in p.accounts for pos in a.positions}
-
-    before, after = table(old), table(new)
+    before, after = _table(old), _table(new)
     out = []
     for key in sorted(before.keys() | after.keys()):
         acct, sym = mask(key[0]), key[1]
@@ -187,3 +188,22 @@ def changes(old: Portfolio, new: Portfolio) -> list[str]:
         elif before[key] != after[key]:
             out.append(f"~ {acct} {sym}: {before[key]} -> {after[key]}")
     return out
+
+
+def quantity_text(q: Decimal) -> str:
+    """events.v1 ``Decimal``: plain digits, no exponent, no trailing zeros."""
+    return format(q.normalize(), "f")
+
+
+def diff(old: Portfolio, new: Portfolio) -> tuple[list[tuple[str, str, Decimal | None, Decimal | None]], int]:
+    """(account number, symbol, quantity before, quantity after) for every position that changes, and how many
+    stay the same. ``None``: not held. Unmasked: the caller masks for display."""
+    before, after = _table(old), _table(new)
+    rows, same = [], 0
+    for key in sorted(before.keys() | after.keys()):
+        b, a = before.get(key), after.get(key)
+        if b == a:
+            same += 1
+        else:
+            rows.append((key[0], key[1], b, a))
+    return rows, same

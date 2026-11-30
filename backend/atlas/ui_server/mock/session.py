@@ -129,6 +129,7 @@ class Session:
         }
         self._lock = asyncio.Lock()
         self._tokens: dict[str, int] = {}  # step-up token -> expires_at
+        self._import_id: str | None = None  # the pending portfolio.import (canned)
         self._failures = {"pin": 0, "passphrase": 0}
         self._client_seq = -1
         self.last_activity_ms: int | None = None
@@ -288,6 +289,74 @@ class Session:
             unlocked = sc.resolve(sc.fixtures()["portfolio_unlocked"], self.clock.now(), 1.0)
             await self.emit("panel.update", unlocked)
             await self._result(seq, True)
+
+    # --- portfolio import (events.v1 1.4.0): a canned preview, so the HUD can be built against the mock ------
+
+    def _portfolio_unlocked(self) -> bool:
+        panel = self.model.panels.get("portfolio")
+        return panel is not None and panel["data"].get("locked") is False
+
+    async def _import_refused(self, seq: int) -> bool:
+        if not self.device["can_unlock_portfolio"]:
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't change the portfolio")
+        elif self.model.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", "Leave privacy mode to import")
+        elif not self._portfolio_unlocked():
+            await self._result(seq, False, "PORTFOLIO_LOCKED", "Unlock the portfolio first")
+        else:
+            return False
+        return True
+
+    async def _on_portfolio_import(self, seq: int, p: Json) -> None:
+        if await self._import_refused(seq):
+            return
+        head = p["csv"].lstrip("\ufeff").splitlines()[0].lower() if p["csv"].strip() else ""
+        if "symbol" not in head or "quantity" not in head:
+            await self._result(
+                seq, False, "IMPORT_INVALID", "no header row with Symbol and Quantity in the first 20 lines"
+            )
+            return
+        self._import_id = f"imp-{secrets.token_hex(8)}"
+        await self._result(seq, True)
+        await self.emit(
+            "portfolio.preview",
+            {
+                "import_id": self._import_id,
+                "expires_at": self.clock.now() + 600_000,
+                "export_date": "2026-11-27",
+                "accounts": 2,
+                "positions": 5,
+                "changes": [
+                    {"account": "\u20260001", "symbol": "EXMPL", "before": "10", "after": "12"},
+                    {"account": "\u20260001", "symbol": "NEWCO", "before": None, "after": "5.5"},
+                    {"account": "\u20260002", "symbol": "OLDCO", "before": "3", "after": None},
+                ],
+                "unchanged": 2,
+                "skipped": [
+                    {
+                        "what": "OPT123C45",
+                        "why": "not a stock, ETF or mutual fund (options, bonds and CDs aren't tracked)",
+                    }
+                ],
+            },
+        )
+
+    async def _on_portfolio_import_decide(self, seq: int, p: Json) -> None:
+        if await self._import_refused(seq):
+            return
+        if p["import_id"] != self._import_id:
+            await self._result(seq, False, "UNKNOWN_IMPORT", "That import has expired; drop the file again")
+            return
+        if p["decision"] == "save":
+            token = p.get("step_up_token")
+            if not self._step_up_ok(token):
+                await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to save the import")
+                return
+            self._tokens.pop(str(token), None)
+            unlocked = sc.resolve(sc.fixtures()["portfolio_unlocked"], self.clock.now(), 1.0)
+            await self.emit("panel.update", unlocked)
+        self._import_id = None
+        await self._result(seq, True)
 
     async def _on_action_decide(self, seq: int, p: Json) -> None:
         action = self.model.actions.get(p["action_id"])

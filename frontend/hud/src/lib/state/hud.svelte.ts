@@ -10,6 +10,7 @@ import type {
   LayoutSlots,
   PanelUpdate,
   PortfolioData,
+  PortfolioPreview,
   PrivacyMode,
   StateChanged,
   SyncSnapshot,
@@ -51,6 +52,9 @@ export interface VoiceIO {
   /** The alert earcon (optional: a device without audio just doesn't chime). */
   chime?(): void;
 }
+
+/** events.v1 PortfolioImport.csv maxLength. */
+export const MAX_IMPORT_CHARS = 200_000;
 
 /** Recordings end on their own just before the server's 30 s limit. */
 export const MAX_TALK_MS = 29_000;
@@ -110,6 +114,8 @@ export class HudStore {
   urgent = $state('');
   /** Step-up token: kept in memory only, never logged or persisted. `expiresAt` is on the client clock. */
   stepUp = $state<{ token: string; expiresAt: number } | null>(null);
+  /** The pending CSV import's preview (events.v1 1.4.0): this device only, gone on reconnect and in privacy mode. */
+  importPreview = $state<PortfolioPreview | null>(null);
   pttActive = $state(false);
   /** Frame counters for diagnostics (no content). */
   unknownEnumSeen = $state(0);
@@ -240,6 +246,7 @@ export class HudStore {
         break;
       case 'privacy.mode':
         this.privacy = msg.payload;
+        if (msg.payload.on) this.importPreview = null;
         this.announce(msg.payload.on ? 'Privacy mode on' : 'Privacy mode off');
         break;
       case 'clock.pong':
@@ -252,6 +259,9 @@ export class HudStore {
           token: msg.payload.token,
           expiresAt: this.transport ? this.transport.clock.toClient(msg.payload.expires_at) : msg.payload.expires_at
         };
+        break;
+      case 'portfolio.preview':
+        if (!this.privacy.on) this.importPreview = msg.payload;
         break;
       case 'tts.audio':
         if (!this.privacy.on) this.voiceIO?.play(msg.payload);
@@ -319,6 +329,7 @@ export class HudStore {
     this.privacy = s.privacy;
     this.panels = Object.fromEntries(s.panels.map((p) => [p.panel_id, p]));
     this.onPortfolioAlerts(this.panels.portfolio, false); // what was already there on (re)connect doesn't chime
+    this.importPreview = null; // never part of a snapshot: a reconnect (or a privacy change) closes it
     this.actions = [...s.actions];
     const live = s.actions.map((a) => a.action_id);
     this.approved = Object.fromEntries(Object.entries(this.approved).filter(([id]) => live.includes(id)));
@@ -484,6 +495,34 @@ export class HudStore {
 
   async unlockPortfolio(passphrase: string): Promise<Outcome> {
     return this.ask('portfolio.unlock', { passphrase }, { silent: true });
+  }
+
+  /**
+   * Send a Fidelity Positions CSV's text for a preview (PLAN.md §2.16). The text goes over this WebSocket to
+   * atlas-market only and is not kept here; the preview arrives as `importPreview`.
+   */
+  async importPortfolio(csv: string): Promise<Outcome> {
+    if (!csv.trim()) return fail('IMPORT_INVALID', 'That file is empty.');
+    if (csv.length > MAX_IMPORT_CHARS) return fail('IMPORT_INVALID', 'That file is too large for a positions export.');
+    this.importPreview = null;
+    return this.ask('portfolio.import', { csv }, { silent: true });
+  }
+
+  /** Save (consumes the step-up token: one save per PIN entry) or discard the pending import. */
+  async decideImport(decision: 'save' | 'discard'): Promise<Outcome> {
+    const preview = this.importPreview;
+    if (!preview) return fail('UNKNOWN_IMPORT', REQUEST_RESULT_MESSAGES.UNKNOWN_IMPORT ?? 'Nothing to save.');
+    if (decision === 'discard') {
+      this.importPreview = null;
+      const r = await this.ask('portfolio.import.decide', { import_id: preview.import_id, decision }, { silent: true });
+      return r.ok || r.code === 'UNKNOWN_IMPORT' ? { ok: true, message: '' } : r;
+    }
+    if (!this.stepUp || !this.stepUpValid) return fail('STEP_UP_REQUIRED', REQUEST_RESULT_MESSAGES.STEP_UP_REQUIRED ?? 'Enter your PIN.');
+    const token = this.stepUp.token;
+    this.stepUp = null;
+    const r = await this.ask('portfolio.import.decide', { import_id: preview.import_id, decision, step_up_token: token }, { silent: true });
+    if (r.ok || r.code === 'UNKNOWN_IMPORT') this.importPreview = null;
+    return r;
   }
 
   /** Verify the step-up PIN. On success `stepUp` holds the token (valid 60 s). */

@@ -34,6 +34,20 @@ In Fidelity: Accounts & Trade → Portfolio → Positions → Download (CSV). Th
 - The import also adds your stocks and ETFs to the market request set (`market.json`, `extra`). That one unlabelled list also holds this install's decoys: 25 to 40 symbols drawn at random, once, from a public pool of about 340 well-known names. Neither the card nor the public repository says which entries are decoys, so Twelve Data and anyone holding the card see one fixed set (D22). Your holdings are never shown in the Markets panel. Symbols only, never amounts. Nothing is removed when you sell, so the request set never changes in a way that reveals a sale.
 - Residual risk: a holding outside the pool (a small cap, say) can be singled out by subtracting the public pool. The pool is broad to keep that rare.
 
+### From the HUD (after the first import)
+
+Once the portfolio exists and is unlocked, you can import from the HUD instead (events.v1 1.4.0). This is the path on the Pi, so the raw CSV never has to be copied there.
+
+1. In the Portfolio panel, press **Import CSV…** or drop the file onto the dashed box. It's there only on a device that may unlock the portfolio, while it's unlocked and you're not in privacy mode.
+2. A preview opens: what changes per position (accounts masked `…1234`, quantities now → after), how many stay the same, and any rows left out (options, bonds, …). Nothing is saved yet.
+3. **Save** asks for your PIN (the same step-up as approvals), then saves. **Discard** forgets it. A preview expires after 10 minutes.
+
+- The file is read by the browser and sent over the HUD's encrypted connection to atlas-market only (never atlas-core, never the model). It's held in memory while it's parsed and never logged or written anywhere except the encrypted portfolio file.
+- The preview goes only to the device that sent the file, and never while it's in privacy mode (turning privacy on closes it).
+- Your alert rules stay; new holdings join the request set exactly as with the terminal import.
+- At most 10 imports in 10 minutes.
+- Against the mock server (`python -m atlas.ui_server.mock`), unlock with `atlas-mock`, then any CSV with `Symbol` and `Quantity` in its first line gives a canned preview; Save takes the PIN `0000`.
+
 ## Use it
 
 Start the dev server as usual (with markets on, so prices are live):
@@ -93,7 +107,7 @@ $P alerts --dir .atlas-dev default 4                        # the rule for every
 
 - Checking the importer against your real export (`--dry-run` on your Mac), then a redacted fixture from it (CLAUDE.md: no account numbers, no real quantities).
 - Activity/history import (dividends, trades) and the transaction ledger; positions are a snapshot per import for now.
-- Importing from the HUD (drag and drop) needs an events.v1 proposal; the terminal is the path for now.
+- The first `init` stays a terminal step (choosing the passphrase).
 - Setting alerts from the HUD (needs an events.v1 proposal for a new client message); a whole-portfolio rule ("down 2% today"); picking up rule changes without a re-unlock.
 - On the Pi: atlas-market as a service with its runtime lock (a `market` extra: `cryptography`, `argon2-cffi`), unit and `market.sock`; `MemoryMax=` for the unit (Argon2id needs 64 MiB per unlock, more than §3.1's 100 MB budget allows with Python around it: settle the budget then).
 - On the Pi, run the CLI as the service user (`sudo -u atlas-market ...`; it refuses a state directory owned by someone else) and copy the CSV to tmpfs (`/run/user/...` or `/dev/shm`), never to the card (it warns otherwise).

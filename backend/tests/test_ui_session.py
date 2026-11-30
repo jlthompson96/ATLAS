@@ -39,6 +39,14 @@ class FakeBackend:
         self.calls.append(("portfolio.unlock", {"passphrase_len": len(passphrase)}))
         return "NOT_AVAILABLE"
 
+    async def portfolio_import_preview(self, csv_text: str) -> tuple[str | None, str | None, Json | None]:
+        self.calls.append(("portfolio.import.preview", {"csv_len": len(csv_text)}))
+        return "NOT_AVAILABLE", None, None
+
+    async def portfolio_import_decide(self, import_id: str, decision: str) -> tuple[str | None, str | None]:
+        self.calls.append(("portfolio.import." + decision, {"import_id": import_id}))
+        return "NOT_AVAILABLE", None
+
     async def core_call(self, op: str, **fields: Any) -> Json | None:
         self.calls.append((op, fields))
         return {"ok": True} if self.online else None
