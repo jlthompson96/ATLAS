@@ -127,7 +127,7 @@ class DiscordReader:
             await self._publish(empty, now)
             return
         try:
-            found: list[tuple[AllowedChannel, api.Message]] = []
+            found: list[tuple[AllowedChannel, api.ChannelMessage]] = []
             for ch in self._channels:
                 label = self._labels.get(ch.id, ch.label)
                 try:

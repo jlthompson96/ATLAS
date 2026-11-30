@@ -45,7 +45,7 @@ class Channel:
 
 
 @dataclass(frozen=True)
-class Message:
+class ChannelMessage:
     id: str
     channel_id: str
     author: str  # display name or username; untrusted
@@ -68,7 +68,7 @@ def get_json(url: str, token: str) -> Json | list[Any]:
         headers={
             "Authorization": f"Bot {token}",
             "Accept": "application/json",
-            "User-Agent": "atlas-discord (https://example.com; 1.0)",
+            "User-Agent": "DiscordBot (https://example.com, 1.0)",
         },
     )
     opener = urllib.request.build_opener(_NoRedirect)  # HTTPS_PROXY (atlas-egress on the Pi) is honoured
@@ -137,7 +137,7 @@ def channel_meta(token: str, channel_id: str) -> Channel:
     return Channel(channel_id, label)
 
 
-def channel_messages(token: str, channel_id: str, *, limit: int = MESSAGES_MAX) -> list[Message]:
+def channel_messages(token: str, channel_id: str, *, limit: int = MESSAGES_MAX) -> list[ChannelMessage]:
     """Recent messages in one allowlisted channel. Newest first (Discord's order)."""
     if not SNOWFLAKE.fullmatch(channel_id):
         raise ApiError("bad channel id")
@@ -146,7 +146,7 @@ def channel_messages(token: str, channel_id: str, *, limit: int = MESSAGES_MAX) 
     doc = get_json(f"{API}/channels/{channel_id}/messages?{query}", token)
     if not isinstance(doc, list):
         raise ApiError("messages aren't a list")
-    out: list[Message] = []
+    out: list[ChannelMessage] = []
     for raw in doc:
         if not isinstance(raw, dict):
             continue
@@ -160,5 +160,5 @@ def channel_messages(token: str, channel_id: str, *, limit: int = MESSAGES_MAX) 
         if isinstance(author, dict):
             display = _text(author.get("global_name")) or _text(author.get("username"))
         content = fit(_text(raw.get("content"), MAX_BODY), MAX_BODY)
-        out.append(Message(mid, channel_id, display or "(unknown)", content, at))
+        out.append(ChannelMessage(mid, channel_id, display or "(unknown)", content, at))
     return out[:MESSAGES_MAX]
