@@ -26,6 +26,9 @@ MAX_RESPONSE: Final = 2 * 1024 * 1024
 MAX_BODY: Final = 64 * 1024  # what reaches the reader, per message
 MAX_TEXT: Final = 500  # events.v1 UntrustedText
 MESSAGES_MAX: Final = 50
+#: Message types people write: DEFAULT and REPLY. Everything else is a Discord system notice (member joined, pin,
+#: boost, thread created, ...) with no text of its own, so it is dropped. A missing type counts as DEFAULT.
+USER_MESSAGE_TYPES: Final = frozenset({0, 19})
 SNOWFLAKE: Final = re.compile(r"^[0-9]{5,20}$")  # Discord snowflakes; tests may use short fake IDs
 Json = dict[str, Any]
 
@@ -139,6 +142,9 @@ def channel_messages(token: str, channel_id: str, *, limit: int = MESSAGES_MAX) 
     out: list[ChannelMessage] = []
     for raw in doc:
         if not isinstance(raw, dict):
+            continue
+        kind = raw.get("type", 0)
+        if isinstance(kind, bool) or kind not in USER_MESSAGE_TYPES:
             continue
         mid, author = raw.get("id"), raw.get("author")
         if not isinstance(mid, str) or not SNOWFLAKE.fullmatch(mid):

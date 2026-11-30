@@ -534,3 +534,17 @@ def test_setup_reads_only_a_small_regular_token_file(tmp_path: Path) -> None:
     big.write_text("x" * 10_000)
     with pytest.raises(SystemExit, match="doesn't look like"):
         cli.setup(MemoryStore(), big, [CHANNEL])
+
+
+def test_system_notices_are_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    notices = {
+        CHANNEL: [
+            {"id": MSG1, "type": 7, "content": "", "timestamp": _iso(NOW - 1000), "author": {"username": "ATLAS"}},
+            {"id": MSG2, "type": 6, "content": "", "timestamp": _iso(NOW - 2000), "author": {"username": "owner"}},
+            {"id": "220000000000000003", "type": 0, "content": "hello", "timestamp": _iso(NOW - 3000), "author": {}},
+            {"id": "220000000000000004", "type": 19, "content": "re", "timestamp": _iso(NOW - 4000), "author": {}},
+            {"id": "220000000000000005", "type": True, "content": "x", "timestamp": _iso(NOW - 5000), "author": {}},
+        ]
+    }
+    fake_discord(monkeypatch, messages=notices)
+    assert [m.content for m in api.channel_messages(FAKE_TOKEN, CHANNEL)] == ["hello", "re"]
