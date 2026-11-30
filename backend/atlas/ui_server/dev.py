@@ -474,6 +474,8 @@ async def run(args: argparse.Namespace) -> int:
             continue  # so do real markets
         if args.google and type_ == "panel.update" and payload.get("panel_id") in ("email", "calendar"):
             continue  # and real mail and calendar
+        if args.discord and type_ == "panel.update" and payload.get("panel_id") == "discord":
+            continue  # and real Discord
         await hub.emit(type_, payload)
 
     async def publish_weather(payload: dict[str, Any]) -> None:
@@ -500,6 +502,27 @@ async def run(args: argparse.Namespace) -> int:
         google_note = (
             "Google: read-only Gmail every 2 min, Calendar every 5 min (Keychain grant; "
             "`python -m atlas.integrations.google status`)."
+        )
+
+    # --- atlas-discord's reader (reader bot only; docs/runbooks/discord-dev.md) ---
+    discord, discord_note = None, ""
+    if args.discord:
+        from atlas.integrations.discord.keychain import KeychainStore as DiscordKeychain
+        from atlas.integrations.discord.reader import DiscordReader
+
+        async def publish_discord_panel(payload: dict[str, Any]) -> None:
+            await hub.emit("panel.update", check_panel_update("atlas-discord", payload))
+
+        async def publish_discord_items(items: list[dict[str, Any]]) -> None:
+            checked = [check_item(it) for it in items]
+            for item in checked:
+                core.runtime.index.add(item)
+
+        discord_reader = DiscordReader(DiscordKeychain(), publish_discord_panel, publish_discord_items)
+        discord = asyncio.ensure_future(discord_reader.run())
+        discord_note = (
+            "Discord: read-only allowlisted channels every 2 min (Keychain token; "
+            "`python -m atlas.integrations.discord status`)."
         )
 
     async def publish_market(payload: dict[str, Any]) -> None:
@@ -615,6 +638,8 @@ async def run(args: argparse.Namespace) -> int:
     print(portfolio_note)
     if google_note:
         print(google_note)
+    if discord_note:
+        print(discord_note)
     if voice is not None:
         print("Voice: on. Press the mic button (or hold Space) and speak; ATLAS answers out loud.")
     print(
@@ -625,7 +650,7 @@ async def run(args: argparse.Namespace) -> int:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
     await stop.wait()
-    for task in (sleeper, weather, host_status, markets, google):
+    for task in (sleeper, weather, host_status, markets, google, discord):
         if task is not None:
             task.cancel()
     await server.stop()
@@ -673,6 +698,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--google", action="store_true", help="read-only Gmail + Calendar from the Keychain grant (google-dev.md)"
+    )
+    parser.add_argument(
+        "--discord",
+        action="store_true",
+        help="read-only Discord from the Keychain reader bot (discord-dev.md)",
     )
     parser.add_argument(
         "--lan", action="store_true", help="also serve on this Mac's home-network address, for a phone (voice-dev.md)"
