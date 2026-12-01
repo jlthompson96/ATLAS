@@ -1,15 +1,39 @@
 # Private Mac/dev SearXNG for ATLAS interactive research (docs/runbooks/research-dev.md).
 # Not the Pi atlas-search unit — that arrives in Phase 5 with egress CONNECT + nftables.
 #
-# use_default_settings keeps upstream engines; we only override bind / formats / limiter.
-use_default_settings: true
+# Engines are a measured keep_only set (home-IP bake-off 2026-11-30): see research-dev.md.
+use_default_settings:
+  engines:
+    keep_only:
+      # Home-IP bake-off 2026-11-30: brave + google cse stable; wikipedia after contact_url;
+      # bing intermittent but useful when up. duckduckgo CAPTCHA-heavy from this IP — omitted.
+      - brave
+      - google cse
+      - bing
+      - wikipedia
+
+general:
+  instance_name: "ATLAS private SearXNG"
+  # Required for Wikipedia / Wikidata / OSM User-Agent policy. Override with
+  # SEARXNG_CONTACT_URL in compose (e.g. mailto:you@example.com) for a real contact.
+  contact_url: "mailto:atlas-searxng-dev@localhost"
+  donation_url: false
+  enable_metrics: false
 
 search:
   safe_search: 0
   autocomplete: ""
+  default_lang: "en"
   formats:
     - html
     - json
+  # Shorter bans so a single CAPTCHA (common for duckduckgo) does not idle an engine for hours.
+  ban_time_on_fail: 5
+  max_ban_time_on_fail: 600
+  suspended_times:
+    SearxEngineCaptcha: 900
+    SearxEngineTooManyRequests: 180
+    SearxEngineAccessDenied: 180
 
 server:
   # Container listens on all interfaces inside the network namespace; compose publishes
