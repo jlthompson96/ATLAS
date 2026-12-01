@@ -114,12 +114,24 @@ class Stack:
         peers: PeerAuthenticator | None = None,
         start_core: bool = True,
         max_connections: int = 16,
+        real_executor: bool = False,
     ) -> None:
         self._owns_dir = base is None
         # Unix socket paths are short on macOS (104 bytes): use a short directory of our own.
         self.dir = base or Path(tempfile.mkdtemp(prefix="atlas-ui-", dir="/tmp"))
-        self.executor = InstantExecutor()
-        self.core: CoreStack = build_core(peers=peers or SameUserPeers(), executor=self.executor)
+        self.executor: InstantExecutor | None
+        self.core: CoreStack
+        if real_executor:
+            # Phase 6 Mac slice: same InProcessExecutorLink + LocalDraftSender path as ``atlas.ui_server.dev``.
+            self.executor = None
+            self.core = build_core(
+                peers=peers or SameUserPeers(),
+                nonce_path=self.dir / "executor-nonces.sqlite3",
+                drafts_dir=self.dir / "drafts",
+            )
+        else:
+            self.executor = InstantExecutor()
+            self.core = build_core(peers=peers or SameUserPeers(), executor=self.executor)
         self.sock = self.dir / "core.sock"
         self._start_core = start_core
         self.static = self.dir / "hud"
