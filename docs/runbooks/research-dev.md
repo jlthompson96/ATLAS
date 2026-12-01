@@ -5,7 +5,7 @@ Source: PLAN §2.13, Phase 5 first slice. Off-hours wake, nftables, and the Pi `
 ## What this gives you
 
 - Say **`research solar panels`** (scripted model) or ask the live model to research something.
-- ATLAS queues a task, searches (fake corpus by default, or a private SearXNG), fetches pages through the research gateway, verifies quotes, then asks the Mac LLM for a short **cited** prose summary in chat (not a raw title/snippet dump). If the model is unavailable, chat gets a short fallback instead.
+- ATLAS queues a task, searches (fake corpus by default, or a private SearXNG), fetches pages through the research gateway, extracts **main content** with trafilatura when the `research` extra is installed (else the HTML sanitizer), verifies quotes, then asks the Mac LLM for a short **cited** prose summary in chat (not a raw title/snippet dump). If the model is unavailable, chat gets a short fallback instead.
 - The **Research** panel shows progress; **Kill** / **Kill switch** stop the task and revoke its gateway token (KS-1).
 - Research never sees email, Discord, calendar or memory (existing `RESEARCH_NEEDS_USER` / PlainText question rules). Fetches need **provenance** (search hit or link from an already-fetched page). Private addresses are blocked (RT-9).
 
@@ -82,6 +82,10 @@ Anything else returns **no hits** and the chat says so (it will not invent an un
 - On the Pi, engine traffic will go through `atlas-egress` CONNECT (port 3136). On the Mac this slice talks to SearXNG on loopback for search, and fetches pages directly with the same URL policy / public-address checks the gateway already enforces.
 - If SearXNG is down, JSON is disabled, or every hit fails fetch policy, the chat explains how to check the instance (it no longer only mentions the fake corpus).
 
+## Page extraction
+
+Live-fetched HTML uses **trafilatura** (Apache-2.0) from the optional `research` extra to keep article text and drop nav/footer chrome. Install comes with `requirements-dev.lock` (`relock.sh` includes `--extra research`). If trafilatura is missing or returns nothing, ATLAS falls back to the HTML sanitizer’s visible text. Challenge / Cloudflare pages are still rejected before anything is stored.
+
 ## Tests
 
 ```sh
@@ -89,12 +93,11 @@ cd backend
 .venv/bin/pytest tests/test_research.py tests/test_redteam_core.py -q
 ```
 
-Covers provenance (RT-8), private addresses (RT-9), oversize bodies (RT-11), citation verification, kill-switch revocation, and mocked SearXNG JSON / live-fetch SSRF guards.
+Covers provenance (RT-8), private addresses (RT-9), oversize bodies (RT-11), citation verification, kill-switch revocation, mocked SearXNG JSON / live-fetch SSRF guards, and main-content extraction.
 
 ## Not in this slice
 
 - Unix socket `/run/atlas/egress-research.sock` and `PrivateNetwork=yes` sandbox (Pi)
 - Overnight window, WoL, morning digest drain (needs desktop link)
 - Engine reliability bake-off and nftables allowlists
-- Trafilatura-quality extraction (Mac still uses the existing HTML sanitizer)
 - `research.run` one-off approval kind (still a contracts proposal)

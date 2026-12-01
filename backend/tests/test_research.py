@@ -293,7 +293,23 @@ def test_summarize_findings_falls_back_on_llm_error() -> None:
     fb = short_fallback("solar", n_sources=1)
     assert "Research finished: solar" in fb and "en.wikipedia.org" not in fb
     pack = format_evidence([claim], [src])
-    assert "[src-1]" in pack and "quote:" in pack
+    assert "[src-1]" in pack and "excerpt:" in pack
+
+
+def test_extractive_claims_skip_seo_title_and_keep_passage() -> None:
+    body = (
+        "About the Blue Ridge Parkway | America's Favorite Scenic Drive. "
+        "The Blue Ridge Parkway is the longest linear park in the U.S., spanning 469 miles "
+        "and connecting Shenandoah National Park in Virginia to Great Smoky Mountains "
+        "National Park in North Carolina. Construction began in 1935 as a New Deal project."
+    )
+    src = Source("src-1", "https://example.org/brp", 1, "a" * 64, body)
+    claims = extractive_claims([src], question="history of the Blue Ridge Parkway states")
+    assert len(claims) == 1
+    assert "|" not in claims[0].quote
+    assert "469 miles" in claims[0].quote
+    pack = format_evidence(claims, [src])
+    assert "469 miles" in pack and "excerpt:" in pack
 
 
 def test_extractive_claims_come_from_source_text() -> None:
@@ -435,6 +451,29 @@ def test_extract_research_text_keeps_real_html_and_title() -> None:
     assert got.title == "North Carolina"
     assert "Southeastern region" in got.text
     assert "<!DOCTYPE" not in got.text and "<html" not in got.text.lower()
+
+
+def test_extract_research_text_prefers_main_content_over_chrome() -> None:
+    """Trafilatura (research extra) should drop nav/footer noise when present."""
+    pytest.importorskip("trafilatura")
+    body = b"""<!DOCTYPE html><html><head><title>NC economy</title></head><body>
+<nav><a href="/">Home</a><a href="/login">Sign in</a><a href="/cart">Cart</a>
+<a href="/a">A</a><a href="/b">B</a><a href="/c">C</a></nav>
+<header><p>Subscribe to our newsletter for deals and spam every day of the year.</p></header>
+<article>
+<h1>North Carolina economy</h1>
+<p>North Carolina's economy includes banking in Charlotte, research in the Triangle,
+and agriculture across the Coastal Plain. Manufacturing and tourism also matter.</p>
+<p>The state capital is Raleigh, and the largest city by population is Charlotte.</p>
+</article>
+<footer><p>Copyright 2026 Example Co. Privacy Policy. Terms of Service. Cookie Settings.
+Careers. Press. Investors. All rights reserved worldwide forever.</p></footer>
+</body></html>"""
+    got = extract_research_text(body)
+    assert got is not None
+    assert "banking in Charlotte" in got.text
+    assert "Sign in" not in got.text
+    assert "Cookie Settings" not in got.text
 
 
 def test_extract_research_text_never_uses_raw_html_dump() -> None:

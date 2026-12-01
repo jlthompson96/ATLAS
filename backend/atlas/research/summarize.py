@@ -34,7 +34,7 @@ SYSTEM_PROMPT: Final = (
 
 
 def format_evidence(claims: Sequence[Claim], sources: Sequence[Source]) -> str:
-    """Compact evidence pack for the model: id, host/url, verified quote. Caps total size."""
+    """Evidence pack for the model: id, host/url, and a long verified excerpt (not a title only)."""
     by_id = {s.source_id: s for s in sources}
     parts: list[str] = []
     size = 0
@@ -42,7 +42,16 @@ def format_evidence(claims: Sequence[Claim], sources: Sequence[Source]) -> str:
         src = by_id.get(claim.source_id)
         url = src.url if src is not None else ""
         host = (urlparse(url).hostname or "source") if url else "source"
-        block = f"[{claim.source_id}] {host}\nurl: {url[:200]}\nquote: {claim.quote[:500]}"
+        # Prefer the verified passage; pad from the source body when the quote is short.
+        excerpt = claim.quote.strip()
+        if src is not None and len(excerpt) < 400:
+            body = src.text.strip()
+            if excerpt and excerpt in body:
+                at = body.find(excerpt)
+                excerpt = body[at : at + 1500].strip()
+            else:
+                excerpt = body[:1500].strip()
+        block = f"[{claim.source_id}] {host}\nurl: {url[:200]}\nexcerpt: {excerpt[:1500]}"
         if size + len(block) + 2 > MAX_EVIDENCE_CHARS:
             parts.append("(further evidence truncated for the summary prompt.)")
             break
