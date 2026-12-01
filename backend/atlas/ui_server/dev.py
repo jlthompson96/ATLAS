@@ -26,8 +26,9 @@ Voice (tap-to-talk, ADR 0003): ``--voice`` starts atlas-voice (Moonshine STT, Pi
 ``backend/.venv-voice`` on a private ``voice.sock`` next to ``core.sock``; models come from ``--dir``/models
 (``python -m atlas.voice fetch``). Setup: docs/runbooks/voice-dev.md.
 
-Not for deployment: "sending" an approved email only logs, and the control-socket peer check is the
-same-user fallback (``SameUserPeers``).
+Not for deployment: approved writes go through the real in-process ``Executor`` with
+``LocalDraftSender``s (E3: JSON under ``--dir``/drafts; nothing leaves the machine), and the
+control-socket peer check is the same-user fallback (``SameUserPeers``).
 """
 
 from __future__ import annotations
@@ -53,7 +54,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from atlas.core.approvals import ApprovalService, DeviceDirectory, ExecutorLink, StepUpRegistry
 from atlas.core.auditing import RecordingAuditSink
@@ -74,6 +75,9 @@ from atlas.core.macmetrics import MacMetrics
 from atlas.core.runtime import CoreRuntime, build_runtime
 from atlas.core.taint import Source, SourceKind, UntrustedContent
 from atlas.executor.approval_record import ApprovalSigner
+from atlas.executor.senders import FakeSender, LocalDraftSender
+from atlas.executor.service import Executor
+from atlas.executor.verify import ApprovalVerifier, NonceStore
 from atlas.integrations.google.reauth import GoogleServer, ReauthFlows
 from atlas.integrations.market import requestset
 from atlas.integrations.market.poller import MarketPoller
@@ -145,13 +149,21 @@ def dev_responder(
     return demo_responder(messages, tools, schema)
 
 
-class DevExecutor:
-    """Stands in for atlas-executor: pretends to send, after a moment, and logs only the action ID."""
+class InProcessExecutorLink:
+    """Mac stand-in for ``executor.sock``: JSON round-trip into a real ``Executor`` (Phase 6 first slice)."""
+
+    def __init__(self, executor: Executor) -> None:
+        self._executor = executor
 
     async def submit(self, envelope: dict[str, Any]) -> dict[str, Any]:
-        await asyncio.sleep(1.0)
-        log.info("dev executor: pretended to run action %s", envelope.get("approval", {}).get("action_id", "?"))
-        return {"ok": True}
+        # Deep copy so the verifier cannot be affected by later mutation of the caller's dict.
+        result = await self._executor.execute(json.loads(json.dumps(envelope)))
+        action_id = (envelope.get("approval") or {}).get("action_id", "?")
+        if result.ok:
+            log.info("dev executor: executed action %s (fake sender; nothing left the machine)", action_id)
+        else:
+            log.warning("dev executor: refused action %s (%s)", action_id, result.code)
+        return result.to_json()
 
 
 @dataclass
@@ -163,12 +175,35 @@ class CoreStack:
     devices: DeviceDirectory
     audit: RecordingAuditSink
     control: ControlServer
+    exec_audit: RecordingAuditSink
+    fake_email: FakeSender
+    fake_discord: FakeSender
+
+
+def build_mac_executor(
+    public_key: Ed25519PublicKey,
+    *,
+    clock_ms: Callable[[], int],
+    nonce_path: Path | str = ":memory:",
+    drafts_dir: Path | None = None,
+    exec_audit: RecordingAuditSink | None = None,
+) -> tuple[InProcessExecutorLink, RecordingAuditSink, FakeSender, FakeSender]:
+    """Real verifier + local-draft (or fake) senders for the Mac (no gmail.send / poster bot yet)."""
+    audit = exec_audit or RecordingAuditSink("atlas-executor")
+    if drafts_dir is not None:
+        email: FakeSender = LocalDraftSender("email.send", drafts_dir, clock_ms=clock_ms)
+        discord: FakeSender = LocalDraftSender("discord.post", drafts_dir, clock_ms=clock_ms)
+    else:
+        email, discord = FakeSender("email.send"), FakeSender("discord.post")
+    verifier = ApprovalVerifier(public_key, NonceStore(nonce_path), clock_ms)
+    executor = Executor(verifier, audit, {"email.send": email, "discord.post": discord})
+    return InProcessExecutorLink(executor), audit, email, discord
 
 
 def build_core(
     *,
     peers: PeerAuthenticator,
-    executor: ExecutorLink,
+    executor: ExecutorLink | None = None,
     clock_ms: Callable[[], int] = now_ms,
     backend: LLMBackend | None = None,
     hub: EventHub | None = None,
@@ -176,9 +211,11 @@ def build_core(
     text_hooks: TextHooks | None = None,
     demo_mail: bool = True,
     research_gateway: Any | None = None,
+    nonce_path: Path | str = ":memory:",
+    drafts_dir: Path | None = None,
 ) -> CoreStack:
-    """atlas-core with the given (default: scripted) model, demo mail (unless real mail is on), a throwaway approval
-    key and executor."""
+    """atlas-core with the given (default: scripted) model, demo mail (unless real mail is on), a throwaway
+    approval key, and (unless ``executor`` is injected) the real in-process executor with local drafts."""
     hub = hub or EventHub()
     audit = audit or RecordingAuditSink("atlas-core")
     runtime = build_runtime(
@@ -201,9 +238,21 @@ def build_core(
             )
         )
     devices, stepups = DeviceDirectory(), StepUpRegistry(clock_ms)
-    approvals = ApprovalService(
-        runtime.pending, devices, stepups, ApprovalSigner(Ed25519PrivateKey.generate()), audit, hub, clock_ms
-    )
+    key = Ed25519PrivateKey.generate()
+    approvals = ApprovalService(runtime.pending, devices, stepups, ApprovalSigner(key), audit, hub, clock_ms)
+    link: ExecutorLink
+    exec_audit: RecordingAuditSink
+    fake_email: FakeSender
+    fake_discord: FakeSender
+    if executor is None:
+        link, exec_audit, fake_email, fake_discord = build_mac_executor(
+            key.public_key(), clock_ms=clock_ms, nonce_path=nonce_path, drafts_dir=drafts_dir
+        )
+    else:
+        # Tests inject InstantExecutor (or a custom link); CoreStack still exposes empty FakeSenders.
+        link = executor
+        exec_audit = RecordingAuditSink("atlas-executor")
+        fake_email, fake_discord = FakeSender("email.send"), FakeSender("discord.post")
     control = ControlServer(
         hub=hub,
         orchestrator=runtime.orchestrator,
@@ -212,13 +261,13 @@ def build_core(
         approvals=approvals,
         stepups=stepups,
         devices=devices,
-        executor=executor,
+        executor=link,
         peers=peers,
         clock_ms=clock_ms,
         text_hooks=text_hooks,
         research=runtime.research,
     )
-    return CoreStack(hub, runtime, approvals, stepups, devices, audit, control)
+    return CoreStack(hub, runtime, approvals, stepups, devices, audit, control, exec_audit, fake_email, fake_discord)
 
 
 async def _idle_sleep_loop(controller: HostPowerController) -> None:
@@ -492,13 +541,14 @@ async def run(args: argparse.Namespace) -> int:
         print(f"Using LM Studio at {args.base_url}, model {link.model}.")
     core = build_core(
         peers=SameUserPeers(),
-        executor=DevExecutor(),
         backend=link.backend if link is not None else None,
         hub=hub,
         audit=audit,
         text_hooks=LinkTextHooks(link) if link is not None else None,
         demo_mail=not args.google,  # your real mail replaces the sample "Dana" email
         research_gateway=research_gateway,
+        nonce_path=directory / "executor-nonces.sqlite3",
+        drafts_dir=directory / "drafts",
     )
     control = core.control
     sleeper = (
@@ -704,6 +754,10 @@ async def run(args: argparse.Namespace) -> int:
         print(research_note)
     print(journal_note)
     print("  Re-read later: .venv/bin/python -m atlas.journal show")
+    print(
+        f"Writes: real Executor + local drafts under {directory / 'drafts'} "
+        "(verify / nonce / write_ahead; nothing leaves this Mac; phase6-dev.md)."
+    )
     if voice is not None:
         print("Voice: on. Press the mic button (or hold Space) and speak; ATLAS answers out loud.")
     print(
