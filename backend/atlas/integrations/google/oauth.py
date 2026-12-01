@@ -1,13 +1,15 @@
-"""OAuth for the read grant: installed-app flow with a loopback redirect and PKCE (RFC 8252, RFC 7636).
+"""OAuth for Google grants: installed-app flow with a loopback redirect and PKCE (RFC 8252, RFC 7636).
 
-* Scopes: ``gmail.readonly`` + ``calendar.readonly``, nothing else (PLAN §2.10). A grant that comes back with any
-  other scope is revoked at once and refused; so is one missing either.
+* **Read grant** (atlas-google): ``gmail.readonly`` + ``calendar.readonly``, nothing else (PLAN §2.10).
+* **Send grant** (atlas-executor only, Phase 6 E4): ``gmail.send`` alone — never ``gmail.compose`` (that can also
+  create mailbox drafts and collapses E3/E4).
+* A grant that comes back with any other scope than the one asked for is revoked at once and refused.
 * The Google Cloud project stays in **Testing**: Google expires the refresh token 7 days after consent [S28]. That
   is the point (a copied token dies within a week); ``expires_at`` is tracked so the panels can say *expiring*.
 * The redirect goes to ``http://127.0.0.1:<random port>/`` on this machine only; ``state`` is checked and the code
   is bound to the PKCE verifier. Tokens and codes are never logged or printed.
-* HTTPS only to the hosts in contracts/services.md §3 for atlas-google (``oauth2.googleapis.com``); redirects are
-  refused. The consent page itself is opened in the user's browser.
+* HTTPS only to the hosts in contracts/services.md §3 (``oauth2.googleapis.com``); redirects are refused. The
+  consent page itself is opened in the user's browser.
 """
 
 from __future__ import annotations
@@ -34,6 +36,8 @@ SCOPES: Final = (
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/calendar.readonly",
 )
+SEND_SCOPES: Final = ("https://www.googleapis.com/auth/gmail.send",)
+_KNOWN_SCOPE_SETS: Final = frozenset({frozenset(SCOPES), frozenset(SEND_SCOPES)})
 GRANT_TTL_MS: Final = 7 * 24 * 3600 * 1000  # Testing status (Google: refresh tokens expire after 7 days)
 EXPIRING_MS: Final = 24 * 3600 * 1000  # events.v1 AuthStatus: "expiring" from 24 h before expiry
 HTTP_TIMEOUT_S: Final = 20.0
@@ -81,13 +85,18 @@ class Grant:
     refresh_token: str = field(repr=False)
     consented_at: int = 0  # epoch ms
     account: str | None = None  # SHA-256 hex of the mailbox address (account pinning); None: not recorded yet
+    scopes: tuple[str, ...] = SCOPES  # read by default (older Keychain items omit ``scopes``)
 
     @property
     def expires_at(self) -> int:
         return self.consented_at + GRANT_TTL_MS
 
     def to_json(self) -> Json:
-        doc: Json = {"refresh_token": self.refresh_token, "consented_at": self.consented_at, "scopes": list(SCOPES)}
+        doc: Json = {
+            "refresh_token": self.refresh_token,
+            "consented_at": self.consented_at,
+            "scopes": list(self.scopes),
+        }
         if self.account is not None:
             doc["account_sha256"] = self.account
         return doc
@@ -99,7 +108,13 @@ class Grant:
             raise OAuthError("the stored grant is unreadable; run authorize again")
         if account is not None and (not isinstance(account, str) or not _SHA256_HEX.fullmatch(account)):
             raise OAuthError("the stored grant is unreadable; run authorize again")
-        return cls(token, at, account)
+        raw_scopes = d.get("scopes", list(SCOPES))
+        if not isinstance(raw_scopes, list) or not all(isinstance(s, str) for s in raw_scopes):
+            raise OAuthError("the stored grant is unreadable; run authorize again")
+        scopes = tuple(raw_scopes)
+        if frozenset(scopes) not in _KNOWN_SCOPE_SETS:
+            raise OAuthError("the stored grant's scopes are not a known ATLAS grant; run authorize again")
+        return cls(token, at, account, scopes)
 
 
 _SHA256_HEX: Final = re.compile(r"^[0-9a-f]{64}$")
@@ -162,11 +177,12 @@ def _post(url: str, form: dict[str, str]) -> Json:
     return doc
 
 
-def _check_scopes(granted: Any) -> None:
+def _check_scopes(granted: Any, expected: tuple[str, ...]) -> None:
     got = set(granted.split()) if isinstance(granted, str) else set()
-    if got != set(SCOPES):
-        extra = sorted(got - set(SCOPES))
-        missing = sorted(set(SCOPES) - got)
+    want = set(expected)
+    if got != want:
+        extra = sorted(got - want)
+        missing = sorted(want - got)
         raise OAuthError(
             "the grant's scopes are wrong"
             + (f"; extra: {', '.join(s.rsplit('/', 1)[-1] for s in extra)}" if extra else "")
@@ -174,7 +190,17 @@ def _check_scopes(granted: Any) -> None:
         )
 
 
-def exchange(client: Client, code: str, verifier: str, redirect_uri: str, now_ms: int) -> Grant:
+def exchange(
+    client: Client,
+    code: str,
+    verifier: str,
+    redirect_uri: str,
+    now_ms: int,
+    *,
+    scopes: tuple[str, ...] = SCOPES,
+) -> Grant:
+    if frozenset(scopes) not in _KNOWN_SCOPE_SETS:
+        raise OAuthError("refusing to exchange for an unknown scope set")
     doc = _post(
         TOKEN_URL,
         {
@@ -188,7 +214,7 @@ def exchange(client: Client, code: str, verifier: str, redirect_uri: str, now_ms
     )
     refresh_token = doc.get("refresh_token")
     try:
-        _check_scopes(doc.get("scope"))
+        _check_scopes(doc.get("scope"), scopes)
     except OAuthError as wrong:
         failed = False
         for token in (doc.get("access_token"), refresh_token):
@@ -204,7 +230,7 @@ def exchange(client: Client, code: str, verifier: str, redirect_uri: str, now_ms
         raise OAuthError(
             "Google returned no refresh token (remove ATLAS at myaccount.google.com/permissions and retry)"
         )
-    return Grant(refresh_token, now_ms)
+    return Grant(refresh_token, now_ms, scopes=scopes)
 
 
 def refresh(client: Client, grant: Grant, now_ms: int) -> tuple[str, int]:
@@ -223,7 +249,7 @@ def refresh(client: Client, grant: Grant, now_ms: int) -> tuple[str, int]:
         raise OAuthError("Google's token answer is malformed")
     if "scope" in doc:
         try:
-            _check_scopes(doc["scope"])
+            _check_scopes(doc["scope"], grant.scopes)
         except OAuthError as exc:  # the grant changed under us: treat it as gone, never use it
             raise GrantExpired(f"{exc}: run authorize again") from None
     return token, now_ms + (ttl - 60) * 1000
@@ -243,7 +269,16 @@ def pkce() -> tuple[str, str]:
     return verifier, challenge
 
 
-def consent_url(client: Client, redirect_uri: str, state: str, challenge: str) -> str:
+def consent_url(
+    client: Client,
+    redirect_uri: str,
+    state: str,
+    challenge: str,
+    *,
+    scopes: tuple[str, ...] = SCOPES,
+) -> str:
+    if frozenset(scopes) not in _KNOWN_SCOPE_SETS:
+        raise OAuthError("refusing to request an unknown scope set")
     return (
         AUTH_URL
         + "?"
@@ -252,7 +287,7 @@ def consent_url(client: Client, redirect_uri: str, state: str, challenge: str) -
                 "client_id": client.client_id,
                 "redirect_uri": redirect_uri,
                 "response_type": "code",
-                "scope": " ".join(SCOPES),
+                "scope": " ".join(scopes),
                 "state": state,
                 "code_challenge": challenge,
                 "code_challenge_method": "S256",

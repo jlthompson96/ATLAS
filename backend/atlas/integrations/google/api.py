@@ -1,11 +1,12 @@
-"""Gmail API v1 and Calendar API v3, read-only, with the access token from ``oauth.refresh``.
+"""Gmail API v1 and Calendar API v3, with the access token from ``oauth.refresh``.
 
-* HTTPS GET only, to the two API hosts in contracts/services.md §3 for atlas-google; redirects refused; answers
-  bounded. Nothing here writes to Google (the grant couldn't anyway).
-* Everything that comes back is **untrusted** (senders, subjects, bodies, event titles and descriptions): it is
-  bounded and handed on as data, never interpreted. IDs are checked against the shape Google documents, so a
+* Read path (atlas-google): HTTPS GET only. Send path (atlas-executor / ``gmail.send`` grant): one POST
+  ``users/me/messages/send``. Hosts are the allowlist in contracts/services.md §3; redirects refused; answers
+  bounded.
+* Everything that comes back on read is **untrusted** (senders, subjects, bodies, event titles and descriptions):
+  it is bounded and handed on as data, never interpreted. IDs are checked against the shape Google documents, so a
   provider ID can't carry text into a resource ID (atlas.core.taint, review F4).
-* Nothing is logged except counts, sizes and HTTP statuses.
+* Nothing is logged except counts, sizes and HTTP statuses — never recipients, subjects or bodies.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from email.message import EmailMessage
 from email.utils import getaddresses
 from typing import Any, Final
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -79,13 +81,20 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def get_json(url: str, token: str) -> Json:
-    """One GET. Blocking: call it in a thread."""
+def _request_json(url: str, token: str, *, data: bytes | None = None) -> Json:
+    """One GET or POST. Blocking: call it in a thread. ``data`` set ⇒ POST with a JSON body."""
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != "https" or parts.hostname not in API_HOSTS or parts.port is not None:
         raise ApiError("refusing a URL outside the allowlist")
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/json",
+        "User-Agent": "atlas-google",
+    }
+    if data is not None:
+        headers["Content-Type"] = "application/json; charset=utf-8"
     request = urllib.request.Request(  # noqa: S310 (scheme and host checked above)
-        url, headers={"Authorization": f"Bearer {token}", "Accept": "application/json", "User-Agent": "atlas-google"}
+        url, data=data, headers=headers, method="POST" if data is not None else "GET"
     )
     opener = urllib.request.build_opener(_NoRedirect)  # HTTPS_PROXY (atlas-egress on the Pi) is honoured
     try:
@@ -100,12 +109,17 @@ def get_json(url: str, token: str) -> Json:
     if len(raw) > MAX_RESPONSE:
         raise ApiError("answer too large")
     try:
-        doc = json.loads(raw)
+        doc = json.loads(raw) if raw else {}
     except ValueError:
         raise ApiError("answer isn't JSON") from None
     if not isinstance(doc, dict):
         raise ApiError("answer isn't a JSON object")
     return doc
+
+
+def get_json(url: str, token: str) -> Json:
+    """One GET. Blocking: call it in a thread."""
+    return _request_json(url, token)
 
 
 def _text(value: Any, limit: int = MAX_TEXT) -> str:
@@ -122,12 +136,41 @@ def fit(text: str, max_bytes: int) -> str:
 
 def mailbox_address(token: str) -> str:
     """``GET users/me/profile``: the account's address, for account pinning only (hashed at once, never kept or
-    logged). Allowed by ``gmail.readonly``."""
+    logged). Allowed by ``gmail.readonly`` and by ``gmail.send``."""
     doc = get_json(f"{GMAIL}/profile", token)
     address = doc.get("emailAddress")
     if not isinstance(address, str) or "@" not in address or not 3 <= len(address) <= 320:
         raise ApiError("profile has no address")
     return address
+
+
+def rfc822_for_send(payload: dict[str, Any]) -> bytes:
+    """Build a text/plain message from an approved ``email.send`` payload. No secrets; callers must already have
+    validated the payload."""
+    msg = EmailMessage()
+    msg["To"] = ", ".join(str(a) for a in payload["to"])
+    cc = payload.get("cc") or []
+    if cc:
+        msg["Cc"] = ", ".join(str(a) for a in cc)
+    msg["Subject"] = str(payload.get("subject") or "")
+    if "in_reply_to" in payload:
+        # Resource id, not a Message-ID header — recorded for humans; Gmail threading needs the real Message-ID.
+        msg["X-Atlas-In-Reply-To"] = str(payload["in_reply_to"])
+    msg.set_content(str(payload["body"]))
+    return msg.as_bytes()
+
+
+def send_message(token: str, payload: dict[str, Any]) -> str:
+    """``POST users/me/messages/send``. Returns the new Gmail message id. Needs the ``gmail.send`` grant."""
+    raw = base64.urlsafe_b64encode(rfc822_for_send(payload)).decode("ascii").rstrip("=")
+    body = json.dumps({"raw": raw}, separators=(",", ":")).encode("utf-8")
+    if len(body) > MAX_RESPONSE:
+        raise ApiError("send: payload too large")
+    doc = _request_json(f"{GMAIL}/messages/send", token, data=body)
+    mid = doc.get("id")
+    if not isinstance(mid, str) or not GMAIL_ID.fullmatch(mid):
+        raise ApiError("send: no message id")
+    return mid
 
 
 def unread_count(token: str) -> int:

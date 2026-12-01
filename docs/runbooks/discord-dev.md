@@ -2,7 +2,7 @@
 
 Source: PLAN §2.11 (R-DISC: official bot application, Message Content intent, channel allowlist, no self-bots), contracts/services.md (`atlas-discord`: the reader bot only). Code: `backend/atlas/integrations/discord/`.
 
-This is the Phase 4 proof of concept on the Mac. ATLAS gets **read-only** access to channels you allowlist. The reader bot must not have Send Messages in any channel; posting is a separate poster bot that only `atlas-executor` will hold, later (Phase 6).
+This is the Phase 4 proof of concept on the Mac for **read**, plus Phase 6 for **pending-approval notices**. ATLAS gets **read-only** access to channels you allowlist. The reader bot must not have Send Messages in any channel. A **separate** poster bot (different Discord application) posts short “approval needed” notices; full `discord.post` tool sends come later. Details: [phase6-dev.md](phase6-dev.md).
 
 **Decision (Mac PoC, same pattern as Google):** PLAN §7.0 keeps real tokens off the Mac. For this PoC the owner authorizes on the Mac, with the bot token in the macOS Keychain (encrypted at rest, never a plain file), read-only bot permissions, and a mandatory channel allowlist. It moves to the Pi (systemd-creds `discord-reader-bot-token`) when atlas-discord is deployed there.
 
@@ -64,10 +64,31 @@ At most 20 channels, each listed once. `setup` verifies the token with Discord (
 
 Also **reset the bot token** in the Developer Portal (Discord tokens do not expire). Part of the theft runbook once this runs on the Pi.
 
+## Pending-approval notices (poster bot, Phase 6)
+
+Create a **second** Discord application (e.g. **ATLAS poster**). Invite it with **View Channel + Send Messages** only in the one channel where you want notices. Do **not** reuse the reader bot or its token.
+
+```sh
+pbpaste > ~/atlas-poster-token.txt && chmod 600 ~/atlas-poster-token.txt
+.venv/bin/python -m atlas.integrations.discord setup-poster \
+  --token-file ~/atlas-poster-token.txt \
+  --channel 110000000000000055:atlas-approvals
+rm ~/atlas-poster-token.txt
+.venv/bin/python -m atlas.integrations.discord status
+```
+
+`setup-poster` verifies the token, posts one test message, then stores `atlas.discord.poster` in the Keychain (token + notify channel). Start the server with `--discord-notify` (independent of `--discord`):
+
+```sh
+.venv/bin/python -m atlas.ui_server.dev --discord-notify ...
+```
+
+When an action becomes pending, ATLAS posts a short notice (kind + approval-card summary only — never recipients, bodies, or `payload_canonical`). Approve or deny still happens in the HUD with the step-up PIN.
+
 ## Not done yet
 
 - Items stay in atlas-core's memory after a channel leaves the allowlist, a message is deleted in Discord, or `revoke`, until they are evicted or ATLAS restarts (known-issues DR-N6). Restart the dev server after narrowing the allowlist.
 
 - atlas-discord on the Pi: unit, systemd-creds, egress through `atlas-egress`, packet capture for the final host list.
-- The poster bot and `discord.post` approvals (Phase 6).
+- Full `discord.post` tool execution via `DiscordPoster` (Phase 6).
 - RT-6..7 red-team runs against real-looking channel traffic on hardware.

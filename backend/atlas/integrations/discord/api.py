@@ -1,11 +1,10 @@
-"""Discord REST API v10, read-only, with the bot token from the Keychain.
+"""Discord REST API v10, with bot tokens from the Keychain.
 
-* HTTPS GET only, to ``discord.com`` (contracts/services.md §3 for atlas-discord); redirects refused; answers
-  bounded. Nothing here posts or edits (the reader bot must not have Send Messages).
-* Everything that comes back is **untrusted** (usernames, channel names, message bodies): bounded and handed on
-  as data, never interpreted. IDs are checked as Discord snowflakes (digits only), so a provider ID can't carry
-  text into a resource ID (atlas.core.taint, review F4).
-* Nothing is logged except counts, sizes and HTTP statuses.
+* Read path (atlas-discord): HTTPS GET only. The **reader** bot must not have Send Messages.
+* Write path (poster / pending notifier): HTTPS POST ``channels/{id}/messages`` with the **poster** bot token
+  only (contracts/services.md: separate apps). Content is capped; redirects refused.
+* Everything that comes back on read is **untrusted**. IDs are Discord snowflakes (digits only).
+* Nothing is logged except counts, sizes and HTTP statuses — never tokens or message bodies.
 """
 
 from __future__ import annotations
@@ -25,6 +24,7 @@ HTTP_TIMEOUT_S: Final = 20.0
 MAX_RESPONSE: Final = 2 * 1024 * 1024
 MAX_BODY: Final = 64 * 1024  # what reaches the reader, per message
 MAX_TEXT: Final = 500  # events.v1 UntrustedText
+MAX_POST_CONTENT: Final = 1800  # under Discord's 2000 limit; room for formatting
 MESSAGES_MAX: Final = 50
 #: Message types with text worth reading: DEFAULT and REPLY (what people write), CHAT_INPUT_COMMAND and
 #: CONTEXT_MENU_COMMAND (another bot's answer to a slash or right-click command). Everything else is a Discord
@@ -43,6 +43,10 @@ class ApiError(Exception):
 
 class AccessExpired(ApiError):
     """401: the bot token was reset or is wrong; run setup again."""
+
+
+class Forbidden(ApiError):
+    """403: the bot lacks permission for this channel (e.g. Send Messages denied)."""
 
 
 @dataclass(frozen=True)
@@ -65,18 +69,20 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def get_json(url: str, token: str) -> Json | list[Any]:
-    """One GET. Blocking: call it in a thread."""
+def _request(url: str, token: str, *, data: bytes | None = None) -> Json | list[Any]:
+    """One GET or POST. Blocking: call it in a thread. ``data`` set ⇒ POST JSON body."""
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != "https" or parts.hostname not in API_HOSTS or parts.port is not None:
         raise ApiError("refusing a URL outside the allowlist")
+    headers = {
+        "Authorization": f"Bot {token}",
+        "Accept": "application/json",
+        "User-Agent": "DiscordBot (https://example.com, 1.0)",
+    }
+    if data is not None:
+        headers["Content-Type"] = "application/json"
     request = urllib.request.Request(  # noqa: S310 (scheme and host checked above)
-        url,
-        headers={
-            "Authorization": f"Bot {token}",
-            "Accept": "application/json",
-            "User-Agent": "DiscordBot (https://example.com, 1.0)",
-        },
+        url, data=data, headers=headers, method="POST" if data is not None else "GET"
     )
     opener = urllib.request.build_opener(_NoRedirect)  # HTTPS_PROXY (atlas-egress on the Pi) is honoured
     try:
@@ -86,11 +92,15 @@ def get_json(url: str, token: str) -> Json | list[Any]:
         exc.close()
         if exc.code == 401:
             raise AccessExpired("bot token rejected") from None
+        if exc.code == 403:
+            raise Forbidden(f"{parts.path.rsplit('/', 1)[-1] or 'call'}: HTTP 403") from None
         raise ApiError(f"{parts.path.rsplit('/', 1)[-1] or 'call'}: HTTP {exc.code}") from None
     except (OSError, ValueError, http.client.HTTPException) as exc:
         raise ApiError(f"Discord isn't reachable ({type(exc).__name__})") from None
     if len(raw) > MAX_RESPONSE:
         raise ApiError("answer too large")
+    if not raw:
+        return {}
     try:
         doc = json.loads(raw)
     except ValueError:
@@ -98,6 +108,11 @@ def get_json(url: str, token: str) -> Json | list[Any]:
     if not isinstance(doc, (dict, list)):
         raise ApiError("answer isn't a JSON object or array")
     return doc
+
+
+def get_json(url: str, token: str) -> Json | list[Any]:
+    """One GET. Blocking: call it in a thread."""
+    return _request(url, token)
 
 
 def _text(value: Any, limit: int = MAX_TEXT) -> str:
@@ -159,6 +174,23 @@ def verify_token(token: str) -> str:
     if not isinstance(name, str) or not name:
         raise ApiError("whoami has no username")
     return name[:40]
+
+
+def create_message(token: str, channel_id: str, content: str) -> str:
+    """``POST /channels/{id}/messages``. Returns the new message id. Poster bot only."""
+    if not SNOWFLAKE.fullmatch(channel_id):
+        raise ApiError("bad channel id")
+    text = fit(content.strip(), MAX_POST_CONTENT)
+    if not text:
+        raise ApiError("empty message")
+    body = json.dumps({"content": text}, separators=(",", ":")).encode("utf-8")
+    doc = _request(f"{API}/channels/{channel_id}/messages", token, data=body)
+    if not isinstance(doc, dict):
+        raise ApiError("create message isn't an object")
+    mid = doc.get("id")
+    if not isinstance(mid, str) or not SNOWFLAKE.fullmatch(mid):
+        raise ApiError("create message: no id")
+    return mid
 
 
 def channel_messages(token: str, channel_id: str, *, limit: int = MESSAGES_MAX) -> list[ChannelMessage]:

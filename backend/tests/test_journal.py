@@ -20,6 +20,36 @@ def test_summarize_and_api_rows(tmp_path: Path) -> None:
     assert summarize_entry("privacy.mode", {"on": True}) == "privacy on"
 
 
+def test_action_journal_says_approved_or_denied(tmp_path: Path) -> None:
+    journal = InteractionJournal(tmp_path, clock_ms=lambda: 100)
+    journal.append(
+        "action.pending",
+        {
+            "action_id": "act-1",
+            "kind": "email.send",
+            "summary": "Email myself: ATLAS E4 test",
+            "redacted": False,
+            "payload_canonical": "{}",
+            "payload_sha256": "0" * 64,
+            "provenance": {"tainted": False, "sources": []},
+            "created_at": 1,
+            "expires_at": 2,
+        },
+    )
+    journal.append("action.resolved", {"action_id": "act-1", "outcome": "approved", "at": 3})
+    journal.append("action.resolved", {"action_id": "act-1", "outcome": "executed", "at": 4})
+    journal.append("action.resolved", {"action_id": "act-9", "outcome": "denied", "at": 5})
+    rows = journal.api_rows(limit=10)
+    summaries = [r["summary"] for r in rows]
+    assert summaries[0] == "Denied act-9"
+    assert summaries[1].startswith("Executed (email.send)")
+    assert "ATLAS E4 test" in summaries[1]
+    assert summaries[2].startswith("Approved (email.send)")
+    assert summarize_entry("action.pending", {"kind": "email.send", "summary": "Hi"}) == (
+        "Awaiting approval (email.send): Hi"
+    )
+
+
 def test_journal_records_transcript_and_skips_noise(tmp_path: Path) -> None:
     import asyncio
 

@@ -75,7 +75,7 @@ from atlas.core.macmetrics import MacMetrics
 from atlas.core.runtime import CoreRuntime, build_runtime
 from atlas.core.taint import Source, SourceKind, UntrustedContent
 from atlas.executor.approval_record import ApprovalSigner
-from atlas.executor.senders import FakeSender, LocalDraftSender
+from atlas.executor.senders import FakeSender, GmailSender, LocalDraftSender
 from atlas.executor.service import Executor
 from atlas.executor.verify import ApprovalVerifier, NonceStore
 from atlas.integrations.google.reauth import GoogleServer, ReauthFlows
@@ -90,6 +90,7 @@ from atlas.integrations.panels.weather import Location
 from atlas.llm.interface import LLMBackend, Message, Role, ToolSpec
 from atlas.memory.retention import run_retention
 from atlas.policy.engine import Allowlists
+from atlas.policy.payloads import normalize_address
 from atlas.power.controller import HostPowerController
 from atlas.ui_server.app import build_server
 from atlas.ui_server.config import UiConfig
@@ -176,8 +177,41 @@ class CoreStack:
     audit: RecordingAuditSink
     control: ControlServer
     exec_audit: RecordingAuditSink
-    fake_email: FakeSender
+    fake_email: FakeSender | GmailSender
     fake_discord: FakeSender
+
+
+def _google_mailbox_address() -> str | None:
+    """The Google account's address for the send allowlist. Never logged or printed."""
+    from atlas.integrations.google import api, oauth
+    from atlas.integrations.google.keychain import (
+        CLIENT_ITEM,
+        GRANT_ITEM,
+        SEND_GRANT_ITEM,
+        KeychainStore,
+        StoreError,
+    )
+
+    try:
+        store = KeychainStore()
+        client_doc = store.get(CLIENT_ITEM)
+        if client_doc is None:
+            return None
+        client = oauth.Client.from_json(client_doc)
+    except (OSError, StoreError, oauth.OAuthError, ValueError, TypeError):
+        return None
+    # Prefer the send grant, but its token may not answer profile; fall through to the read grant.
+    for item in (SEND_GRANT_ITEM, GRANT_ITEM):
+        try:
+            raw = store.get(item)
+            if raw is None:
+                continue
+            grant = oauth.Grant.from_json(raw)
+            token, _ = oauth.refresh(client, grant, now_ms())
+            return api.mailbox_address(token)
+        except (OSError, StoreError, oauth.OAuthError, api.ApiError, ValueError, TypeError):
+            continue
+    return None
 
 
 def build_mac_executor(
@@ -186,15 +220,22 @@ def build_mac_executor(
     clock_ms: Callable[[], int],
     nonce_path: Path | str = ":memory:",
     drafts_dir: Path | None = None,
+    email_sender: FakeSender | GmailSender | None = None,
     exec_audit: RecordingAuditSink | None = None,
-) -> tuple[InProcessExecutorLink, RecordingAuditSink, FakeSender, FakeSender]:
-    """Real verifier + local-draft (or fake) senders for the Mac (no gmail.send / poster bot yet)."""
+) -> tuple[InProcessExecutorLink, RecordingAuditSink, FakeSender | GmailSender, FakeSender]:
+    """Real verifier + Mac senders (E3 local drafts by default; E4 ``GmailSender`` when injected)."""
     audit = exec_audit or RecordingAuditSink("atlas-executor")
-    if drafts_dir is not None:
-        email: FakeSender = LocalDraftSender("email.send", drafts_dir, clock_ms=clock_ms)
-        discord: FakeSender = LocalDraftSender("discord.post", drafts_dir, clock_ms=clock_ms)
+    if email_sender is not None:
+        email: FakeSender | GmailSender = email_sender
+    elif drafts_dir is not None:  # E3 default
+        email = LocalDraftSender("email.send", drafts_dir, clock_ms=clock_ms)
     else:
-        email, discord = FakeSender("email.send"), FakeSender("discord.post")
+        email = FakeSender("email.send")
+    discord: FakeSender = (
+        LocalDraftSender("discord.post", drafts_dir, clock_ms=clock_ms)
+        if drafts_dir is not None
+        else FakeSender("discord.post")
+    )
     verifier = ApprovalVerifier(public_key, NonceStore(nonce_path), clock_ms)
     executor = Executor(verifier, audit, {"email.send": email, "discord.post": discord})
     return InProcessExecutorLink(executor), audit, email, discord
@@ -213,17 +254,25 @@ def build_core(
     research_gateway: Any | None = None,
     nonce_path: Path | str = ":memory:",
     drafts_dir: Path | None = None,
+    email_sender: FakeSender | GmailSender | None = None,
+    self_address: str | None = None,
 ) -> CoreStack:
     """atlas-core with the given (default: scripted) model, demo mail (unless real mail is on), a throwaway
-    approval key, and (unless ``executor`` is injected) the real in-process executor with local drafts."""
+    approval key, and (unless ``executor`` is injected) the real in-process executor with Mac senders."""
     hub = hub or EventHub()
     audit = audit or RecordingAuditSink("atlas-core")
+    recipients = {DEMO_CONTACT}
+    if self_address:
+        recipients.add(normalize_address(self_address))
     runtime = build_runtime(
         backend or ScriptedBackend(responder=dev_responder),
         audit=audit,
         events=hub,
         clock_ms=clock_ms,
-        allowlists=Allowlists(recipients=frozenset({DEMO_CONTACT})),
+        allowlists=Allowlists(
+            recipients=frozenset(recipients),
+            self_address=normalize_address(self_address) if self_address else None,
+        ),
         contacts={DEMO_CONTACT: "Dana"},
         research_gateway=research_gateway,
     )
@@ -242,11 +291,15 @@ def build_core(
     approvals = ApprovalService(runtime.pending, devices, stepups, ApprovalSigner(key), audit, hub, clock_ms)
     link: ExecutorLink
     exec_audit: RecordingAuditSink
-    fake_email: FakeSender
+    fake_email: FakeSender | GmailSender
     fake_discord: FakeSender
     if executor is None:
         link, exec_audit, fake_email, fake_discord = build_mac_executor(
-            key.public_key(), clock_ms=clock_ms, nonce_path=nonce_path, drafts_dir=drafts_dir
+            key.public_key(),
+            clock_ms=clock_ms,
+            nonce_path=nonce_path,
+            drafts_dir=drafts_dir,
+            email_sender=email_sender,
         )
     else:
         # Tests inject InstantExecutor (or a custom link); CoreStack still exposes empty FakeSenders.
@@ -506,6 +559,22 @@ async def run(args: argparse.Namespace) -> int:
 
     journal = InteractionJournal(directory / "journal")
     hub.subscribe(journal.subscriber())
+    discord_notify_note = ""
+    if args.discord_notify:
+        from atlas.integrations.discord.keychain import POSTER_ITEM, KeychainStore as DiscordKeychain
+        from atlas.integrations.discord.notify import PendingApprovalNotifier, parse_poster
+
+        poster_store = DiscordKeychain()
+        if parse_poster(poster_store.get(POSTER_ITEM)) is None:
+            raise SystemExit(
+                "--discord-notify needs the poster Keychain item: "
+                "`python -m atlas.integrations.discord setup-poster` (phase6-dev.md)."
+            )
+        hub.subscribe(PendingApprovalNotifier(poster_store).subscriber())
+        discord_notify_note = (
+            "Discord notify: pending-approval notices via poster bot "
+            "(`python -m atlas.integrations.discord status`)."
+        )
     purged = journal.purge_expired()
     journal_note = f"Journal: {journal.path}" + (f" (purged {purged} old line(s))" if purged else "")
     research_gateway = None
@@ -539,6 +608,26 @@ async def run(args: argparse.Namespace) -> int:
     if args.backend == "lmstudio":
         link = await build_link(args, audit, sys.stdout, events=hub)
         print(f"Using LM Studio at {args.base_url}, model {link.model}.")
+    email_sender: FakeSender | GmailSender | None = None
+    google_send_note = ""
+    self_address: str | None = None
+    if args.google_send or args.google:
+        self_address = await asyncio.to_thread(_google_mailbox_address)
+    if args.google_send:
+        from atlas.integrations.google.keychain import CLIENT_ITEM, SEND_GRANT_ITEM, KeychainStore
+
+        store = KeychainStore()
+        if store.get(CLIENT_ITEM) is None or store.get(SEND_GRANT_ITEM) is None:
+            raise SystemExit(
+                "--google-send needs the Keychain send grant: "
+                "`python -m atlas.integrations.google authorize-send` (phase6-dev.md)."
+            )
+        email_sender = GmailSender(store, clock_ms=now_ms)
+        google_send_note = "Writes: GmailSender (real gmail.send grant; Approve + PIN still required)."
+        if self_address:
+            google_send_note += " Your Google mailbox is allowlisted (say “email myself …”)."
+        else:
+            google_send_note += " Could not resolve your mailbox for the allowlist; use a bare address."
     core = build_core(
         peers=SameUserPeers(),
         backend=link.backend if link is not None else None,
@@ -549,6 +638,8 @@ async def run(args: argparse.Namespace) -> int:
         research_gateway=research_gateway,
         nonce_path=directory / "executor-nonces.sqlite3",
         drafts_dir=directory / "drafts",
+        email_sender=email_sender,
+        self_address=self_address,
     )
     control = core.control
     sleeper = (
@@ -750,14 +841,19 @@ async def run(args: argparse.Namespace) -> int:
         print(google_note)
     if discord_note:
         print(discord_note)
+    if discord_notify_note:
+        print(discord_notify_note)
     if research_note:
         print(research_note)
     print(journal_note)
     print("  Re-read later: .venv/bin/python -m atlas.journal show")
-    print(
-        f"Writes: real Executor + local drafts under {directory / 'drafts'} "
-        "(verify / nonce / write_ahead; nothing leaves this Mac; phase6-dev.md)."
-    )
+    if google_send_note:
+        print(google_send_note)
+    else:
+        print(
+            f"Writes: real Executor + local drafts under {directory / 'drafts'} "
+            "(verify / nonce / write_ahead; nothing leaves this Mac; phase6-dev.md)."
+        )
     if voice is not None:
         print("Voice: on. Press the mic button (or hold Space) and speak; ATLAS answers out loud.")
     print(
@@ -820,9 +916,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--google", action="store_true", help="read-only Gmail + Calendar from the Keychain grant (google-dev.md)"
     )
     parser.add_argument(
+        "--google-send",
+        action="store_true",
+        help="E4: send approved email.send via Gmail (separate Keychain send grant; phase6-dev.md)",
+    )
+    parser.add_argument(
         "--discord",
         action="store_true",
         help="read-only Discord from the Keychain reader bot (discord-dev.md)",
+    )
+    parser.add_argument(
+        "--discord-notify",
+        action="store_true",
+        help="post a short Discord notice when an action needs HUD approval (poster bot; phase6-dev.md)",
     )
     parser.add_argument(
         "--research",

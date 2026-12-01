@@ -22,7 +22,8 @@ from typing import Any, Final, Protocol
 SECURITY: Final = "/usr/bin/security"
 ACCOUNT: Final = "atlas"
 CLIENT_ITEM: Final = "atlas.google.client"  # {"client_id", "client_secret"}
-GRANT_ITEM: Final = "atlas.google.read"  # {"refresh_token", "consented_at", "scopes"}
+GRANT_ITEM: Final = "atlas.google.read"  # {"refresh_token", "consented_at", "scopes"} read-only
+SEND_GRANT_ITEM: Final = "atlas.google.send"  # gmail.send only (atlas-executor / Mac --google-send)
 TIMEOUT_S: Final = 15.0
 MAX_VALUE: Final = 16 * 1024
 Json = dict[str, Any]

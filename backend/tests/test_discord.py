@@ -17,7 +17,12 @@ from atlas.core.control import _Refuse, check_item, check_panel_update, item_res
 from atlas.core.taint import SourceKind, UntrustedContent
 from atlas.integrations.discord import __main__ as cli
 from atlas.integrations.discord import api
-from atlas.integrations.discord.keychain import CHANNELS_ITEM, TOKEN_ITEM, KeychainStore, MemoryStore
+from atlas.integrations.discord.keychain import CHANNELS_ITEM, POSTER_ITEM, TOKEN_ITEM, KeychainStore, MemoryStore
+from atlas.integrations.discord.notify import (
+    PendingApprovalNotifier,
+    format_pending_notice,
+    parse_poster,
+)
 from atlas.integrations.discord.reader import AllowedChannel, DiscordReader, channels_payload, panel_message_id
 from atlas.ui_server.protocol import Contract
 from tests.core_support import Harness
@@ -345,6 +350,7 @@ def test_cli_setup_status_revoke(
     assert cli.main(["status"], store) == 0
     assert cli.main(["revoke"], store) == 0
     assert store.get(TOKEN_ITEM) is None and store.get(CHANNELS_ITEM) is None
+    assert store.get(POSTER_ITEM) is None
     out = capsys.readouterr().out
     assert FAKE_TOKEN not in out
 
@@ -357,6 +363,124 @@ def test_cli_setup_requires_allowlist(tmp_path: Path) -> None:
 
     with pytest.raises(SystemExit, match="channel"):
         setup(store, path, [])
+
+
+# --- poster / pending-approval notify (Phase 6) ---------------------------------------------------------------
+
+
+FAKE_POSTER = "fake-discord-poster-token-00000000000"
+POST_MSG = "330000000000000001"
+
+
+def fake_poster_api(monkeypatch: pytest.MonkeyPatch, *, whoami: str = "atlas-poster") -> list[tuple[str, bytes | None]]:
+    """Mock GET whoami + POST create_message; returns call log ``(url, body_or_None)``."""
+    calls: list[tuple[str, bytes | None]] = []
+
+    def _request(url: str, token: str, *, data: bytes | None = None) -> Any:
+        assert token in (FAKE_TOKEN, FAKE_POSTER)
+        calls.append((url.split("?")[0], data))
+        if url.rstrip("/").endswith("/users/@me"):
+            return {"username": whoami, "id": "990000000000000002"}
+        if data is not None and "/messages" in url:
+            return {"id": POST_MSG, "channel_id": CHANNEL, "content": "x"}
+        raise AssertionError(url)
+
+    monkeypatch.setattr(api, "_request", _request)
+    return calls
+
+
+def test_create_message_posts_json_and_rejects_bad_ids(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = fake_poster_api(monkeypatch)
+    mid = api.create_message(FAKE_POSTER, CHANNEL, "  hello **world**  ")
+    assert mid == POST_MSG
+    assert calls[-1][0].endswith(f"/channels/{CHANNEL}/messages")
+    assert calls[-1][1] is not None and b"hello" in calls[-1][1]
+    with pytest.raises(api.ApiError, match="bad channel"):
+        api.create_message(FAKE_POSTER, "not-a-snowflake", "hi")
+    with pytest.raises(api.ApiError, match="empty"):
+        api.create_message(FAKE_POSTER, CHANNEL, "   ")
+
+
+def test_parse_poster_and_format_pending_notice() -> None:
+    assert parse_poster(None) is None
+    assert parse_poster({"token": "short", "notify_channel_id": CHANNEL, "notify_label": "#x"}) is None
+    cfg = parse_poster(
+        {"token": FAKE_POSTER, "notify_channel_id": CHANNEL, "notify_label": "approvals"}
+    )
+    assert cfg == (FAKE_POSTER, CHANNEL, "#approvals")
+    text = format_pending_notice(
+        {
+            "action_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "kind": "email.send",
+            "summary": "Send mail to Dana about lunch",
+            "payload_canonical": '{"to":"secret@example.com","body":"NEVER"}',
+            "redacted": False,
+        }
+    )
+    assert "email.send" in text and "Dana" in text
+    assert "secret@example.com" not in text and "NEVER" not in text
+    redacted = format_pending_notice({"redacted": True, "kind": "email.send", "summary": "x"})
+    assert "redacted" in redacted.lower()
+
+
+def test_pending_approval_notifier_posts_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from atlas.core.control import EventHub
+
+    calls = fake_poster_api(monkeypatch)
+    store = MemoryStore()
+    store.put(
+        POSTER_ITEM,
+        {"token": FAKE_POSTER, "notify_channel_id": CHANNEL, "notify_label": "#approvals"},
+    )
+    hub = EventHub()
+    hub.subscribe(PendingApprovalNotifier(store).subscriber())
+
+    async def go() -> None:
+        payload = {
+            "action_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "kind": "email.send",
+            "summary": "Send mail to Dana",
+            "redacted": False,
+        }
+        await hub.emit("action.pending", payload)
+        await asyncio.sleep(0.05)
+        await hub.emit("action.pending", payload)  # duplicate action_id
+        await asyncio.sleep(0.05)
+        await hub.emit("state", {"state": "idle"})  # ignored
+        await asyncio.sleep(0.05)
+
+    asyncio.run(go())
+    posts = [c for c in calls if c[1] is not None]
+    assert len(posts) == 1
+    assert posts[0][0].endswith(f"/channels/{CHANNEL}/messages")
+    assert posts[0][1] is not None and b"email.send" in posts[0][1]
+    assert FAKE_POSTER.encode() not in (posts[0][1] or b"")
+
+
+def test_cli_setup_poster(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    store = MemoryStore()
+    path = tmp_path / "poster-token.txt"
+    path.write_text(FAKE_POSTER)
+    fake_poster_api(monkeypatch)
+    assert (
+        cli.main(
+            ["setup-poster", "--token-file", str(path), "--channel", f"{CHANNEL}:approvals"],
+            store,
+        )
+        == 0
+    )
+    assert store.get(POSTER_ITEM) == {
+        "token": FAKE_POSTER,
+        "notify_channel_id": CHANNEL,
+        "notify_label": "#approvals",
+    }
+    # reader untouched
+    assert store.get(TOKEN_ITEM) is None
+    out = capsys.readouterr().out
+    assert FAKE_POSTER not in out
+    assert "approvals" in out.lower() or "#approvals" in out
 
 
 # --- security review fixes (Discord review, 2026-11-30) -------------------------------------------------------

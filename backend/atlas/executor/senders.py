@@ -5,12 +5,13 @@ A ``Sender`` acts on the outside world. Senders exist only inside atlas-executor
 so no planner registry (interactive or unattended) can ever contain a sender (UW-1; checked by
 ``tests/test_core_registry.py``).
 
-Phase 1 ships ``FakeSender`` only. Phase 6 Mac adds ``LocalDraftSender`` (E3: drafts on disk under
-``.atlas-dev/drafts/``, never Gmail). Later Phase 6:
+Phase 1 ships ``FakeSender`` only. Phase 6 Mac adds:
 
-* ``GmailSender``: ``gmail.send`` through the ``atlas-executor`` CONNECT proxy port (3133), with the
-  ``google-send-refresh-token`` credential attached at the transport layer.
-* ``DiscordPoster``: the poster bot (Send Messages only, allowlisted channels).
+* ``LocalDraftSender`` (E3: drafts on disk under ``.atlas-dev/drafts/``, never Gmail).
+* ``GmailSender`` (E4: ``gmail.send`` via the separate send grant in the Keychain on the Mac; on the Pi,
+  through CONNECT port 3133 with ``google-send-refresh-token``).
+
+Later: ``DiscordPoster`` (Send Messages only, allowlisted channels).
 
 Senders must never log payload content. Local draft files intentionally hold the approved payload
 (gitignored under ``.atlas-dev/``); that is the E3 artifact, not a log line.
@@ -18,6 +19,7 @@ Senders must never log payload content. Local draft files intentionally hold the
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -26,11 +28,15 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Protocol
 
 from atlas.policy.types import ToolTag
 
 log = logging.getLogger("atlas.executor.senders")
+
+
+class _GrantStore(Protocol):
+    def get(self, item: str) -> dict[str, Any] | None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,3 +112,52 @@ class LocalDraftSender(FakeSender):
         self.paths.append(path)
         log.info("local draft saved for %s as %s (nothing left the machine)", self.kind, path.name)
         return SendOutcome(True, None, f"local-draft:{path.name}")
+
+
+class GmailSender(Sender):
+    """E4: send an approved ``email.send`` through Gmail with the **send** grant only.
+
+    On the Mac the refresh token lives in the Keychain (``atlas.google.send``), separate from the read grant.
+    Never logs recipients, subjects or bodies — only action outcome codes.
+    """
+
+    kind: ClassVar[str] = "email.send"
+    audit_tool: ClassVar[str] = "gmail.send"
+
+    def __init__(self, store: _GrantStore, *, clock_ms: Callable[[], int] | None = None) -> None:
+        self._store = store
+        self._clock = clock_ms or (lambda: time.time_ns() // 1_000_000)
+        self.sent_ids: list[str] = []
+
+    async def send(self, payload: dict[str, Any]) -> SendOutcome:
+        from atlas.integrations.google import api, oauth
+        from atlas.integrations.google.keychain import CLIENT_ITEM, SEND_GRANT_ITEM
+
+        try:
+            client_doc = self._store.get(CLIENT_ITEM)
+            grant_doc = self._store.get(SEND_GRANT_ITEM)
+            if client_doc is None or grant_doc is None:
+                return SendOutcome(False, "GRANT_MISSING")
+            client = oauth.Client.from_json(client_doc)
+            grant = oauth.Grant.from_json(grant_doc)
+            if frozenset(grant.scopes) != frozenset(oauth.SEND_SCOPES):
+                return SendOutcome(False, "GRANT_WRONG_SCOPES")
+            token, _ = await asyncio.to_thread(oauth.refresh, client, grant, self._clock())
+            try:
+                remote_id = await asyncio.to_thread(api.send_message, token, payload)
+            except api.AccessExpired:
+                token, _ = await asyncio.to_thread(oauth.refresh, client, grant, self._clock())
+                remote_id = await asyncio.to_thread(api.send_message, token, payload)
+        except oauth.GrantExpired:
+            log.warning("gmail send refused: grant expired")
+            return SendOutcome(False, "GRANT_EXPIRED")
+        except (oauth.OAuthError, api.ApiError) as exc:
+            log.warning("gmail send failed (%s)", type(exc).__name__)
+            return SendOutcome(False, "SEND_FAILED")
+        except Exception as exc:
+            # Broad catch: provider libraries must not leak payload via traceback into our caller.
+            log.error("gmail send raised %s", type(exc).__name__)
+            return SendOutcome(False, "SEND_FAILED")
+        self.sent_ids.append(remote_id)
+        log.info("gmail send ok")
+        return SendOutcome(True, None, remote_id)

@@ -62,6 +62,8 @@ class Allowlists:
     recipients: frozenset[str] = frozenset()  # addresses the user allows sending to
     known_recipients: frozenset[str] = frozenset()  # addresses already written to before
     discord_channels: frozenset[str] = frozenset()  # channel IDs the poster bot may use
+    # Owner mailbox (Mac ``--google`` / ``--google-send``): ``me`` / ``myself`` in propose_action resolve here.
+    self_address: str | None = None
 
     def allows(self, address: str) -> bool:
         return normalize_address(address) in self.recipients

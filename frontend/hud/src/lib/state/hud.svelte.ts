@@ -315,11 +315,26 @@ export class HudStore {
       this.approved[p.action_id] = true;
       return;
     }
+    const pending = this.actions.find((a) => a.action_id === p.action_id);
     if (p.outcome === 'executed' || p.outcome === 'failed' || p.outcome === 'denied' || p.outcome === 'expired' || p.outcome === 'withdrawn') {
       this.actions = this.actions.filter((a) => a.action_id !== p.action_id);
       delete this.approved[p.action_id];
     }
     if (p.outcome === 'failed') this.notify('error', `Action failed${p.code ? ` (${p.code})` : ''}.`);
+    if (p.outcome === 'executed') {
+      // Mirror the failure toast: executed used to clear the card with no feedback.
+      const summary = pending && !pending.redacted ? safeText(pending.summary, 100) : null;
+      const kind = pending && !pending.redacted ? pending.kind : null;
+      const done =
+        kind === 'email.send'
+          ? 'Email sent successfully'
+          : kind === 'discord.post'
+            ? 'Discord message posted successfully'
+            : 'Action completed successfully';
+      const text = summary ? `${done}: ${summary}` : `${done}.`;
+      this.notify('info', text);
+      this.announce(text);
+    }
     // Unknown outcomes (newer MINOR revision) change nothing and are ignored.
   }
 

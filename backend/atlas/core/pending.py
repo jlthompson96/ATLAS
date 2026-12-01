@@ -66,13 +66,22 @@ class DraftError(Exception):
         self.detail = detail
 
 
-_EMAIL_TEXT = PlainText(254, pattern=EMAIL_RE.pattern, single_line=True)
+# Bare addresses, or me/myself/self (resolved to the account owner when configured on the Mac).
+_EMAIL_TEXT = PlainText(
+    254,
+    pattern=rf"(?:{EMAIL_RE.pattern}|me|myself|self)",
+    single_line=True,
+)
 
 PROPOSE_ARGS: Final = Obj(
     {
         "kind": Enum(tuple(sorted(k.value for k in PROPOSABLE_KINDS)), description="What to do."),
         "summary": PlainText(200, min_len=1, single_line=True, description="One line for the approval card."),
-        "to": Array(RefOr(_EMAIL_TEXT), max_items=10, description="email.send (required): addresses or $VAR names."),
+        "to": Array(
+            RefOr(_EMAIL_TEXT),
+            max_items=10,
+            description="email.send (required): addresses, me/myself/self, or $VAR names.",
+        ),
         "cc": Array(RefOr(_EMAIL_TEXT), max_items=10, description="email.send (optional)."),
         "subject": RefOr(PlainText(200, single_line=True), description="email.send (optional; empty if left out)."),
         "body": Array(
@@ -127,7 +136,16 @@ def _text_of(value: str, store: VariableStore, used: list[Provenance]) -> tuple[
     return var.value._reveal(), True
 
 
-def draft_payload(args: Mapping[str, Any], store: VariableStore, channel_labels: Mapping[str, str]) -> Draft:
+_SELF_ALIASES: Final = frozenset({"me", "myself", "self"})
+
+
+def draft_payload(
+    args: Mapping[str, Any],
+    store: VariableStore,
+    channel_labels: Mapping[str, str],
+    *,
+    self_address: str | None = None,
+) -> Draft:
     kind = args["kind"]
     required, optional = _KIND_FIELDS[kind]
     present = set(args) - {"kind", "summary"}  # all declared PROPOSE_ARGS fields: the schema ran first
@@ -148,6 +166,10 @@ def draft_payload(args: Mapping[str, Any], store: VariableStore, channel_labels:
                 # Only a $FROM_n (read_index's sender) holds a header value ("Dana <dana@example.org>"); every
                 # other $VAR and literal text must be a bare address: nothing else is interpreted (review S2).
                 address = mailbox_address(text) if entry.startswith("$FROM_") else text.strip()
+                if isinstance(address, str) and address.casefold() in _SELF_ALIASES:
+                    if self_address is None or not valid_email(self_address):
+                        raise DraftError("INVALID_RECIPIENT", "no self address configured")
+                    address = self_address
                 if address is None or not valid_email(address):
                     raise DraftError("INVALID_RECIPIENT", "not one email address")
                 recipients[name].append(Recipient(address, from_var))

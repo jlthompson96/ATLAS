@@ -78,7 +78,7 @@ def interactive_registry(deps: ToolDeps) -> ToolRegistry:
             SearchMemory(deps.memory),
             AskReader(deps.reader),
             QueueResearch(deps.research),
-            ProposeAction(deps.proposer, deps.channel_labels),
+            ProposeAction(deps.proposer, deps.channel_labels, self_address=deps.allowlists.self_address),
         ],
     )
 
@@ -92,7 +92,7 @@ def unattended_registry(deps: ToolDeps) -> ToolRegistry:
             ReadIndex(deps.index),
             SearchMemory(deps.memory),
             AskReader(deps.reader),
-            ProposeAction(deps.proposer, deps.channel_labels),
+            ProposeAction(deps.proposer, deps.channel_labels, self_address=deps.allowlists.self_address),
         ],
     )
 

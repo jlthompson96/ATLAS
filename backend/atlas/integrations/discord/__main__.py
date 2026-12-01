@@ -1,11 +1,13 @@
-"""Connect ATLAS to Discord, read-only, in your own terminal (docs/runbooks/discord-dev.md).
+"""Connect ATLAS to Discord in your own terminal (docs/runbooks/discord-dev.md).
 
     python -m atlas.integrations.discord setup --token-file PATH --channel ID[:label] ...
+    python -m atlas.integrations.discord setup-poster --token-file PATH --channel ID[:label]
     python -m atlas.integrations.discord status
     python -m atlas.integrations.discord revoke
 
-Nothing secret is printed: not the bot token. ``status`` prints counts and channel IDs, never message text.
-The token is read from a file (never argv); delete the file after setup.
+Reader and poster are separate Keychain items and separate Discord apps. ``setup`` never touches the
+poster; ``setup-poster`` never touches the reader. Nothing secret is printed. Tokens are read from a
+file (never argv); delete the file after setup.
 """
 
 from __future__ import annotations
@@ -15,7 +17,15 @@ import sys
 from pathlib import Path
 
 from atlas.integrations.discord import api
-from atlas.integrations.discord.keychain import CHANNELS_ITEM, TOKEN_ITEM, KeychainStore, SecretStore, StoreError
+from atlas.integrations.discord.keychain import (
+    CHANNELS_ITEM,
+    POSTER_ITEM,
+    TOKEN_ITEM,
+    KeychainStore,
+    SecretStore,
+    StoreError,
+)
+from atlas.integrations.discord.notify import parse_poster
 from atlas.integrations.discord.reader import (
     MAX_CHANNELS,
     AllowedChannel,
@@ -25,6 +35,19 @@ from atlas.integrations.discord.reader import (
 )
 
 MAX_TOKEN_FILE = 4096
+
+
+def _read_token_file(token_file: Path) -> str:
+    try:
+        if not token_file.is_file():  # not a FIFO or a device (review N8)
+            raise OSError
+        with token_file.open("rb") as fh:
+            token = fh.read(MAX_TOKEN_FILE + 1).decode("utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        raise SystemExit(f"Can't read {token_file.name}.") from None
+    if not 20 <= len(token) <= 200 or any(c.isspace() for c in token):
+        raise SystemExit("Token file doesn't look like a Discord bot token.")
+    return token
 
 
 def _parse_channel(spec: str) -> AllowedChannel:
@@ -47,15 +70,7 @@ def setup(store: SecretStore, token_file: Path, channel_specs: list[str]) -> int
         raise SystemExit("At least one --channel ID[:label] is required (threat T2: channel allowlist).")
     if len(channel_specs) > MAX_CHANNELS:
         raise SystemExit(f"At most {MAX_CHANNELS} channels.")
-    try:
-        if not token_file.is_file():  # not a FIFO or a device (review N8)
-            raise OSError
-        with token_file.open("rb") as fh:
-            token = fh.read(MAX_TOKEN_FILE + 1).decode("utf-8").strip()
-    except (OSError, UnicodeDecodeError):
-        raise SystemExit(f"Can't read {token_file.name}.") from None
-    if not 20 <= len(token) <= 200 or any(c.isspace() for c in token):
-        raise SystemExit("Token file doesn't look like a Discord bot token.")
+    token = _read_token_file(token_file)
     channels = [_parse_channel(s) for s in channel_specs]
     if len({c.id for c in channels}) != len(channels):
         raise SystemExit("A channel is listed twice.")
@@ -73,37 +88,96 @@ def setup(store: SecretStore, token_file: Path, channel_specs: list[str]) -> int
     return 0
 
 
+def setup_poster(store: SecretStore, token_file: Path, channel_spec: str) -> int:
+    """Store a *separate* bot that may Send Messages in one notify channel (pending-approval notices)."""
+    token = _read_token_file(token_file)
+    channel = _parse_channel(channel_spec)
+    try:
+        name = api.verify_token(token)
+    except api.AccessExpired:
+        raise SystemExit("Discord rejected the poster token.") from None
+    except api.ApiError as exc:
+        raise SystemExit(f"Discord isn't answering: {str(exc)[:120]}") from None
+    print(f"Authenticated as poster bot {name!r}; posting a test message to {channel.label}…")
+    try:
+        api.create_message(
+            token,
+            channel.id,
+            "ATLAS: poster bot connected. You will get a notice here when an action needs HUD approval.",
+        )
+    except api.AccessExpired:
+        raise SystemExit("Discord rejected the poster token when posting.") from None
+    except api.Forbidden:
+        raise SystemExit(
+            "Cannot post in that channel (403). Invite this bot with View Channel + Send Messages "
+            "(keep the reader bot without Send Messages)."
+        ) from None
+    except api.ApiError as exc:
+        raise SystemExit(f"Discord isn't answering while posting: {str(exc)[:120]}") from None
+    store.put(
+        POSTER_ITEM,
+        {"token": token, "notify_channel_id": channel.id, "notify_label": channel.label},
+    )
+    print(f"Stored the poster bot ({name!r}) and notify channel {channel.label} in the Keychain.")
+    print(f"You can delete {token_file.name} now.")
+    print("Next: run the dev server with --discord-notify (phase6-dev.md).")
+    return 0
+
+
 def status(store: SecretStore) -> int:
     token = parse_token(store.get(TOKEN_ITEM))
     channels = parse_channels(store.get(CHANNELS_ITEM))
+    rc = 0
     if token is None:
         print("No Discord reader token yet: run setup (docs/runbooks/discord-dev.md).")
-        return 1
-    if not channels:
+        rc = 1
+    elif not channels:
         print("Token stored; no channel allowlist: run setup with --channel …")
-        return 1
+        rc = 1
+    else:
+        try:
+            name = api.verify_token(token)
+            total = 0
+            for ch in channels:
+                total += len(api.channel_messages(token, ch.id, limit=10))
+        except api.AccessExpired:
+            print("Discord rejected the reader token: reset it in the Developer Portal and run setup again.")
+            return 1
+        except api.ApiError as exc:
+            print(f"Discord isn't answering (reader): {str(exc)[:120]}")
+            return 1
+        ids = ", ".join(f"{c.label} ({c.id})" for c in channels)
+        print(f"Reader bot: {name}. Allowlist: {ids}.")
+        print(f"Recent messages sampled: {total} across {len(channels)} channel(s) (counts only).")
+
     try:
-        name = api.verify_token(token)
-        total = 0
-        for ch in channels:
-            total += len(api.channel_messages(token, ch.id, limit=10))
-    except api.AccessExpired:
-        print("Discord rejected the token: reset it in the Developer Portal and run setup again.")
+        poster_raw = store.get(POSTER_ITEM)
+    except StoreError as exc:
+        print(f"Poster: Keychain error: {exc}")
         return 1
-    except api.ApiError as exc:
-        print(f"Discord isn't answering: {str(exc)[:120]}")
-        return 1
-    ids = ", ".join(f"{c.label} ({c.id})" for c in channels)
-    print(f"Bot: {name}. Allowlist: {ids}.")
-    print(f"Recent messages sampled: {total} across {len(channels)} channel(s) (counts only).")
-    return 0
+    cfg = parse_poster(poster_raw if isinstance(poster_raw, dict) else None)
+    if cfg is None:
+        print("Poster: not configured (pending-approval Discord notices off; run setup-poster).")
+    else:
+        ptoken, cid, label = cfg
+        try:
+            pname = api.verify_token(ptoken)
+        except api.AccessExpired:
+            print("Discord rejected the poster token: reset it and run setup-poster again.")
+            return 1
+        except api.ApiError as exc:
+            print(f"Discord isn't answering (poster): {str(exc)[:120]}")
+            return 1
+        print(f"Poster bot: {pname}. Notify channel: {label} ({cid}).")
+    return rc
 
 
 def revoke(store: SecretStore) -> int:
     store.delete(TOKEN_ITEM)
     store.delete(CHANNELS_ITEM)
-    print("Deleted the reader token and channel allowlist from the Keychain.")
-    print("Also reset the bot token in Discord's Developer Portal (theft runbook).")
+    store.delete(POSTER_ITEM)
+    print("Deleted the reader token, channel allowlist, and poster credentials from the Keychain.")
+    print("Also reset both bot tokens in Discord's Developer Portal (theft runbook).")
     return 0
 
 
@@ -124,6 +198,22 @@ def main(argv: list[str] | None = None, store: SecretStore | None = None) -> int
         metavar="ID[:label]",
         help="allowlisted channel snowflake, optionally with a label (repeatable)",
     )
+    poster_p = sub.add_parser(
+        "setup-poster",
+        help="store a separate poster bot + one notify channel (Send Messages); test-posts once",
+    )
+    poster_p.add_argument(
+        "--token-file",
+        type=Path,
+        required=True,
+        help="file whose only contents are the *poster* bot token",
+    )
+    poster_p.add_argument(
+        "--channel",
+        required=True,
+        metavar="ID[:label]",
+        help="channel snowflake where ATLAS posts pending-approval notices",
+    )
     sub.add_parser("status")
     sub.add_parser("revoke")
     args = ap.parse_args(argv)
@@ -136,6 +226,8 @@ def main(argv: list[str] | None = None, store: SecretStore | None = None) -> int
     try:
         if args.cmd == "setup":
             return setup(store, args.token_file, list(args.channel))
+        if args.cmd == "setup-poster":
+            return setup_poster(store, args.token_file, args.channel)
         if args.cmd == "status":
             return status(store)
         return revoke(store)

@@ -24,6 +24,8 @@ SECURITY: Final = "/usr/bin/security"
 ACCOUNT: Final = "atlas"
 TOKEN_ITEM: Final = "atlas.discord.reader"  # noqa: S105  {"token": "..."}
 CHANNELS_ITEM: Final = "atlas.discord.channels"  # {"channels": [{"id": "...", "label": "#builds"}, ...]}
+# Separate poster bot (Send Messages); used for pending-approval notices and later discord.post.
+POSTER_ITEM: Final = "atlas.discord.poster"  # noqa: S105  {"token", "notify_channel_id", "notify_label"}
 TIMEOUT_S: Final = 15.0
 MAX_VALUE: Final = 16 * 1024
 Json = dict[str, Any]

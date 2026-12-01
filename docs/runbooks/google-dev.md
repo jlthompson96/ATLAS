@@ -2,7 +2,7 @@
 
 Source: PLAN §2.10 (R-MAIL: Gmail API, split grants, Testing status, weekly re-authorization), §2.15 (R-CAL: `calendar.readonly` in the same read grant), contracts/services.md (`atlas-google`: the read grant only). Code: `backend/atlas/integrations/google/`.
 
-This is the Phase 4 proof of concept on the Mac. ATLAS gets **read-only** access: `gmail.readonly` and `calendar.readonly`. It can't send, delete, label or change anything; sending is a separate grant that only `atlas-executor` will hold, later.
+This is the Phase 4 proof of concept on the Mac for **read**, plus Phase 6 E4 for **send**. Read access is `gmail.readonly` and `calendar.readonly`. Sending uses a **separate** OAuth grant (`gmail.send` only) in a different Keychain item; never `gmail.compose`. Details: [phase6-dev.md](phase6-dev.md).
 
 **Decision recorded 2026-11-30 (owner):** PLAN §7.0 keeps real OAuth tokens off the Mac. For this PoC the owner chose to authorize on the Mac, with the token in the macOS Keychain (encrypted at rest, never a plain file), read scopes only, and Google's 7-day expiry. It moves to the Pi (systemd-creds, `google-read-refresh-token`) when atlas-google is deployed there.
 
@@ -23,7 +23,7 @@ Google renames these screens now and then; the steps stay the same.
 3. **Google Auth Platform** (older name: *OAuth consent screen*):
    - **Branding:** app name *ATLAS*, your address as support and developer contact. No logo, no domains.
    - **Audience:** user type **External**, publishing status **Testing**. Under **Test users**, add your own Google address, and nobody else.
-   - **Data Access:** add the scopes `https://www.googleapis.com/auth/gmail.readonly` and `https://www.googleapis.com/auth/calendar.readonly`. Nothing else (in particular not `gmail.modify`, `gmail.compose` or `gmail.send`).
+   - **Data Access:** add `https://www.googleapis.com/auth/gmail.readonly` and `https://www.googleapis.com/auth/calendar.readonly` for read. For E4 send, also add `https://www.googleapis.com/auth/gmail.send`. Do **not** add `gmail.modify` or `gmail.compose` (`compose` can create mailbox drafts and send).
 4. **Clients → Create client:** application type **Desktop app**, name *ATLAS Mac*. Download the JSON (`client_secret_….json`). Keep it out of the repository, e.g. in `~/Downloads`; the next step copies it into the Keychain and you can delete the file.
 
 Why **Testing**: Google expires the refresh token 7 days after you consent, so a copied token is useless within a week (§2.7). The price is re-authorizing once a week (below). Publishing the app would need Google's security assessment for `gmail.readonly` (a restricted scope) and would make tokens long-lived: don't.
@@ -34,11 +34,14 @@ Why **Testing**: Google expires the refresh token 7 days after you consent, so a
 cd ~/Documents/Dev/ATLAS/backend
 .venv/bin/python -m atlas.integrations.google setup ~/Downloads/client_secret_*.json   # stores the client in the Keychain
 rm ~/Downloads/client_secret_*.json                                                    # optional: the Keychain has it now
-.venv/bin/python -m atlas.integrations.google authorize                                # opens your browser
+.venv/bin/python -m atlas.integrations.google authorize                                # opens your browser (read)
+.venv/bin/python -m atlas.integrations.google authorize-send                           # optional E4: send grant only
 .venv/bin/python -m atlas.integrations.google status                                   # counts and expiry only
 ```
 
 `authorize` opens Google's consent page in your browser. Expect **"Google hasn't verified this app"**: that's your own Testing app; choose *Continue*. Check that it asks only to **read** your email and **see** your calendars, then allow. The browser returns to `http://127.0.0.1:<port>/` on this Mac, ATLAS exchanges the code (PKCE, state checked) and stores the refresh token in the Keychain. Nothing is printed except "Authorized until <date>".
+
+`authorize-send` is a **second** consent for `gmail.send` only (stored as `atlas.google.send`). Same Google account as the read grant. Start the server with `--google-send` to use it ([phase6-dev.md](phase6-dev.md)).
 
 
 ## Run it
@@ -68,7 +71,7 @@ Or at <https://myaccount.google.com/permissions> → ATLAS → Remove access. Pa
 
 ## Not done yet
 
-- On the Pi: where the weekly-renewed token lives (systemd-creds are written at provisioning; atlas-google needs a writable, encrypted store; a services.md proposal before atlas-google moves there).
+- HUD reconnect for the **send** grant (read reconnect exists; send renew is still `authorize-send` in the terminal).
+- On the Pi: where the weekly-renewed tokens live (systemd-creds / writable encrypted store); `google-send-refresh-token` for `atlas-executor`.
 - atlas-google on the Pi: unit, systemd-creds, egress through `atlas-egress` (allowlist in services.md §3), packet capture for the final host list.
-- RT-1..7 red-team runs against real-looking mail.
 - Mail that leaves the 7-day window and cancelled events stay in atlas-core's in-memory index until a restart (there's no `items.remove` yet), so ATLAS could still mention a cancelled meeting that day.

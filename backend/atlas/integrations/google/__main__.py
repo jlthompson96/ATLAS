@@ -1,9 +1,10 @@
-"""Connect ATLAS to Gmail + Calendar, read-only, in your own terminal (docs/runbooks/google-dev.md).
+"""Connect ATLAS to Gmail + Calendar (read) and optionally Gmail send (Phase 6 E4).
 
-    python -m atlas.integrations.google setup CLIENT_JSON   # the Desktop-app client from Google Cloud -> Keychain
-    python -m atlas.integrations.google authorize           # browser consent (weekly, Testing status)
-    python -m atlas.integrations.google status              # expiry and counts only, never content
-    python -m atlas.integrations.google revoke              # revoke at Google, delete from the Keychain
+    python -m atlas.integrations.google setup CLIENT_JSON   # Desktop-app client -> Keychain
+    python -m atlas.integrations.google authorize           # read-only consent (weekly)
+    python -m atlas.integrations.google authorize-send      # gmail.send only (separate grant)
+    python -m atlas.integrations.google status              # expiry only, never content
+    python -m atlas.integrations.google revoke              # revoke at Google, delete Keychain items
 
 Nothing secret is printed: not the client secret, the code or any token. ``status`` prints counts, never mail.
 """
@@ -20,7 +21,14 @@ import webbrowser
 from pathlib import Path
 
 from atlas.integrations.google import api, oauth
-from atlas.integrations.google.keychain import CLIENT_ITEM, GRANT_ITEM, KeychainStore, SecretStore, StoreError
+from atlas.integrations.google.keychain import (
+    CLIENT_ITEM,
+    GRANT_ITEM,
+    SEND_GRANT_ITEM,
+    KeychainStore,
+    SecretStore,
+    StoreError,
+)
 
 
 def _now() -> int:
@@ -46,48 +54,101 @@ def setup(store: SecretStore, path: Path) -> int:
     client = oauth.Client.from_download(doc)
     store.put(CLIENT_ITEM, client.to_json())
     print(f"Stored the client ({client.client_id.split('-', 1)[0]}-…) in the Keychain. You can delete {path.name} now.")
-    print("Next: authorize")
+    print("Next: authorize  (and authorize-send when you want E4 real send)")
     return 0
 
 
-def authorize(store: SecretStore, *, open_browser: bool = True) -> int:
+def _authorize(
+    store: SecretStore,
+    *,
+    scopes: tuple[str, ...],
+    item: str,
+    open_browser: bool,
+    what: str,
+    consent_hint: str,
+) -> int:
     client = _client(store)
     state = secrets.token_urlsafe(24)
     verifier, challenge = oauth.pkce()
     receiver = oauth.LoopbackReceiver(state)
-    url = oauth.consent_url(client, receiver.redirect_uri, state, challenge)
-    print("Opening Google's consent page in your browser. It should ask only to READ email and SEE calendars.")
+    url = oauth.consent_url(client, receiver.redirect_uri, state, challenge, scopes=scopes)
+    print(f"Opening Google's consent page in your browser. {consent_hint}")
     print('("Google hasn\'t verified this app" is expected for your own Testing app: Continue.)')
     if not open_browser or not webbrowser.open(url):
         print(f"Open this address in a browser on this Mac:\n{url}")
     code = receiver.wait()
-    grant = oauth.exchange(client, code, verifier, receiver.redirect_uri, _now())
-    try:  # account pinning: a HUD reconnect must be for this same account (only the hash is kept)
+    grant = oauth.exchange(client, code, verifier, receiver.redirect_uri, _now(), scopes=scopes)
+    try:
         token, _ = oauth.refresh(client, grant, _now())
-        grant = oauth.Grant(grant.refresh_token, grant.consented_at, oauth.account_hash(api.mailbox_address(token)))
+        grant = oauth.Grant(
+            grant.refresh_token, grant.consented_at, oauth.account_hash(api.mailbox_address(token)), grant.scopes
+        )
     except (oauth.OAuthError, api.ApiError):
-        print("(Couldn't read which account this is; the first reconnect from the HUD will record it.)")
-    store.put(GRANT_ITEM, grant.to_json())
-    print(f"Authorized, read-only, until about {_date(grant.expires_at)} (Google's 7-day Testing limit).")
-    print("A running dev server picks this up at its next mail check (within 2 minutes).")
+        print("(Couldn't read which account this is; reconnect later will record it.)")
+    if item == SEND_GRANT_ITEM:
+        read = store.get(GRANT_ITEM)
+        if read is not None and grant.account is not None:
+            try:
+                read_grant = oauth.Grant.from_json(read)
+            except oauth.OAuthError:
+                read_grant = None
+            if read_grant is not None and read_grant.account is not None and read_grant.account != grant.account:
+                oauth.revoke(grant.refresh_token)
+                raise oauth.OAuthError("send grant must be the same Google account as the read grant")
+    store.put(item, grant.to_json())
+    print(f"Authorized ({what}) until about {_date(grant.expires_at)} (Google's 7-day Testing limit).")
     return 0
+
+
+def authorize(store: SecretStore, *, open_browser: bool = True) -> int:
+    code = _authorize(
+        store,
+        scopes=oauth.SCOPES,
+        item=GRANT_ITEM,
+        open_browser=open_browser,
+        what="read-only",
+        consent_hint="It should ask only to READ email and SEE calendars.",
+    )
+    if code == 0:
+        print("A running dev server picks this up at its next mail check (within 2 minutes).")
+    return code
+
+
+def authorize_send(store: SecretStore, *, open_browser: bool = True) -> int:
+    code = _authorize(
+        store,
+        scopes=oauth.SEND_SCOPES,
+        item=SEND_GRANT_ITEM,
+        open_browser=open_browser,
+        what="gmail.send only",
+        consent_hint="It should ask only to SEND email on your behalf (not read).",
+    )
+    if code == 0:
+        print("Start the Mac server with --google-send to use this grant (phase6-dev.md).")
+    return code
 
 
 def status(store: SecretStore) -> int:
     client, raw = _client(store), store.get(GRANT_ITEM)
     if raw is None:
-        print("Client stored; not authorized yet: run authorize.")
+        print("Client stored; read grant not authorized yet: run authorize.")
         return 1
     grant = oauth.Grant.from_json(raw)
     auth = oauth.auth_status(grant, _now())
-    print(f"Grant: {auth['status']}, expires about {_date(grant.expires_at)}")
+    print(f"Read grant: {auth['status']}, expires about {_date(grant.expires_at)}")
+    send_raw = store.get(SEND_GRANT_ITEM)
+    if send_raw is None:
+        print("Send grant: missing (run authorize-send for E4).")
+    else:
+        send = oauth.Grant.from_json(send_raw)
+        print(f"Send grant: {oauth.auth_status(send, _now())['status']}, expires about {_date(send.expires_at)}")
     try:
         token, _ = oauth.refresh(client, grant, _now())
         unread = api.unread_count(token)
         listed = len(api.mail_ids(token))
         events = len(api.events(token, _now()))
     except oauth.GrantExpired:
-        print("Google refused the grant: run authorize again.")
+        print("Google refused the read grant: run authorize again.")
         return 1
     except (oauth.OAuthError, api.ApiError) as exc:
         print(f"Google isn't answering: {str(exc)[:120]}")
@@ -99,18 +160,21 @@ def status(store: SecretStore) -> int:
 
 
 def revoke(store: SecretStore) -> int:
-    raw = store.get(GRANT_ITEM)
-    if raw is not None:
+    for item, label in ((GRANT_ITEM, "read"), (SEND_GRANT_ITEM, "send")):
+        raw = store.get(item)
+        if raw is None:
+            continue
         try:
             oauth.revoke(oauth.Grant.from_json(raw).refresh_token)
-            print("Revoked at Google.")
+            print(f"Revoked {label} grant at Google.")
         except oauth.OAuthError as exc:
             print(
-                f"Couldn't reach Google to revoke ({str(exc)[:80]}); also remove ATLAS at myaccount.google.com/permissions."
+                f"Couldn't reach Google to revoke {label} ({str(exc)[:80]}); "
+                "also remove ATLAS at myaccount.google.com/permissions."
             )
-    store.delete(GRANT_ITEM)
+        store.delete(item)
     store.delete(CLIENT_ITEM)
-    print("Deleted the grant and the client from the Keychain.")
+    print("Deleted Google Keychain items (client + grants).")
     return 0
 
 
@@ -119,6 +183,9 @@ def main(argv: list[str] | None = None, store: SecretStore | None = None) -> int
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("setup").add_argument("client_json", type=Path)
     sub.add_parser("authorize").add_argument("--no-browser", action="store_true", help="print the address instead")
+    sub.add_parser("authorize-send").add_argument(
+        "--no-browser", action="store_true", help="print the address instead"
+    )
     sub.add_parser("status")
     sub.add_parser("revoke")
     args = ap.parse_args(argv)
@@ -133,6 +200,8 @@ def main(argv: list[str] | None = None, store: SecretStore | None = None) -> int
             return setup(store, args.client_json)
         if args.cmd == "authorize":
             return authorize(store, open_browser=not args.no_browser)
+        if args.cmd == "authorize-send":
+            return authorize_send(store, open_browser=not args.no_browser)
         if args.cmd == "status":
             return status(store)
         return revoke(store)

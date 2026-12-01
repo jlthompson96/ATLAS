@@ -672,7 +672,8 @@ class ProposeAction(Tool):
     description = (
         "Propose an email, Discord post or research schedule. Nothing is sent: the user reviews the exact "
         "payload in the HUD and approves it with a PIN. Give kind, summary and exactly the fields of that kind:\n"
-        "- email.send: to, body; optional subject, cc, in_reply_to (the $EMAIL_n being answered).\n"
+        "- email.send: to, body; optional subject, cc, in_reply_to (the $EMAIL_n being answered). "
+        'For the account owner use to: ["myself"] (or me/self) — a real address is fine too.\n'
         "- discord.post: channel_id, content.\n"
         "- research.schedule: question, every_minutes (60 to 10080).\n"
         "Text fields take literal text or a $VAR name. body and content are lists of parts joined in order. "
@@ -680,14 +681,21 @@ class ProposeAction(Tool):
     )
     args = PROPOSE_ARGS
 
-    def __init__(self, proposer: ActionProposer, channel_labels: Mapping[str, str]) -> None:
+    def __init__(
+        self,
+        proposer: ActionProposer,
+        channel_labels: Mapping[str, str],
+        *,
+        self_address: str | None = None,
+    ) -> None:
         self._proposer = proposer
         self._labels = dict(channel_labels)
+        self._self_address = self_address
 
     def prepare(self, args: Mapping[str, Any], rc: RequestCtx) -> Prepared:
         arg_taint(args, rc.store)  # undefined references fail first, with the same code as elsewhere
         try:
-            draft = draft_payload(args, rc.store, self._labels)
+            draft = draft_payload(args, rc.store, self._labels, self_address=self._self_address)
         except DraftError as exc:
             raise ToolError(exc.code, exc.detail) from None
         return Prepared(draft.args, draft.action, draft)

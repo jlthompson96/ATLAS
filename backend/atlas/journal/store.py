@@ -58,6 +58,8 @@ class InteractionJournal:
         self.retention_days = max(1, retention_days)
         self._clock = clock_ms or (lambda: int(time.time() * 1000))
         self._lock = threading.Lock()
+        # Recent pending cards so action.resolved lines can say Approved/Denied with kind + summary.
+        self._pending_meta: dict[str, Json] = {}
         directory.mkdir(parents=True, exist_ok=True)
 
     def subscriber(self) -> Any:
@@ -75,7 +77,10 @@ class InteractionJournal:
     def append(self, type_: str, payload: Mapping[str, Any]) -> None:
         if type_ not in JOURNALED:
             return
-        entry = JournalEntry(self._clock(), type_, _clip_payload(payload))
+        clipped = _clip_payload(payload)
+        with self._lock:
+            clipped = self._enrich_action(type_, clipped)
+        entry = JournalEntry(self._clock(), type_, clipped)
         line = json.dumps(entry.to_json(), ensure_ascii=False, separators=(",", ":")) + "\n"
         raw = line.encode("utf-8")
         if len(raw) > MAX_LINE_BYTES:
@@ -89,6 +94,31 @@ class InteractionJournal:
         with self._lock, self.path.open("a", encoding="utf-8") as fh:
             fh.write(raw.decode("utf-8"))
             fh.flush()
+
+    def _enrich_action(self, type_: str, payload: Json) -> Json:
+        """Attach kind/summary onto resolved rows from the matching pending card (same process)."""
+        if type_ == "action.pending" and payload.get("redacted") is not True:
+            aid = payload.get("action_id")
+            if isinstance(aid, str) and aid:
+                meta: Json = {}
+                if isinstance(payload.get("kind"), str):
+                    meta["kind"] = payload["kind"]
+                if isinstance(payload.get("summary"), str):
+                    meta["summary"] = payload["summary"]
+                if meta:
+                    self._pending_meta[aid] = meta
+                    while len(self._pending_meta) > 200:
+                        self._pending_meta.pop(next(iter(self._pending_meta)))
+            return payload
+        if type_ == "action.resolved":
+            aid = payload.get("action_id")
+            meta = self._pending_meta.get(aid) if isinstance(aid, str) else None
+            if meta:
+                # Keep meta through approve → execute (both rows need kind/summary); drop on terminal.
+                if payload.get("outcome") in ("executed", "failed", "denied", "expired", "withdrawn"):
+                    self._pending_meta.pop(aid, None)
+                return {**payload, **meta}
+        return payload
 
     def iter_entries(
         self, *, since_ms: int | None = None, types: frozenset[str] | None = None
