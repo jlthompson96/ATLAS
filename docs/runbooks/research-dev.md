@@ -81,6 +81,28 @@ Anything else returns **no hits** and the chat says so (it will not invent an un
 - Bind / publish on `127.0.0.1` only; enable `json` under `search.formats`; leave the public-instance limiter off (PLAN §2.13). Config for Compose: `deploy/searxng/`.
 - On the Pi, engine traffic will go through `atlas-egress` CONNECT (port 3136). On the Mac this slice talks to SearXNG on loopback for search, and fetches pages directly with the same URL policy / public-address checks the gateway already enforces.
 - If SearXNG is down, JSON is disabled, or every hit fails fetch policy, the chat explains how to check the instance (it no longer only mentions the fake corpus).
+- **Contact URL:** Wikipedia (and Wikidata/OSM) refuse to load without `general.contact_url` / `SEARXNG_CONTACT_URL`. Compose defaults to `mailto:atlas-searxng-dev@localhost`; override with a real `mailto:` if you want.
+
+### Engine bake-off (Mac, 2026-11-30)
+
+PLAN §2.13 asks for a small set (3–5 general engines + Wikipedia) chosen by reliability from the home IP. Measured with `python3 deploy/searxng/bakeoff.py` (`!bang` queries so hits are attributed correctly):
+
+| Engine | Home-IP result | Keep? |
+|---|---|---|
+| **brave** | 3/3 queries, stable hits | yes |
+| **google cse** | 3/3 queries, stable hits | yes |
+| **bing** | intermittent; works often enough as a third general | yes |
+| **wikipedia** | needs `contact_url` (now set); rate-limits if hammered | yes |
+| duckduckgo | frequent CAPTCHA / access denied from this IP | no |
+| qwant / google | access denied | no |
+| startpage / mojeek | bangs did not isolate under the old full engine set | no |
+
+`settings.yml` uses `use_default_settings.engines.keep_only` for **brave**, **google cse**, **bing**, **wikipedia**. Re-run the bake-off after changing the list or moving networks; update the table if another engine wins.
+
+```sh
+python3 deploy/searxng/bakeoff.py
+docker compose -f deploy/searxng/docker-compose.yml up -d --force-recreate
+```
 
 ## Page extraction
 
@@ -99,5 +121,5 @@ Covers provenance (RT-8), private addresses (RT-9), oversize bodies (RT-11), cit
 
 - Unix socket `/run/atlas/egress-research.sock` and `PrivateNetwork=yes` sandbox (Pi)
 - Overnight window, WoL, morning digest drain (needs desktop link)
-- Engine reliability bake-off and nftables allowlists
+- nftables allowlists for engine hostnames (Pi)
 - `research.run` one-off approval kind (still a contracts proposal)

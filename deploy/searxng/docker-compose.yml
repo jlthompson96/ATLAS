@@ -16,6 +16,8 @@ services:
     environment:
       - SEARXNG_BASE_URL=http://127.0.0.1:8888/
       - SEARXNG_LIMITER=false
+      # Wikipedia policy wants a contact in the User-Agent. Override locally if you prefer.
+      - SEARXNG_CONTACT_URL=${SEARXNG_CONTACT_URL:-mailto:atlas-searxng-dev@localhost}
     cap_drop:
       - ALL
     cap_add:
