@@ -39,13 +39,13 @@ QUEUE_TTL_S: Final = 24 * 3600.0
 QUEUE_MAX: Final = 20
 _STAGES: Final = (ReadinessStage.PACKET, ReadinessStage.LINK, ReadinessStage.API, ReadinessStage.MODEL)
 
-# Spoken/typed lines (PLAN.md §5.4, §5.6). Exact wording is part of the product, so it lives in one place.
-LINE_WAKING: Final = "One moment, waking my core."
-LINE_STILL_WAKING: Final = "Still waking."
-LINE_WAKE_FAILED: Final = "My core didn't wake. I've saved your request and will retry; you can also type it."
-LINE_SIGNED_OUT: Final = "My core needs you to sign in on the desktop."
-LINE_BUSY: Final = "The core is busy. I've queued that."
-LINE_AUTH: Final = "My core rejected my credentials. I've saved your request."
+# Spoken/typed lines (PLAN.md §5.4, §5.6). One place, so the voice stays consistent.
+LINE_WAKING: Final = "One moment, sir. Waking the core."
+LINE_STILL_WAKING: Final = "Still waking, sir."
+LINE_WAKE_FAILED: Final = "The core didn't wake, sir. I've saved your request and will retry; you can also type it."
+LINE_SIGNED_OUT: Final = "The core needs you to sign in on the desktop, sir."
+LINE_BUSY: Final = "The core is busy, sir. I've queued that."
+LINE_AUTH: Final = "The core rejected my credentials, sir. I've saved your request."
 
 
 class GateCode(StrEnum):

@@ -45,6 +45,7 @@ from atlas.core.executor_link import SocketExecutorLink
 from atlas.core.fallback import LocalResponder, parse_intent
 from atlas.core.hoststatus import HostMetrics, HostStatusPublisher, PiMetrics
 from atlas.core.link import Link, LinkTextHooks, add_link_arguments, build_link
+from atlas.core.persona import DEFAULT_PERSONA
 from atlas.core.runtime import CoreRuntime, build_runtime
 from atlas.executor.approval_record import ApprovalKeyError, ApprovalSigner, load_signing_key
 from atlas.llm.interface import (
@@ -72,7 +73,7 @@ SD_LISTEN_FDS_START: Final = 3
 
 UNLINKED_STATE: Final[dict[str, Any]] = {"state": "llm_unreachable", "code": "LINK_DOWN", "detail": "No desktop linked"}
 UNLINKED_LINE: Final = (
-    "No desktop is linked to ATLAS yet, so I can only answer the time and the date here. "
+    "No desktop is linked yet, sir, so I can only give you the time and the date here. "
     "Everything else needs the desktop."
 )
 
@@ -171,7 +172,12 @@ def load_signer(credentials: Path) -> ApprovalSigner:
 
 
 def core_runtime(
-    backend: LLMBackend, hub: EventHub, audit: AuditSink, state_dir: Path, clock_ms: Callable[[], int] = now_ms
+    backend: LLMBackend,
+    hub: EventHub,
+    audit: AuditSink,
+    state_dir: Path,
+    clock_ms: Callable[[], int] = now_ms,
+    persona: str = DEFAULT_PERSONA,
 ) -> CoreRuntime:
     return build_runtime(
         backend,
@@ -180,6 +186,7 @@ def core_runtime(
         clock_ms=clock_ms,
         memory_path=state_dir / "memory.sqlite3",
         allowlists=Allowlists(),
+        persona=persona,
     )
 
 
@@ -259,7 +266,7 @@ async def run(args: argparse.Namespace) -> int:
     else:
         backend, hooks = UnlinkedBackend(), UnlinkedHooks(hub)
         log.info("no desktop linked: local answers only")
-    runtime = core_runtime(backend, hub, audit, Path(args.state_dir))
+    runtime = core_runtime(backend, hub, audit, Path(args.state_dir), persona=args.persona)
     control = build_control(
         runtime=runtime,
         backend=backend,

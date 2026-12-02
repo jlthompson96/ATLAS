@@ -313,10 +313,10 @@ def test_alert_notice_once_per_alert_newest_three() -> None:
     announced: set[str] = set()
     a = [{"alert_id": f"pa-{i}", "symbol": f"S{i}", "message": f"Up {i}.00% today (±5% alert)"} for i in range(5)]
     first = alert_notice(_panel(a[:1]), announced)
-    assert first == "Portfolio alert. S0: Up 0.00% today (±5% alert)."
+    assert first == "Portfolio alert, sir. S0: Up 0.00% today (±5% alert)."
     assert alert_notice(_panel(a[:1]), announced) is None
     many = alert_notice(_panel(a), announced)
-    assert many is not None and many.startswith("Portfolio alerts. S2:") and "S4" in many and "S1" not in many
+    assert many is not None and many.startswith("Portfolio alerts, sir. S2:") and "S4" in many and "S1" not in many
     assert many.endswith("And 1 more on the Portfolio panel.")
     assert alert_notice(_panel(a), announced) is None
     assert alert_notice(_panel([]), announced) is None and announced == set()  # a new day forgets old ids
@@ -357,7 +357,7 @@ def test_core_says_new_alerts_first_once_and_then_answers() -> None:
             raise AssertionError("no reply")
 
         first = await turn("what time is it")
-        assert first[0] == "Portfolio alert. EXMPL: Up 6.21% today (±5% alert)." and len(first) == 2
+        assert first[0] == "Portfolio alert, sir. EXMPL: Up 6.21% today (±5% alert)." and len(first) == 2
         second = await turn("what time is it")
         assert not any(s.startswith("Portfolio alert") for s in second)
         await client.close()

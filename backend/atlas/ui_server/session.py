@@ -339,7 +339,7 @@ class Session:
 
     async def _on_privacy_set(self, seq: int, p: Json) -> None:
         if not p["on"] and self.device.role == "remote" and not self._step_up_ok(p.get("step_up_token")):
-            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to leave privacy mode")
+            await self._result(seq, False, "STEP_UP_REQUIRED", privacy.LEAVE_PRIVACY_PIN)
             return
         if not p["on"] and p.get("step_up_token"):
             await self._spend(str(p["step_up_token"]))
@@ -368,7 +368,7 @@ class Session:
             await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't change the portfolio")
             return False
         if self.privacy["on"] and not discard:  # discarding only reduces exposure
-            await self._result(seq, False, "PRIVACY_MODE", "Leave privacy mode to import")
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_IMPORT)
             return False
         return True
 
@@ -402,7 +402,7 @@ class Session:
             await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't change the portfolio")
             return
         if self.privacy["on"]:
-            await self._result(seq, False, "PRIVACY_MODE", "Leave privacy mode to change alerts")
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_ALERTS)
             return
         code, message = await self._backend.portfolio_alert_rule(dict(p))
         await self._result(seq, code is None, code, message)
@@ -417,7 +417,7 @@ class Session:
             await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't refresh markets")
             return
         if self.privacy["on"]:
-            await self._result(seq, False, "PRIVACY_MODE", "Leave privacy mode to refresh prices")
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_REFRESH)
             return
         code, message = await self._backend.markets_refresh()
         await self._result(seq, code is None, code, message)

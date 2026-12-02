@@ -21,6 +21,7 @@ from atlas.core.auditing import AuditSink
 from atlas.core.control import Readiness
 from atlas.core.fallback import LocalResponder, parse_intent
 from atlas.core.pending import EventSink, ListEventSink
+from atlas.core.persona import DEFAULT_PERSONA, PERSONA_VOICES
 from atlas.llm.interface import LLMBackend, LLMError, Ready
 from atlas.llm.lmstudio import (
     DEFAULT_BASE_URL,
@@ -73,6 +74,13 @@ def add_link_arguments(
         "--model-vram-mb", type=int, default=None, help="VRAM the model needs, for the HOST: BUSY check"
     )
     parser.add_argument("--idle-sleep", action="store_true", help="put the desktop to sleep after 20 idle minutes")
+    parser.add_argument(
+        "--persona",
+        choices=tuple(sorted(PERSONA_VOICES)),
+        default=DEFAULT_PERSONA,
+        help="planner speaking voice (default: jarvis). plain is the old functional voice. "
+        "The operating rules are the same either way.",
+    )
 
 
 class TerminalEvents(ListEventSink):

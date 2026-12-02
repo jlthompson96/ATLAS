@@ -97,21 +97,21 @@ def parse_intent(text: str) -> Intent | None:
 
 
 HELP_TEXT: Final = (
-    "Without my core I can tell the time and date, say whether the desktop is awake, "
-    "and wake it or put it to sleep. Anything else I'll save for when it's back."
+    "Without the core, sir, I can give you the time and the date, say whether the desktop is awake, "
+    "and wake it or put it to sleep. Anything else I'll hold until it's back."
 )
 _STATE_LINES: Final = {
-    PowerState.UP: "The core is awake.",
-    PowerState.WAKING: "The core is waking up.",
-    PowerState.ASLEEP: "The core is asleep.",
-    PowerState.UNKNOWN: "I can't reach the core and I don't know why. It may be asleep or off.",
+    PowerState.UP: "The core is awake, sir.",
+    PowerState.WAKING: "The core is waking, sir.",
+    PowerState.ASLEEP: "The core is asleep, sir.",
+    PowerState.UNKNOWN: "I can't reach the core, sir, and I don't know why. It may be asleep or off.",
 }
 _WAKE_REFUSALS: Final = {
-    WakeRefusal.ALREADY_UP: "The core is already awake.",
-    WakeRefusal.RATE_LIMITED: "I've woken it too often this hour.",
-    WakeRefusal.BACKOFF: "I tried recently and it didn't wake. I'll hold off for a bit.",
-    WakeRefusal.OUTSIDE_ACTIVE_HOURS: "That's outside my active hours.",
-    WakeRefusal.OUTSIDE_WINDOW: "That's outside the research window.",
+    WakeRefusal.ALREADY_UP: "The core is already awake, sir.",
+    WakeRefusal.RATE_LIMITED: "I've woken it too often this hour, sir.",
+    WakeRefusal.BACKOFF: "I tried recently and it didn't wake, sir. I'll hold off for a bit.",
+    WakeRefusal.OUTSIDE_ACTIVE_HOURS: "That's outside my active hours, sir.",
+    WakeRefusal.OUTSIDE_WINDOW: "That's outside the research window, sir.",
 }
 
 
@@ -133,13 +133,13 @@ class LocalResponder:
 
     async def respond(self, intent: Intent) -> str:
         if intent is Intent.TIME:
-            return self._now().strftime("It's %I:%M %p.").replace("It's 0", "It's ")
+            return self._now().strftime("It's %I:%M %p, sir.").replace("It's 0", "It's ")
         if intent is Intent.DATE:
-            return self._now().strftime("Today is %A, %B %d, %Y.").replace(" 0", " ")
+            return self._now().strftime("Today is %A, %B %d, %Y, sir.").replace(" 0", " ")
         if intent is Intent.HELP:
             return HELP_TEXT
         if self._power is None:
-            return "There's no desktop connected in this mode."
+            return "There's no desktop connected in this mode, sir."
         if intent is Intent.HOST_STATUS:
             return _STATE_LINES[await self._power.state()]
         if intent is Intent.WAKE_HOST:
@@ -148,8 +148,8 @@ class LocalResponder:
             result = await self._power.wake(WakeReason.MANUAL)
             if isinstance(result, WakeRefused):
                 return _WAKE_REFUSALS.get(result.reason, "I can't wake it right now.")
-            return "Waking my core." if isinstance(result, WakeAttempt) else "I can't wake it right now."
+            return "Waking the core, sir." if isinstance(result, WakeAttempt) else "I can't wake it right now, sir."
         answer = await (self._sleep() if self._sleep is not None else self._power.request_sleep(SleepReason.IDLE))
         if isinstance(answer, SleepAccepted):
-            return "Putting the desktop to sleep."
-        return "Not now: " + ", ".join(r.replace("_", " ") for r in answer.reasons) + "."
+            return "Putting the desktop to sleep, sir."
+        return "Not now, sir: " + ", ".join(r.replace("_", " ") for r in answer.reasons) + "."

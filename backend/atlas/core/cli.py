@@ -149,7 +149,9 @@ async def run(args: argparse.Namespace, stdin: TextIO, stdout: TextIO) -> int:
         banner = f"ATLAS text agent (LM Studio, model {link.model}). /quit to exit."
         if args.idle_sleep and link.controller is not None:
             sleeper = asyncio.create_task(_idle_sleep_loop(link.controller, stdout))
-    runtime = build_runtime(backend, audit=audit, events=events, clock_ms=now_ms, memory_path=args.memory)
+    runtime = build_runtime(
+        backend, audit=audit, events=events, clock_ms=now_ms, memory_path=args.memory, persona=args.persona
+    )
     print(banner, file=stdout)
     loop = asyncio.get_running_loop()
     try:

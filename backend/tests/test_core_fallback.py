@@ -123,18 +123,18 @@ def responder(power: PowerController | None = None, **kw: Any) -> LocalResponder
 
 def test_time_and_date_answers_work_without_any_host() -> None:
     r = responder(None)
-    assert run(r.respond(Intent.TIME)) == "It's 3:05 PM."
-    assert run(r.respond(Intent.DATE)) == "Today is Friday, November 20, 2026."
+    assert run(r.respond(Intent.TIME)) == "It's 3:05 PM, sir."
+    assert run(r.respond(Intent.DATE)) == "Today is Friday, November 20, 2026, sir."
     assert run(r.respond(Intent.HELP)) == HELP_TEXT
     assert "no desktop" in run(r.respond(Intent.HOST_STATUS))
 
 
 def test_time_has_no_leading_zero() -> None:
-    assert run(responder().respond(Intent.TIME)) == "It's 3:05 PM."
+    assert run(responder().respond(Intent.TIME)) == "It's 3:05 PM, sir."
     morning = LocalResponder(lambda: datetime(2026, 11, 20, 9, 7, tzinfo=UTC))
-    assert run(morning.respond(Intent.TIME)) == "It's 9:07 AM."
+    assert run(morning.respond(Intent.TIME)) == "It's 9:07 AM, sir."
     assert run(LocalResponder(lambda: datetime(2026, 11, 3, 9, 7, tzinfo=UTC)).respond(Intent.DATE)).endswith(
-        "November 3, 2026."
+        "November 3, 2026, sir."
     )
 
 
@@ -153,7 +153,7 @@ def test_host_status_answers_from_the_power_state(state: PowerState, word: str) 
 
 def test_wake_command_goes_through_the_power_controller_as_a_manual_wake() -> None:
     power = FakePower()
-    assert run(responder(power).respond(Intent.WAKE_HOST)) == "Waking my core."
+    assert run(responder(power).respond(Intent.WAKE_HOST)) == "Waking the core, sir."
     assert power.wakes == [WakeReason.MANUAL]
     power.wake_result = WakeRefused(WakeRefusal.ALREADY_UP)
     assert "already awake" in run(responder(power).respond(Intent.WAKE_HOST))
@@ -171,11 +171,13 @@ def test_wake_and_sleep_can_be_delegated_to_the_flow() -> None:
     power = FakePower()
     r = responder(power, wake=wake, sleep=sleep)
     assert run(r.respond(Intent.WAKE_HOST)) == "The core is awake." and power.wakes == []
-    assert run(r.respond(Intent.SLEEP_HOST)) == "Not now: user input recent, fullscreen app." and power.sleeps == []
+    assert (
+        run(r.respond(Intent.SLEEP_HOST)) == "Not now, sir: user input recent, fullscreen app." and power.sleeps == []
+    )
 
 
 def test_sleep_command_reports_hostd_refusals_in_plain_words() -> None:
     power = FakePower()
-    assert run(responder(power).respond(Intent.SLEEP_HOST)) == "Putting the desktop to sleep."
+    assert run(responder(power).respond(Intent.SLEEP_HOST)) == "Putting the desktop to sleep, sir."
     power.sleep_result = SleepRefused(("lease_active",))
-    assert run(responder(power).respond(Intent.SLEEP_HOST)) == "Not now: lease active."
+    assert run(responder(power).respond(Intent.SLEEP_HOST)) == "Not now, sir: lease active."
