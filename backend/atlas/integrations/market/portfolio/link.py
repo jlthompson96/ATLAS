@@ -1,4 +1,4 @@
-"""atlas-ui's client for ``market.sock`` (services.md 1.7.2). Stdlib only: atlas-ui doesn't ship ``cryptography``.
+"""atlas-ui's client for ``market.sock`` (services.md 1.8.1). Stdlib only: atlas-ui doesn't ship ``cryptography``.
 
 One request per connection. The passphrase and the CSV text are sent once and never kept or logged here.
 """
@@ -21,7 +21,7 @@ RULE_CODES: Final = frozenset(
     {"PORTFOLIO_LOCKED", "RATE_LIMITED", "RULE_INVALID", "UNKNOWN_RULE", "NOT_AVAILABLE", "INVALID_MESSAGE"}
 )
 REFRESH_CODES: Final = frozenset({"RATE_LIMITED", "BUSY", "NOT_AVAILABLE", "INVALID_MESSAGE"})
-REFRESH_TIMEOUT_S: Final = 120.0  # a full request set can take several provider minutes
+REFRESH_TIMEOUT_S: Final = 120.0  # owner 2026-12-02: past this, a round still running is not NOT_AVAILABLE
 Json = dict[str, Any]
 
 
@@ -31,7 +31,9 @@ class MarketClient:
     def __init__(self, path: Path) -> None:
         self._path = path
 
-    async def _call(self, req: Json, reply_within_s: float = CALL_TIMEOUT_S) -> Json | None:
+    async def _call(
+        self, req: Json, reply_within_s: float = CALL_TIMEOUT_S, *, running_on_timeout: bool = False
+    ) -> Json | None:
         try:
             reader, writer = await asyncio.wait_for(
                 asyncio.open_unix_connection(str(self._path), limit=READ_LIMIT), 2.0
@@ -41,9 +43,14 @@ class MarketClient:
         try:
             writer.write(json.dumps(req, ensure_ascii=False).encode("utf-8") + b"\n")  # review N4
             await writer.drain()
-            line = await asyncio.wait_for(reader.readline(), reply_within_s)
+            try:
+                line = await asyncio.wait_for(reader.readline(), reply_within_s)
+            except TimeoutError:
+                # The server answers when the round ends. No answer yet means that round is still
+                # running (owner 2026-12-02): do not turn the wait into NOT_AVAILABLE.
+                return {"ok": True} if running_on_timeout else None
             reply = json.loads(line)
-        except (OSError, TimeoutError, ValueError):
+        except (OSError, ValueError):
             return None
         finally:
             writer.close()
@@ -76,9 +83,13 @@ class MarketClient:
             return None, None
         return _refused(reply, RULE_CODES)
 
-    async def markets_refresh(self) -> tuple[str | None, str | None]:
-        """One quote round now (events.v1 1.9.0). May take a while; panels update on success."""
-        reply = await self._call({"op": "markets.refresh"}, REFRESH_TIMEOUT_S)
+    async def markets_refresh(self, *, timeout_s: float = REFRESH_TIMEOUT_S) -> tuple[str | None, str | None]:
+        """One quote round now (events.v1 1.9.0). Panels update when it finishes.
+
+        A read that outlasts ``timeout_s`` is a round still running, not ``NOT_AVAILABLE``
+        (owner 2026-12-02). A socket that never connects stays ``NOT_AVAILABLE``.
+        """
+        reply = await self._call({"op": "markets.refresh"}, timeout_s, running_on_timeout=True)
         if reply is not None and reply.get("ok") is True:
             return None, None
         return _refused(reply, REFRESH_CODES)

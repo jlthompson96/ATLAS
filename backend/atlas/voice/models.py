@@ -207,7 +207,7 @@ TTS_VOICES: Final[dict[str, TtsVoice]] = {
     "bm_fable": _kokoro_stock("bm_fable", "Kokoro bm_fable (dramatic British male)"),
 }
 PIPER_VOICES: Final[dict[str, TtsVoice]] = TTS_VOICES  # back-compat alias
-DEFAULT_TTS_VOICE: Final = "lessac"
+DEFAULT_TTS_VOICE: Final = "jarvis-deep"  # owner 2026-12-02: the same default as the HUD and --tts-voice
 
 ALL_MODELS: Final = (
     *MOONSHINE_BASE,

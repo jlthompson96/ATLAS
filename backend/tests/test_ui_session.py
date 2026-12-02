@@ -51,6 +51,10 @@ class FakeBackend:
         self.calls.append(("portfolio.alert_rule", dict(change)))
         return None, None
 
+    async def markets_refresh(self) -> tuple[str | None, str | None]:
+        self.calls.append(("markets.refresh", {}))
+        return None, None
+
     async def core_call(self, op: str, **fields: Any) -> Json | None:
         self.calls.append((op, fields))
         return {"ok": True} if self.online else None
@@ -165,6 +169,35 @@ def test_events_already_in_a_snapshot_are_not_replayed() -> None:
         assert rig.types() == ["sync.snapshot"]
         await rig.session.push("alert", {**alert, "alert_id": "a2"}, 6)
         assert rig.types() == ["sync.snapshot", "alert"]
+
+    asyncio.run(go())
+
+
+def test_markets_refresh_requires_the_market_capability_and_privacy_off() -> None:
+    """Owner 2026-12-02: remote devices only, refused in privacy mode, no step-up token."""
+
+    async def go() -> None:
+        kiosk = Rig("kiosk")
+        await kiosk.session.snapshot()
+        await kiosk.client(1, "markets.refresh")
+        kiosk_result = next(f["payload"] for f in kiosk.frames if f["type"] == "request.result")
+        assert kiosk_result["ok"] is False and kiosk_result["code"] == "FORBIDDEN_DEVICE"
+        assert kiosk.backend.calls == []
+
+        private = Rig("remote")
+        await private.session.snapshot()
+        private.session.privacy = {"on": True, "reason": "user"}
+        await private.client(1, "markets.refresh")
+        private_result = next(f["payload"] for f in private.frames if f["type"] == "request.result")
+        assert private_result["ok"] is False and private_result["code"] == "PRIVACY_MODE"
+        assert private.backend.calls == []
+
+        remote = Rig("remote")
+        await remote.session.snapshot()
+        await remote.client(1, "markets.refresh")  # empty payload: no step-up token
+        remote_result = next(f["payload"] for f in remote.frames if f["type"] == "request.result")
+        assert remote_result["ok"] is True and "code" not in remote_result
+        assert remote.backend.calls == [("markets.refresh", {})]
 
     asyncio.run(go())
 

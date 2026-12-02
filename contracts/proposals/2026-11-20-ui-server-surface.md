@@ -34,6 +34,10 @@ Add (all optional-to-understand for old consumers, since unknown codes show `mes
 | `NOT_AVAILABLE` | `portfolio.unlock` before atlas-market exists |
 | `FORBIDDEN_PEER` | control-socket only (not on the HUD stream): a peer called an operation it may not |
 
-## 4. Not proposed here
+## 4. `/api/tts-voice` (noted 2026-12-02, not applied here)
+
+Owner decision on proposal `2026-12-01-voice-set-voice`: the Mac-only `GET /api/tts-voice` path (list or switch the TTS voice, `can_approve` only, not an events.v1 message) belongs with this proposal, not in services.md. The code is in `backend/atlas/ui_server/app.py` (`_tts_voice`). This proposal is still open; the path is not in `services.md`.
+
+## 5. Not proposed here
 
 Moving the PIN check into core is already in `2026-11-18-security-core-followups.md` (F3). This change keeps the current contract: atlas-ui verifies the PIN and registers the step-up token with core.

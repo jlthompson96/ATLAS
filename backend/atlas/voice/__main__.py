@@ -98,7 +98,7 @@ def _add_voice_arg(p: argparse.ArgumentParser) -> None:
         default=DEFAULT_TTS_VOICE,
         choices=sorted(TTS_VOICES),
         help=(
-            "TTS voice id (default: lessac). "
+            "TTS voice id (default: jarvis-deep). "
             "'alan' is Piper British male; 'jarvis-prime' is Kokoro British butler "
             "(broduer/Jarvis, Apache-2.0 — not a Marvel/Bettany clone)."
         ),

@@ -100,6 +100,7 @@ from atlas.ui_server.mock import scenario as sc
 from atlas.ui_server.pin import hash_pin
 from atlas.uipeer import SameUserPeer
 from atlas.voice.link import VoiceClient
+from atlas.voice.models import DEFAULT_TTS_VOICE
 
 
 def portfolio_vault_exists(directory: Path) -> bool:
@@ -541,7 +542,7 @@ async def start_voice(args: argparse.Namespace, directory: Path, sock: Path) -> 
     if not await asyncio.to_thread(python.is_file):
         print(f"Voice: off ({python} missing; see docs/runbooks/voice-dev.md).")
         return None
-    voice = getattr(args, "tts_voice", "lessac")
+    voice = getattr(args, "tts_voice", DEFAULT_TTS_VOICE)
     proc = await asyncio.create_subprocess_exec(
         str(python),
         "-m",
@@ -935,7 +936,7 @@ async def run(args: argparse.Namespace) -> int:
     if voice is not None and server.voice is not None:
         # Match the Piper voice atlas-voice was started with (Settings can change it later).
         try:
-            server.voice.tts_voice = str(getattr(args, "tts_voice", "lessac"))
+            server.voice.tts_voice = str(getattr(args, "tts_voice", DEFAULT_TTS_VOICE))
         except Exception:
             log.warning("could not apply the startup TTS voice")
     url = f"https://localhost:{server.bound_port}"
@@ -995,7 +996,7 @@ async def run(args: argparse.Namespace) -> int:
     elif not google_send_note or not discord_post_note:
         print(f"Other writes: local drafts under {directory / 'drafts'} (nothing else leaves this Mac; phase6-dev.md).")
     if voice is not None:
-        voice_id = getattr(args, "tts_voice", "lessac")
+        voice_id = getattr(args, "tts_voice", DEFAULT_TTS_VOICE)
         print(f"Voice: on (TTS {voice_id}). Press the mic button (or hold Space) and speak; ATLAS answers out loud.")
     print(
         "Try: 'what time is it', 'check my email', 'send an email to Dana', 'research solar panels'. Ctrl-C to stop.\n"
@@ -1020,7 +1021,7 @@ async def run(args: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--port", type=int, default=8443)
     parser.add_argument("--dir", default=str(REPO / "backend" / ".atlas-dev"))
@@ -1055,7 +1056,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--tts-voice",
-        default="lessac",
+        default=DEFAULT_TTS_VOICE,
         choices=(
             "lessac",
             "alan",
@@ -1130,7 +1131,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--voice-python", default=str(REPO / "backend" / ".venv-voice" / "bin" / "python"))
     parser.add_argument("--voice-models", default=None, help="default: DIR/models")
     add_link_arguments(parser)
-    args = parser.parse_args(argv)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(line_buffering=True)  # the URL and pairing code show up even when piped
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")

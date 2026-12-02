@@ -455,7 +455,7 @@ RefreshNow = Callable[[], Awaitable[str | None]]  # None = ok; else request.resu
 
 
 class MarketServer:
-    """``/run/atlas/market.sock``: one request per connection, ``{"op": ..., ...}``; operations in services.md 1.7.3."""
+    """``/run/atlas/market.sock``: one request per connection, ``{"op": ..., ...}``; operations in services.md 1.8.1."""
 
     def __init__(
         self,
