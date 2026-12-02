@@ -21,7 +21,9 @@ from typing import Any, Final, Protocol
 
 from atlas.audit.peercred import PeerCredentialError
 from atlas.uipeer import KernelPeer, PeerAuthenticator, SameUserPeer
+from atlas.voice.bank import VoiceBank
 from atlas.voice.link import MAX_LINE, MAX_STT_BYTES, MAX_TTS_PIECE, MAX_TTS_TEXT
+from atlas.voice.models import ModelError
 from atlas.voice.pcm import TTS_RATES, PcmError, b64decode, b64encode, split
 
 log = logging.getLogger("atlas.voice")
@@ -117,7 +119,9 @@ class VoiceServer:
         elif op == "stt" and isinstance(req, dict):
             await _send(writer, await self._transcribe(req.get("pcm")))
         elif op == "tts" and isinstance(req, dict):
-            await self._speak(req.get("text"), writer)
+            await self._speak(req.get("text"), writer, voice=req.get("voice"))
+        elif op == "set_voice" and isinstance(req, dict):
+            await _send(writer, await self._set_voice(req.get("voice")))
         else:
             await _send(writer, {"ok": False, "code": "INVALID_MESSAGE"})
 
@@ -140,14 +144,32 @@ class VoiceServer:
             log.info("stt: %.1f s of audio in %d ms -> %d chars", len(pcm) / 32000, _ms(t0), len(text))
         return {"ok": True, "text": text}
 
-    async def _speak(self, text: object, writer: asyncio.StreamWriter) -> None:
+    async def _set_voice(self, voice: object) -> Json:
+        if not isinstance(self._tts, VoiceBank) or not isinstance(voice, str):
+            return {"ok": False, "code": "INVALID_MESSAGE"}
+        try:
+            vid = await self._tts.set_voice(voice)
+        except ModelError:
+            return {"ok": False, "code": "INVALID_MESSAGE"}
+        except Exception as exc:
+            log.error("set_voice failed: %s", type(exc).__name__)
+            return {"ok": False, "code": "TTS_FAILED"}
+        return {"ok": True, "voice": vid}
+
+    async def _speak(self, text: object, writer: asyncio.StreamWriter, *, voice: object = None) -> None:
         if not isinstance(text, str) or not 1 <= len(text) <= MAX_TTS_TEXT:
             await _send(writer, {"ok": False, "code": "INVALID_MESSAGE"})
             return
+        voice_id = voice if isinstance(voice, str) else None
         async with self._tts_lock:
             t0, first, total = time.monotonic(), None, 0
             try:
-                async for rate, pcm in self._tts.synthesize(text):
+                stream = (
+                    self._tts.synthesize(text, voice=voice_id)
+                    if isinstance(self._tts, VoiceBank)
+                    else self._tts.synthesize(text)
+                )
+                async for rate, pcm in stream:
                     if rate not in TTS_RATES:
                         raise ValueError("unsupported sample rate")
                     for piece in split(pcm, MAX_TTS_PIECE):

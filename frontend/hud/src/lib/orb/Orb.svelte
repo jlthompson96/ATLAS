@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { useHud } from '../ctx';
+  import { safeText } from '../format/text';
   import { OrbAnimator, WAVE_POINTS } from './animator';
   import { QualityGovernor, type Tier } from './governor';
   import { LiteOrb } from './lite';
@@ -9,6 +10,8 @@
   import { WebglOrb } from './webgl';
 
   const { store, settings, ticker } = useHud();
+  /** Loaded LLM id from host.status (LM Studio / desktop); empty while offline or unknown. */
+  const modelLoaded = $derived(store.host?.llm.model_loaded ? safeText(store.host.llm.model_loaded, 80) : '');
 
   // --- what to draw --------------------------------------------------------------------------------------
   const wake = $derived(store.orb.wake);
@@ -151,6 +154,12 @@
   </div>
 
   <p class="label mono" data-testid="orb-label" data-state={spec.state}>{spec.label}</p>
+  {#if modelLoaded}
+    <p class="model mono" data-testid="orb-model" title={modelLoaded}>
+      <span class="model-k">MODEL</span>
+      <span class="model-v">{modelLoaded}</span>
+    </p>
+  {/if}
 
   {#if tier === 'static' && spec.level !== 'none'}
     <div class="levelbar" role="meter" aria-label={spec.level === 'mic' ? 'Microphone level' : 'Speech level'} aria-valuemin="0" aria-valuemax="100" aria-valuenow={Math.round(bar * 100)}>
@@ -202,6 +211,30 @@
     letter-spacing: 0.22em;
     text-align: center;
     color: var(--text);
+  }
+  .model {
+    margin: 0;
+    max-width: min(100%, 28rem);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.35rem 0.55rem;
+    font-size: 0.72rem;
+    letter-spacing: 0.1em;
+    text-align: center;
+    color: var(--muted);
+  }
+  .model-k {
+    opacity: 0.75;
+  }
+  .model-v {
+    letter-spacing: 0.04em;
+    text-transform: none;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 100%;
   }
   .orb[data-state='error'] ~ .label {
     color: var(--danger);

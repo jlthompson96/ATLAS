@@ -1,12 +1,14 @@
 <script lang="ts">
   import { useHud } from '../ctx';
   import {
+    applyTtsVoice,
     localeTemperatureUnit,
     resolveProfile,
     type MotionSetting,
     type ProfileSetting,
     type QualitySetting,
-    type TemperatureSetting
+    type TemperatureSetting,
+    type TtsVoiceSetting
   } from '../state/settings.svelte';
   import ActivityJournal from './ActivityJournal.svelte';
   import LayoutEditor from './LayoutEditor.svelte';
@@ -17,8 +19,19 @@
 
   let editing = $state(false);
   let tab = $state<'display' | 'activity'>('display');
+  let voiceNote = $state<string | null>(null);
   const active = $derived(resolveProfile(settings.profile, store.device?.role, settings.viewportWidth));
   const xwide = $derived(tab === 'activity');
+
+  async function onTtsVoice(e: Event): Promise<void> {
+    const value = (e.currentTarget as HTMLSelectElement).value as TtsVoiceSetting;
+    settings.set({ ttsVoice: value });
+    voiceNote = null;
+    const ok = await applyTtsVoice(value);
+    voiceNote = ok
+      ? `Voice set to ${value}. Next spoken reply uses it.`
+      : 'Could not reach the voice service (is --voice on?). Preference saved locally.';
+  }
 </script>
 
 {#if editing}
@@ -79,6 +92,19 @@
           <option value="f">Fahrenheit (°F, wind in mph)</option>
           <option value="c">Celsius (°C, wind in km/h)</option>
         </select>
+
+        <label for="set-tts-voice">Spoken voice (TTS)</label>
+        <select id="set-tts-voice" class="input" value={settings.ttsVoice} onchange={(e) => void onTtsVoice(e)}>
+          <option value="lessac">Lessac (en_US)</option>
+          <option value="alan">Alan (en_GB British male)</option>
+          <option value="jarvis-deep">Jarvis Deep (heaviest — preferred)</option>
+          <option value="jarvis-prime">Jarvis Prime (Kokoro blend)</option>
+          <option value="jarvis-classic">Jarvis Classic (brighter Kokoro blend)</option>
+          <option value="bm_lewis">Kokoro Lewis (deepest stock British)</option>
+          <option value="bm_george">Kokoro George (classic butler)</option>
+          <option value="bm_fable">Kokoro Fable (dramatic British)</option>
+        </select>
+        {#if voiceNote}<p class="hint">{voiceNote}</p>{/if}
       </div>
 
       <div class="actions">
@@ -132,6 +158,11 @@
   .lead {
     margin: 0 0 4px;
     font-size: 0.82rem;
+    color: var(--muted);
+  }
+  .hint {
+    margin: 2px 0 0;
+    font-size: 0.78rem;
     color: var(--muted);
   }
   .form {

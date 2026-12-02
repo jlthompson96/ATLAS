@@ -1,10 +1,10 @@
 """atlas-voice command line.
 
     python -m atlas.voice fetch --models DIR        # download the pinned models, verify SHA-256
-    python -m atlas.voice serve --models DIR --socket PATH [--dev-peers]
-    python -m atlas.voice selftest --models DIR     # Piper says a sentence, Moonshine transcribes it
+    python -m atlas.voice serve --models DIR --socket PATH [--tts-voice jarvis-prime] [--dev-peers]
+    python -m atlas.voice selftest --models DIR [--tts-voice jarvis-prime]
 
-Runs from the voice venv (``backend/.venv-voice``, requirements-voice.lock): onnxruntime and Piper live there.
+Runs from the voice venv (``backend/.venv-voice``, requirements-voice.lock): onnxruntime, Piper, and Kokoro live there.
 ``--dev-peers`` accepts any process of the same user (a Mac has no ``atlas-ui`` user); never on the Pi.
 """
 
@@ -19,7 +19,15 @@ import sys
 import time
 from pathlib import Path
 
-from atlas.voice.models import ModelError, fetch, verify
+from atlas.voice.models import (
+    DEFAULT_TTS_VOICE,
+    TTS_VOICES,
+    ModelError,
+    fetch,
+    files_for_voice,
+    resolve_voice,
+    verify,
+)
 
 
 def _resample(pcm: bytes, src: int, dst: int) -> bytes:
@@ -32,18 +40,19 @@ def _resample(pcm: bytes, src: int, dst: int) -> bytes:
     return bytes(np.clip(y, -32768, 32767).astype("<i2").tobytes())
 
 
-async def _selftest(models: Path) -> int:
+async def _selftest(models: Path, voice_id: str) -> int:
+    from atlas.voice.bank import VoiceBank
     from atlas.voice.moonshine import MoonshineSTT
-    from atlas.voice.tts import PiperProcess
 
+    voice = resolve_voice(voice_id)
     sentence = "The weather in Boston is sunny and seventy two degrees."
-    tts = PiperProcess(models / "en_US-lessac-medium.onnx")
+    tts = VoiceBank(models, default_voice=voice.id)
     t0 = time.monotonic()
     pieces = [(rate, pcm) async for rate, pcm in tts.synthesize(sentence)]
     await tts.close()
     rate = pieces[0][0]
     audio = b"".join(p for _, p in pieces)
-    print(f"tts: {len(audio) / 2 / rate:.2f} s of audio at {rate} Hz in {time.monotonic() - t0:.2f} s")
+    print(f"tts ({voice.id}): {len(audio) / 2 / rate:.2f} s of audio at {rate} Hz in {time.monotonic() - t0:.2f} s")
     stt = MoonshineSTT(models)
     t0 = time.monotonic()
     text = stt.transcribe(_resample(audio, rate, 16_000))
@@ -57,17 +66,18 @@ async def _selftest(models: Path) -> int:
     return 0 if overlap >= 0.5 else 1  # Piper varies its delivery on purpose (noise_scale); 0.7 flaked
 
 
-async def _serve(models: Path, socket_path: Path, dev_peers: bool) -> int:
+async def _serve(models: Path, socket_path: Path, dev_peers: bool, voice_id: str) -> int:
+    from atlas.voice.bank import VoiceBank
     from atlas.voice.moonshine import MoonshineSTT
     from atlas.voice.server import KernelPeer, PeerAuthenticator, SameUserPeer, VoiceServer
-    from atlas.voice.tts import PiperProcess
 
     log = logging.getLogger("atlas.voice")
+    voice = resolve_voice(voice_id)
     t0 = time.monotonic()
     stt = MoonshineSTT(models)
-    tts = PiperProcess(models / "en_US-lessac-medium.onnx")
+    tts = VoiceBank(models, default_voice=voice.id)
     await tts.warm()
-    log.info("models loaded in %.1f s", time.monotonic() - t0)
+    log.info("models loaded in %.1f s (tts voice %s)", time.monotonic() - t0, voice.id)
     peers: PeerAuthenticator = SameUserPeer() if dev_peers else KernelPeer()
     server = VoiceServer(peers=peers, stt=stt, tts=tts)
     await server.start(socket_path)
@@ -82,6 +92,19 @@ async def _serve(models: Path, socket_path: Path, dev_peers: bool) -> int:
     return 0
 
 
+def _add_voice_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--tts-voice",
+        default=DEFAULT_TTS_VOICE,
+        choices=sorted(TTS_VOICES),
+        help=(
+            "TTS voice id (default: lessac). "
+            "'alan' is Piper British male; 'jarvis-prime' is Kokoro British butler "
+            "(broduer/Jarvis, Apache-2.0 — not a Marvel/Bettany clone)."
+        ),
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m atlas.voice")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -91,19 +114,23 @@ def main(argv: list[str] | None = None) -> int:
         if name == "serve":
             p.add_argument("--socket", type=Path, required=True)
             p.add_argument("--dev-peers", action="store_true")
+            _add_voice_arg(p)
+        elif name == "selftest":
+            _add_voice_arg(p)
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
         if args.cmd == "fetch":
             fetch(args.models, progress=print)
             return 0
-        verify(args.models)
+        voice_id = getattr(args, "tts_voice", DEFAULT_TTS_VOICE)
+        verify(args.models, files_for_voice(voice_id))
     except ModelError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     if args.cmd == "selftest":
-        return asyncio.run(_selftest(args.models))
-    return asyncio.run(_serve(args.models, args.socket, args.dev_peers))
+        return asyncio.run(_selftest(args.models, args.tts_voice))
+    return asyncio.run(_serve(args.models, args.socket, args.dev_peers, args.tts_voice))
 
 
 if __name__ == "__main__":

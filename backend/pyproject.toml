@@ -30,11 +30,13 @@ ui = [
     "argon2-cffi>=23.1",
 ]
 # atlas-voice (ADR 0003): ONNX inference for Moonshine STT (our own runner in atlas.voice.moonshine, no
-# tokenizer or hub packages) and Piper TTS (GPL-3.0, run in its own process, atlas.voice.piper_worker).
+# tokenizer or hub packages), Piper TTS (GPL-3.0, atlas.voice.piper_worker), and Kokoro jarvis-prime
+# (Apache-2.0 via kokoro-onnx, atlas.voice.kokoro_worker).
 voice = [
     "onnxruntime>=1.20,<2",
     "numpy>=2",
     "piper-tts>=1.8,<2",
+    "kokoro-onnx>=0.6.1,<0.7",
 ]
 # Dev-machine tooling only: the mock event server and contract validation. Never installed on the Pi.
 mock = [
@@ -91,7 +93,16 @@ ignore_missing_imports = true
 
 # The voice extra lives in its own venv (backend/.venv-voice): the dev venv type-checks atlas.voice without it.
 [[tool.mypy.overrides]]
-module = ["numpy", "numpy.*", "onnxruntime", "onnxruntime.*", "piper", "piper.*"]
+module = [
+    "numpy",
+    "numpy.*",
+    "onnxruntime",
+    "onnxruntime.*",
+    "piper",
+    "piper.*",
+    "kokoro_onnx",
+    "kokoro_onnx.*",
+]
 ignore_missing_imports = true
 
 

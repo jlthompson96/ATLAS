@@ -4,7 +4,9 @@ Newline-delimited JSON, one request per connection:
 
     {"op": "ping"}                       -> {"ok": true}
     {"op": "stt", "pcm": "<base64>"}     -> {"ok": true, "text": "..."}         16 kHz mono s16le, <= 30 s
-    {"op": "tts", "text": "..."}         -> {"ok": true, "sample_rate": N, "pcm": "<base64>"} ... {"ok": true, "done": true}
+    {"op": "tts", "text": "...", "voice"?: "alan"}
+                                                 -> {"ok": true, "sample_rate": N, "pcm": "<base64>"} ... {"ok": true, "done": true}
+    {"op": "set_voice", "voice": "alan"} -> {"ok": true, "voice": "alan"}
 
 Failures: {"ok": false, "code": "STT_FAILED" | "TTS_FAILED" | "INVALID_MESSAGE" | "BUSY"}.
 
@@ -105,11 +107,31 @@ class VoiceClient:
         finally:
             writer.close()
 
-    async def synthesize(self, text: str) -> AsyncIterator[tuple[int, bytes]]:
+    async def set_voice(self, voice: str) -> str:
+        """Switch the server's default Piper voice (Mac settings dropdown). Returns the applied id."""
+        reader, writer = await self._open()
+        try:
+            await self._send(writer, {"op": "set_voice", "voice": voice})
+            reply = await self._reply(reader, CONNECT_TIMEOUT_S, "TTS_FAILED")
+            applied = reply.get("voice")
+            if not isinstance(applied, str):
+                raise VoiceError("TTS_FAILED")
+            return applied
+        except OSError:
+            raise VoiceError("VOICE_UNAVAILABLE") from None
+        finally:
+            writer.close()
+            with contextlib.suppress(Exception):
+                await writer.wait_closed()
+
+    async def synthesize(self, text: str, *, voice: str | None = None) -> AsyncIterator[tuple[int, bytes]]:
         """Yield ``(sample_rate, pcm)`` pieces as Piper produces them (one sentence at a time, split for the wire)."""
         reader, writer = await self._open()
         try:
-            await self._send(writer, {"op": "tts", "text": text[:MAX_TTS_TEXT]})
+            req: dict[str, Any] = {"op": "tts", "text": text[:MAX_TTS_TEXT]}
+            if voice:
+                req["voice"] = voice
+            await self._send(writer, req)
             while True:
                 reply = await self._reply(reader, TTS_IDLE_TIMEOUT_S, "TTS_FAILED")
                 if reply.get("done"):

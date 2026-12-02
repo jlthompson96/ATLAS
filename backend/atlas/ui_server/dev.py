@@ -538,6 +538,7 @@ async def start_voice(args: argparse.Namespace, directory: Path, sock: Path) -> 
     if not await asyncio.to_thread(python.is_file):
         print(f"Voice: off ({python} missing; see docs/runbooks/voice-dev.md).")
         return None
+    voice = getattr(args, "tts_voice", "lessac")
     proc = await asyncio.create_subprocess_exec(
         str(python),
         "-m",
@@ -547,6 +548,8 @@ async def start_voice(args: argparse.Namespace, directory: Path, sock: Path) -> 
         str(models),
         "--socket",
         str(sock),
+        "--tts-voice",
+        str(voice),
         "--dev-peers",
         cwd=str(REPO / "backend"),
     )
@@ -558,7 +561,10 @@ async def start_voice(args: argparse.Namespace, directory: Path, sock: Path) -> 
         await asyncio.sleep(0.5)
     if proc.returncode is None:
         proc.kill()
-    print("Voice: off (atlas-voice did not start; is `python -m atlas.voice fetch` done?).")
+    print(
+        "Voice: off (atlas-voice did not start; "
+        f"`python -m atlas.voice fetch --models {models}` for models, including --tts-voice {voice})."
+    )
     return None
 
 
@@ -924,6 +930,12 @@ async def run(args: argparse.Namespace) -> int:
     server.journal = journal
     await server.start()
     await asyncio.wait_for(server.core_connected.wait(), 10)
+    if voice is not None and server.voice is not None:
+        # Match the Piper voice atlas-voice was started with (Settings can change it later).
+        try:
+            server.voice.tts_voice = str(getattr(args, "tts_voice", "lessac"))
+        except Exception:
+            pass
     url = f"https://localhost:{server.bound_port}"
     ca_pem = cert.parent / "ca.pem"  # tls/ or, with --lan, tls-lan/ (which localhost then uses too)
     print(f"\nATLAS dev server: {url}")
@@ -984,7 +996,11 @@ async def run(args: argparse.Namespace) -> int:
             "(nothing else leaves this Mac; phase6-dev.md)."
         )
     if voice is not None:
-        print("Voice: on. Press the mic button (or hold Space) and speak; ATLAS answers out loud.")
+        voice_id = getattr(args, "tts_voice", "lessac")
+        print(
+            f"Voice: on (TTS {voice_id}). Press the mic button (or hold Space) and speak; "
+            "ATLAS answers out loud."
+        )
     print(
         "Try: 'what time is it', 'check my email', 'send an email to Dana', 'research solar panels'. Ctrl-C to stop.\n"
     )
@@ -1040,6 +1056,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--no-markets", action="store_true", help="don't fetch market data this run")
     parser.add_argument(
         "--voice", action="store_true", help="tap-to-talk: run atlas-voice (docs/runbooks/voice-dev.md)"
+    )
+    parser.add_argument(
+        "--tts-voice",
+        default="lessac",
+        choices=(
+            "lessac",
+            "alan",
+            "jarvis-prime",
+            "jarvis-classic",
+            "jarvis-deep",
+            "bm_lewis",
+            "bm_george",
+            "bm_fable",
+        ),
+        help=(
+            "TTS voice when --voice is on. Piper: lessac/alan. Kokoro butler blends: "
+            "jarvis-deep (heaviest), jarvis-prime, jarvis-classic. Stock Kokoro British: "
+            "bm_lewis/bm_george/bm_fable. Open models only — not a Marvel/Bettany clone."
+        ),
     )
     parser.add_argument(
         "--google", action="store_true", help="read-only Gmail + Calendar from the Keychain grant (google-dev.md)"

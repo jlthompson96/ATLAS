@@ -12,6 +12,7 @@ Security model (PLAN.md sections 4.5, 5.1, threat T7):
   HTTP parser only reads GET requests, and a custom header cannot be sent cross-origin without a CORS
   preflight that this server never answers). Failures are rate limited per client address and globally.
 * ``/api/journal`` (Mac) returns recent interaction-journal rows as JSON for the Settings Activity tab.
+* ``/api/tts-voice`` (Mac) lists / switches TTS voices for the Settings dropdown (``?set=jarvis-prime``).
   Same device-token cookie; remote (can_approve) only; not part of events.v1.
 
 atlas-ui holds no secrets about the world: it relays to atlas-core over the control socket.
@@ -77,6 +78,7 @@ Json = dict[str, Any]
 WS_PATH: Final = "/ws/events"
 PAIR_PATH: Final = "/api/pair"
 JOURNAL_PATH: Final = "/api/journal"
+TTS_VOICE_PATH: Final = "/api/tts-voice"
 PAIR_HEADER: Final = "x-atlas-pairing-code"
 WEB_DIR: Final = Path(__file__).resolve().parent / "web"
 PUBLIC_FILES: Final = {"/pair": "pair.html", "/pair.js": "pair.js", "/pair.css": "pair.css"}
@@ -230,6 +232,8 @@ class UiServer:
             return _text(HTTPStatus.UNAUTHORIZED, "Not paired")
         if path == JOURNAL_PATH:
             return self._journal(request, device)
+        if path == TTS_VOICE_PATH:
+            return self._tts_voice(request, device)
         return self._static(path)
 
     def _journal(self, request: Request, device: Device) -> Response:
@@ -255,6 +259,30 @@ class UiServer:
             types = frozenset(raw_types)
         body = json.dumps(
             {"ok": True, "entries": self.journal.api_rows(limit=limit, types=types)},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        return _response(HTTPStatus.OK, body, "application/json; charset=utf-8")
+
+    def _tts_voice(self, request: Request, device: Device) -> Response:
+        """Mac-only: list / switch TTS voices for the Settings dropdown (not in events.v1)."""
+        from atlas.voice.models import ModelError
+
+        if not device.can_approve:
+            return _text(HTTPStatus.FORBIDDEN, "Remote device required")
+        if self.voice is None:
+            return _text(HTTPStatus.NOT_FOUND, "Voice not available")
+        qs = parse_qs(urlsplit(request.path).query)
+        set_to = (qs.get("set") or [None])[0]
+        if set_to is not None:
+            try:
+                self.voice.set_tts_voice(set_to)
+            except ModelError as exc:
+                return _text(HTTPStatus.BAD_REQUEST, str(exc))
+            except RuntimeError:
+                return _text(HTTPStatus.SERVICE_UNAVAILABLE, "Voice not ready")
+        body = json.dumps(
+            {"ok": True, "current": self.voice.tts_voice, "voices": self.voice.voice_catalog()},
             ensure_ascii=False,
             separators=(",", ":"),
         ).encode("utf-8")

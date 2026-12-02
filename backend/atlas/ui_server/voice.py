@@ -26,6 +26,7 @@ from typing import Any, Final
 
 from atlas.ui_server.protocol import now_ms
 from atlas.voice.link import VoiceClient, VoiceError
+from atlas.voice.models import DEFAULT_TTS_VOICE, TTS_VOICES, resolve_voice
 from atlas.voice.pcm import (
     FRAME_MS,
     MAX_MIC_CHUNK,
@@ -95,6 +96,26 @@ class VoiceDesk:
         self.speaker: str | None = None  # the device a voice turn's replies are spoken to
         self._queue: list[tuple[str, str]] = []  # (utterance_id, text) waiting to be spoken
         self._tts: asyncio.Task[None] | None = None
+        self.tts_voice: str = DEFAULT_TTS_VOICE
+
+    def voice_catalog(self) -> list[dict[str, str]]:
+        return [{"id": v.id, "label": v.label} for v in TTS_VOICES.values()]
+
+    def set_tts_voice(self, voice_id: str) -> str:
+        """Remember the preferred TTS voice and ask atlas-voice to warm it (Mac settings)."""
+        applied = resolve_voice(voice_id).id
+        self.tts_voice = applied
+        try:
+            asyncio.get_running_loop().create_task(self._apply_voice(applied))
+        except RuntimeError:
+            pass  # no loop yet; next synthesize still passes tts_voice
+        return applied
+
+    async def _apply_voice(self, voice_id: str) -> None:
+        try:
+            await self._client.set_voice(voice_id)
+        except Exception as exc:
+            log.warning("could not apply tts voice %s: %s", voice_id, type(exc).__name__)
 
     # --- recording ------------------------------------------------------------------------------
 
@@ -235,7 +256,7 @@ class VoiceDesk:
     async def _speak_one(self, device_id: str, uid: str, text: str, not_before: float) -> float:
         """Stream one utterance; returns the server-clock time its last sample finishes."""
         chunk, t_next, rate = 0, float(not_before), 22_050
-        async for rate, pcm in self._client.synthesize(text):
+        async for rate, pcm in self._client.synthesize(text, voice=self.tts_voice):
             for piece in split(pcm, MAX_TTS_CHUNK):
                 if not piece:
                     continue

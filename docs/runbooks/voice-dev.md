@@ -23,8 +23,9 @@ What gets installed (`requirements-voice.lock`, hash-pinned, Mac only, never shi
 
 | Package | Why | Licence |
 |---|---|---|
-| `onnxruntime` (Microsoft) | Runs Moonshine and Piper. Pulls `numpy`, `protobuf`, `flatbuffers`, `packaging`. | MIT |
+| `onnxruntime` (Microsoft) | Runs Moonshine, Piper, and Kokoro. Pulls `numpy`, `protobuf`, `flatbuffers`, `packaging`. | MIT |
 | `piper-tts` 1.8 (Open Home Foundation) | Text to speech, run in its own process (`atlas.voice.piper_worker`). Pulls `pathvalidate`. | GPL-3.0 |
+| `kokoro-onnx` 0.6 (and phonemizer / espeakng-loader) | Kokoro TTS for **jarvis-prime** (`atlas.voice.kokoro_worker`). | Apache-2.0 |
 
 Moonshine runs on our own ~80-line ONNX runner (`atlas/voice/moonshine.py`) instead of `useful-moonshine-onnx`, which would pull numba, librosa, tokenizers and huggingface-hub.
 
@@ -33,7 +34,11 @@ Models (`atlas/voice/models.py`: fixed Hugging Face commits plus SHA-256; `fetch
 | File | Model | Licence |
 |---|---|---|
 | `moonshine-base-encoder.onnx`, `moonshine-base-decoder.onnx`, `moonshine-tokenizer.json` | Moonshine base, English, float | MIT |
-| `en_US-lessac-medium.onnx` (+ `.json`) | Piper voice "lessac", 22.05 kHz | Model MIT; training data Blizzard 2013, non-commercial (fine under PLAN A10: personal use only) |
+| `en_US-lessac-medium.onnx` (+ `.json`) | Piper voice **lessac** (default), 22.05 kHz | Model MIT; training data Blizzard 2013, non-commercial (fine under PLAN A10: personal use only) |
+| `en_GB-alan-medium.onnx` (+ `.json`) | Piper voice **alan** (British male), 22.05 kHz | Model MIT; personal use under PLAN A10 |
+| `kokoro-v1.0.int8.onnx`, `voices-v1.0.bin`, `jarvis-prime.npy` | Kokoro **jarvis-prime** (broduer/Jarvis), 24 kHz | Apache-2.0; British-butler style vector — **not** a Paul Bettany / Marvel clone |
+
+Switch voices at runtime in **Settings → Spoken voice (TTS)** (`lessac` / `alan` / `jarvis-prime`), or start with `--tts-voice jarvis-prime`. Celebrity / film voice clones are not supported: ATLAS only loads the pinned voices above.
 
 ## Run it
 
@@ -43,11 +48,13 @@ With the model on this Mac (LM Studio, Gemma 4 E4B loaded, server on `127.0.0.1:
 ~/.lmstudio/bin/lms server start
 ~/.lmstudio/bin/lms load google/gemma-4-e4b --context-length 16384 -y
 cd backend
-.venv/bin/python -m atlas.ui_server.dev --voice \
-  --backend lmstudio --base-url http://127.0.0.1:1234 --model google/gemma-4-e4b --reasoning-effort none --no-hostd
+# Kokoro British butler: --tts-voice jarvis-prime  |  Piper GB: alan  |  default US: lessac
+.venv/bin/python -m atlas.ui_server.dev --voice --tts-voice jarvis-prime \
+  --backend lmstudio --base-url http://127.0.0.1:1234 \
+  --model google/gemma-4-e4b --reasoning-effort none --no-hostd
 ```
 
-`--voice` works with the scripted model too (`python -m atlas.ui_server.dev --voice`). The startup lines end with `Voice: on.` If you see `Voice: off (...)`, the line says what is missing.
+`--voice` works with the scripted model too (`python -m atlas.ui_server.dev --voice`). The startup lines end with `Voice: on (TTS …).` If you see `Voice: off (...)`, the line says what is missing.
 
 Open https://localhost:8443 and pair as in [ui-dev.md](ui-dev.md). Then:
 

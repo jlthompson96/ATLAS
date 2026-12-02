@@ -140,11 +140,48 @@ def test_verify_refuses_a_swapped_file(tmp_path: Path) -> None:
         models.verify(tmp_path, (m,))
 
 
-def test_pinned_models_are_onnx_or_json_from_fixed_revisions() -> None:
+def test_pinned_models_are_safe_formats_from_fixed_revisions() -> None:
     for m in models.ALL_MODELS:
-        assert m.name.endswith((".onnx", ".json")), m.name  # CLAUDE.md: never pickle
+        # ONNX / Piper JSON / Kokoro voices.bin / style .npy (loaded allow_pickle=False)
+        assert m.name.endswith((".onnx", ".json", ".bin", ".npy")), m.name
         assert m.url.startswith("https://huggingface.co/") and "/resolve/main/" not in m.url
         assert len(m.sha256) == 64
+
+
+def test_tts_voice_alan_is_british_male_piper() -> None:
+    voice = models.resolve_voice("alan")
+    assert voice.onnx_name == "en_GB-alan-medium.onnx"
+    assert voice.backend == "piper"
+    assert voice.files[0].sha256.startswith("0a309668")
+    needed = {m.name for m in models.files_for_voice("alan")}
+    assert "en_GB-alan-medium.onnx" in needed
+    assert "moonshine-base-encoder.onnx" in needed
+    assert "en_US-lessac-medium.onnx" not in needed
+    with pytest.raises(models.ModelError, match="unknown TTS voice"):
+        models.resolve_voice("jarvis")
+
+
+def test_tts_voice_jarvis_prime_is_kokoro() -> None:
+    voice = models.resolve_voice("jarvis-prime")
+    assert voice.backend == "kokoro"
+    assert voice.model_name == "kokoro-v1.0.int8.onnx"
+    assert voice.voices_bin == "voices-v1.0.bin"
+    assert voice.style_npy == "jarvis-prime.npy"
+    needed = {m.name for m in models.files_for_voice("jarvis-prime")}
+    assert "kokoro-v1.0.int8.onnx" in needed
+    assert "jarvis-prime.npy" in needed
+    assert "moonshine-base-encoder.onnx" in needed
+    assert "en_US-lessac-medium.onnx" not in needed
+
+
+def test_tts_voice_jarvis_deep_and_stock_kokoro() -> None:
+    deep = models.resolve_voice("jarvis-deep")
+    assert deep.backend == "kokoro" and deep.style_npy == "jarvis-deep.npy"
+    assert "jarvis-deep.npy" in {m.name for m in models.files_for_voice("jarvis-deep")}
+    lewis = models.resolve_voice("bm_lewis")
+    assert lewis.backend == "kokoro" and lewis.kokoro_voice == "bm_lewis" and not lewis.style_npy
+    needed = {m.name for m in models.files_for_voice("bm_lewis")}
+    assert "voices-v1.0.bin" in needed and "jarvis-prime.npy" not in needed
 
 
 # --- server and client ------------------------------------------------------------------------------------
