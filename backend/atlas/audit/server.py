@@ -185,6 +185,10 @@ class AuditServer:
             log.warning("refused a connection with unknown peer identity")
             writer.write(_reply(ok=False, code="PEER_REJECTED"))
             await writer.drain()
+            # The reply is already written. Keep the socket open until the request line arrives so
+            # the client's send does not race this close (BrokenPipeError, and the reply unread).
+            with contextlib.suppress(TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+                await asyncio.wait_for(reader.readuntil(b"\n"), 1)
             return
         if self._connections >= self._max_connections or self._actor_connections.get(actor, 0) >= self._max_per_actor:
             writer.write(_reply(ok=False, code="BUSY"))

@@ -1,7 +1,7 @@
 """Off-hours scheduled research worker (PLAN.md §5.5).
 
 * Installs schedules only after HUD approval of ``research.schedule``.
-* Inside ``research.window`` (default 01:00–06:00 local): wake with ``SCHEDULED_RESEARCH`` if needed,
+* Inside ``research.window`` (default 01:00-06:00 local): wake with ``SCHEDULED_RESEARCH`` if needed,
   run due schedules serially as ``unattended`` ResearchQueue tasks, then ``QUEUE_DRAINED`` sleep.
 * Wake failures: retry at +10 and +20 minutes; after three failures → critical local alert + digest
   entry (never email/Discord — those are writes).
@@ -142,7 +142,9 @@ class OvernightResearchWorker:
         try:
             for sched in due:
                 if not in_research_window(self._clock.now(), self._window):
-                    self._store.log_night(night, "paused_window_end", {"schedule_id": sched.schedule_id}, self._clock.wall_ms())
+                    self._store.log_night(
+                        night, "paused_window_end", {"schedule_id": sched.schedule_id}, self._clock.wall_ms()
+                    )
                     break
                 await self._run_one(sched, night)
             await self._after_drain(night)
@@ -167,7 +169,6 @@ class OvernightResearchWorker:
                     return False
                 await self._record_wake_failure(night, result.reason.value)
                 continue
-            assert isinstance(result, WakeAttempt)
             if await self._wait_for_up(result):
                 self._wake_failures = 0
                 return True
@@ -175,19 +176,23 @@ class OvernightResearchWorker:
         return False
 
     async def _wait_for_up(self, attempt: WakeAttempt) -> bool:
-        assert self._power is not None
+        power = self._power
+        if power is None:
+            return False
         # Poll until UP or the unattended deadline (120 s wall; tests inject fast sleep).
+        # complete_wake lives on the concrete controller, not the PowerController contract.
+        finish = getattr(power, "complete_wake", None)
         polls = max(1, int(attempt.deadline_monotonic - attempt.started_at_monotonic))
         for _ in range(polls):
-            if await self._power.state() is PowerState.UP:
-                if hasattr(self._power, "complete_wake"):
-                    await self._power.complete_wake(attempt, ok=True, stage="model")  # type: ignore[attr-defined]
+            if await power.state() is PowerState.UP:
+                if finish is not None:
+                    await finish(attempt, ok=True, stage="model")
                 return True
             if not in_research_window(self._clock.now(), self._window):
                 break
             await self._clock.sleep(1.0)
-        if hasattr(self._power, "complete_wake"):
-            await self._power.complete_wake(attempt, ok=False, stage="link", code="WAKE_FAILED")  # type: ignore[attr-defined]
+        if finish is not None:
+            await finish(attempt, ok=False, stage="link", code="WAKE_FAILED")
         return False
 
     async def _record_wake_failure(self, night: str, code: str) -> None:
@@ -198,7 +203,7 @@ class OvernightResearchWorker:
             log.warning("overnight wake failed (%s); retry in %d min", code, offset_min)
             await self._clock.sleep(offset_min * 60)
             return
-        title = f"Overnight research did not run: host failed to wake 3× ({code})"
+        title = f"Overnight research did not run: host failed to wake 3 times ({code})"
         self._store.add_digest(night, DigestItem(kind="wake_failure", title=title, level="critical"))
         await self._publish_digest(night)
         if self._emit_alert is not None:
@@ -235,7 +240,10 @@ class OvernightResearchWorker:
             ),
         )
         self._store.log_night(
-            night, "run_done", {"schedule_id": sched.schedule_id, "status": status, "task_id": task.task_id}, self._clock.wall_ms()
+            night,
+            "run_done",
+            {"schedule_id": sched.schedule_id, "status": status, "task_id": task.task_id},
+            self._clock.wall_ms(),
         )
         await self._publish_digest(night)
 
@@ -248,7 +256,10 @@ class OvernightResearchWorker:
         self._store.log_night(
             night,
             "sleep_result",
-            {"accepted": type(answer).__name__, "detail": getattr(answer, "reasons", getattr(answer, "sleep_state", None))},
+            {
+                "accepted": type(answer).__name__,
+                "detail": getattr(answer, "reasons", getattr(answer, "sleep_state", None)),
+            },
             self._clock.wall_ms(),
         )
 

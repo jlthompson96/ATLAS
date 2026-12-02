@@ -60,6 +60,7 @@ class PendingApprovalNotifier:
         self._store = store
         self._posted: set[str] = set()
         self._lock = asyncio.Lock()
+        self._inflight: set[asyncio.Task[None]] = set()
 
     def subscriber(self) -> Any:
         def deliver(type_: str, payload: Mapping[str, Any]) -> None:
@@ -69,7 +70,9 @@ class PendingApprovalNotifier:
                 loop = asyncio.get_running_loop()
             except RuntimeError:
                 return
-            loop.create_task(self._notify(dict(payload)))
+            task = loop.create_task(self._notify(dict(payload)))
+            self._inflight.add(task)
+            task.add_done_callback(self._inflight.discard)
 
         return deliver
 

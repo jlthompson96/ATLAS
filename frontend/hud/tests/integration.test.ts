@@ -104,8 +104,14 @@ run('interactive flows against the mock', () => {
     const mock = await startMock(['--scenario', 'conversation', '--speed', '4']);
     const rig = await connect(mock);
     await until(() => rig.client.clock.ready, 'a clock.pong');
-    expect(Math.abs(rig.client.clock.offsetMs)).toBeLessThan(50); // same machine
-    expect(rig.client.clock.rttMs).toBeLessThan(100);
+    const rtt = rig.client.clock.rttMs;
+    if (rtt === null) throw new Error('clock sample missing');
+    // Same machine, so the true offset is ~0. The estimate is only accurate to half the
+    // round trip (Cristian's algorithm): the mock stamps server_t when it handles the ping,
+    // and that first ping often lands while a scenario is replaying, so one side of the RTT
+    // is event-loop queueing. A fixed 50 ms check fails on that sample even when the math is
+    // right. Min-RTT selection is covered in clock.test.ts.
+    expect(Math.abs(rig.client.clock.offsetMs)).toBeLessThanOrEqual(rtt / 2 + 5);
     await until(() => rig.store.orb.state === 'speaking', 'speaking');
     expect(rig.store.audio.tts.size).toBeGreaterThan(0);
     await until(() => rig.store.orb.state === 'idle', 'idle again', 20_000);

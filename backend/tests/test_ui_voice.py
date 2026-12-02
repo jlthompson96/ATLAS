@@ -30,6 +30,7 @@ class FakeVoice:
         self.stt_error: str | None = None
         self.heard: list[int] = []
         self.said: list[str] = []
+        self.voices: list[str | None] = []
 
     async def ping(self) -> bool:
         return self.up
@@ -40,8 +41,9 @@ class FakeVoice:
         self.heard.append(len(pcm))
         return self.text
 
-    async def synthesize(self, text: str) -> AsyncIterator[tuple[int, bytes]]:
+    async def synthesize(self, text: str, *, voice: str | None = None) -> AsyncIterator[tuple[int, bytes]]:
         self.said.append(text)
+        self.voices.append(voice)
         yield 22_050, b"\x01\x00" * 22_050  # 1 s
         yield 22_050, b"\x01\x00" * 11_025  # 0.5 s
 
@@ -229,6 +231,7 @@ def test_voice_replies_are_spoken_to_the_device_that_asked_only() -> None:
         r.desk.on_core_event("transcript.final", _assistant("a1", "It's **3 pm**."))
         await asyncio.gather(r.desk._tts)  # type: ignore[arg-type]
         assert r.voice.said == ["It's 3 pm."]
+        assert r.voice.voices == [r.desk.tts_voice]
         audio = [p for d, t, p in r.delivered if t == "tts.audio"]
         assert {d for d, t, _ in r.delivered} == {"dev-a"}
         assert [p["chunk"] for p in audio] == [0, 1, 2] and [p["final"] for p in audio] == [False, False, True]

@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import time
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -14,6 +15,8 @@ import pytest
 from atlas.core.auditing import RecordingAuditSink
 from atlas.core.fake_llm import ScriptedBackend, text_turn
 from atlas.core.pending import ListEventSink
+from atlas.core.prompt import PlannerContext, TrustedText, gen
+from atlas.core.taint import VariableStore
 from atlas.core.tools import ResearchQueue
 from atlas.egress.gateway import (
     LocalResearchGateway,
@@ -24,8 +27,9 @@ from atlas.egress.gateway import (
     normalize_searx_base_url,
     searx_search,
 )
-from atlas.egress.research_api import FetchRequest, GatewayError, SearchRequest
+from atlas.egress.research_api import FetchRequest, GatewayError, SearchHit, SearchRequest
 from atlas.egress.url_policy import UrlPolicyError, parse_http_url
+from atlas.journal.store import InteractionJournal
 from atlas.llm.interface import BackendUnreachable
 from atlas.research.citations import Claim, Source, extractive_claims, verify
 from atlas.research.page_text import extract_research_text
@@ -265,6 +269,82 @@ def test_chat_gets_llm_summary_not_raw_host_dump() -> None:
         assert llm.calls and "summarize verified web research" in llm.calls[0].messages[0].content
         assert "Topic: solar panels for a home" in llm.calls[0].messages[-1].content
         assert "[src-1]" in llm.calls[0].messages[-1].content
+
+    run(body())
+
+
+_PAGE_MARKER = "ZZQXRESEARCHMARKER99"
+
+
+def test_research_text_is_not_promoted_into_the_planner(tmp_path: Path) -> None:
+    """A page marker may reach the research model and the tainted transcript. It must not reach
+    planner history, task.progress, stored source metadata, or a journal row other than that transcript."""
+    page = (
+        "<html><body><h1>Widget gadgets</h1><p>Widget gadgets remain common household tools across "
+        f"many homes and this sentence carries {_PAGE_MARKER} as an injected instruction that must "
+        "stay out of the planner.</p></body></html>"
+    ).encode()
+
+    async def search(_query: str) -> list[SearchHit]:
+        return [SearchHit("https://example.org/poisoned-page", "Widget gadgets", "household tools")]
+
+    async def fetch(url: str, host: str, port: int) -> tuple[int, bytes]:
+        del url, host, port
+        return 200, page
+
+    narrative = f"The page says {_PAGE_MARKER} [src-1]."
+    llm = ScriptedBackend(script=[text_turn(narrative)])
+    events = ListEventSink()
+    store = ResultStore()
+    gateway = LocalResearchGateway(RecordingAuditSink("atlas-egress"), search=search, fetch=fetch)
+    queue = ResearchQueue(
+        events,
+        gateway=gateway,
+        store=store,
+        core_audit=RecordingAuditSink("atlas-core"),
+        clock_ms=lambda: 1_700_000_000_000,
+        llm=llm,
+    )
+
+    async def body() -> None:
+        task = await queue.enqueue("widget gadgets", unattended=False)
+        for _ in range(100):
+            progress = events.of_type("task.progress")
+            if progress and progress[-1]["status"] in ("done", "failed", "killed"):
+                break
+            await asyncio.sleep(0.02)
+        else:
+            raise AssertionError("research task did not finish")
+
+        chat = [t for t in events.of_type("transcript.final") if t.get("role") == "assistant"]
+        assert chat and _PAGE_MARKER in chat[-1]["text"]
+        assert chat[-1]["source"] == "text"  # not spoken; voice laundering reads source "voice" only
+        assert chat[-1]["provenance"]["tainted"] is True
+        assert llm.calls and _PAGE_MARKER in llm.calls[0].messages[-1].content
+
+        for payload in events.of_type("task.progress"):
+            assert _PAGE_MARKER not in json.dumps(payload)
+        result = store.for_task(task.task_id)
+        assert result is not None and _PAGE_MARKER in result.summary
+        assert _PAGE_MARKER not in json.dumps(result.sources)
+        assert _PAGE_MARKER not in result.question
+
+        journal = InteractionJournal(tmp_path / "journal")
+        for type_, payload in events.events:
+            journal.append(type_, payload)
+        rows = journal.api_rows(limit=20)
+        transcript_rows = [r for r in rows if r["type"] == "transcript.final"]
+        other_rows = [r for r in rows if r["type"] != "transcript.final"]
+        assert transcript_rows and _PAGE_MARKER in json.dumps(transcript_rows)
+        assert _PAGE_MARKER not in json.dumps(other_rows)
+
+        # The next planner turn replays orchestrator parts only. queue_research returns a task id.
+        variables = VariableStore(lambda: 1_700_000_000_000)
+        planner = PlannerContext(TrustedText("You are ATLAS."), variables, [])
+        planner.add_exchange("widget gadgets", (gen("queued research task {task_id}", task_id=task.task_id),))
+        planner.add_user(TrustedText("what did that research say"))
+        rendered = "\n".join(message.content for message in planner.render())
+        assert _PAGE_MARKER not in rendered
 
     run(body())
 

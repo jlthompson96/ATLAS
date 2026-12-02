@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { SvelteURLSearchParams } from 'svelte/reactivity';
   import { useHud } from '../ctx';
   import { groupJournalEntries, type JournalRow } from './activityGroups';
 
@@ -71,7 +72,7 @@
     loading = true;
     error = null;
     try {
-      const qs = new URLSearchParams({ limit: '150' });
+      const qs = new SvelteURLSearchParams({ limit: '150' });
       if (filter !== 'all') qs.set('type', filter);
       const res = await fetch(`/api/journal?${qs}`, { credentials: 'same-origin' });
       if (!res.ok) {
@@ -104,7 +105,7 @@
 {:else}
   <div class="toolbar">
     <div class="filters" role="tablist" aria-label="Journal filters">
-      {#each FILTERS as f}
+      {#each FILTERS as f (f.id)}
         <button
           type="button"
           class="chip"
@@ -130,7 +131,7 @@
     <p class="hint">No journal entries yet. Chat, research, and approvals will show up here.</p>
   {:else}
     <ul class="log" aria-label="Journal turns">
-      {#each groups as group}
+      {#each groups as group (group.id)}
         <li class="group" class:turn={group.kind === 'turn'} class:single={group.kind === 'single'}>
           <div class="group-head">
             <span class="when mono">{fmtTime(group.ts)}</span>
@@ -143,7 +144,7 @@
             {/if}
           </div>
           <ul class="lines">
-            {#each group.rows as row, i}
+            {#each group.rows as row, i (`${group.id}:${i}`)}
               {@const key = `${group.id}:${i}`}
               <li class="line">
                 <button

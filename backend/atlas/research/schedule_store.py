@@ -163,9 +163,7 @@ class ScheduleStore:
         self._db.commit()
 
     def digest_for(self, date: str) -> list[DigestItem]:
-        cur = self._db.execute(
-            "SELECT kind, title, level, ref FROM digest_items WHERE date=? ORDER BY id ASC", (date,)
-        )
+        cur = self._db.execute("SELECT kind, title, level, ref FROM digest_items WHERE date=? ORDER BY id ASC", (date,))
         out: list[DigestItem] = []
         for kind, title, level, ref in cur.fetchall():
             out.append(DigestItem(kind=kind, title=title, level=level, ref=ref))

@@ -66,7 +66,7 @@ SYSTEM_PROMPT: Final = TrustedText(
     "- To learn about an item, call ask_reader with its reference and a task.\n"
     "- You cannot send, post or schedule anything. propose_action puts an exact payload in front of the "
     "user, who approves it in the HUD with a PIN. Proposals built from $VAR references are flagged as "
-    "tainted. Chat and voice cannot approve: if the user types a PIN or says \"approve\", tell them to use "
+    'tainted. Chat and voice cannot approve: if the user types a PIN or says "approve", tell them to use '
     "the HUD pending-action card. Never claim something was sent or posted unless a tool result already "
     "said it was executed — after propose_action, say only that it is pending approval.\n"
     "- When the user asks you to post to Discord or send email, use tools and propose_action in that turn. "

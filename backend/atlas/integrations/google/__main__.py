@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import platform
 import secrets
 import sys
 import time
@@ -178,19 +179,22 @@ def revoke(store: SecretStore) -> int:
     return 0
 
 
+def _running_on_macos() -> bool:
+    """See ``atlas.core.macmetrics``: ``sys.platform`` is a mypy constant, so don't branch on it inline."""
+    return platform.system() == "Darwin"
+
+
 def main(argv: list[str] | None = None, store: SecretStore | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m atlas.integrations.google")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("setup").add_argument("client_json", type=Path)
     sub.add_parser("authorize").add_argument("--no-browser", action="store_true", help="print the address instead")
-    sub.add_parser("authorize-send").add_argument(
-        "--no-browser", action="store_true", help="print the address instead"
-    )
+    sub.add_parser("authorize-send").add_argument("--no-browser", action="store_true", help="print the address instead")
     sub.add_parser("status")
     sub.add_parser("revoke")
     args = ap.parse_args(argv)
     if store is None:
-        if sys.platform != "darwin":
+        if not _running_on_macos():
             raise SystemExit(
                 "This command keeps secrets in the macOS Keychain; on the Pi they come from systemd-creds."
             )

@@ -6,6 +6,11 @@ interstitial (or similar) never becomes a source or citation snippet.
 When the optional ``research`` extra is installed, HTML is extracted with **trafilatura**
 (main content only: nav/footer/chrome dropped). Without it, or if trafilatura finds nothing,
 we fall back to ``atlas.core.sanitize`` visible text. Plain text never goes through trafilatura.
+
+This module is the one caller of ``sanitize`` outside the quarantined reader (ADR 0001, research
+exception). Citation checks need the verbatim visible text; the reader returns a paraphrase and
+must not hand that text out as a plain ``str``. The stored text stays in the research result and
+the tainted transcript. It is not planner input: do not wrap it in ``TrustedText``.
 """
 
 from __future__ import annotations

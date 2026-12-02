@@ -198,9 +198,7 @@ def main(argv: list[str] | None = None) -> int:
             parts = [_silence(SAMPLE_RATE, LEAD_IN_MS)]
             rate = SAMPLE_RATE
             for segment, speed, gap_ms in _plan(text, DEFAULT_SPEED):
-                samples, rate = kokoro.create(
-                    segment, voice=selected, speed=speed, lang=DEFAULT_LANG
-                )
+                samples, rate = kokoro.create(segment, voice=selected, speed=speed, lang=DEFAULT_LANG)
                 rate = int(rate)
                 audio = _fade(_trim(samples, rate), rate)
                 parts.append(audio)
@@ -208,9 +206,7 @@ def main(argv: list[str] | None = None) -> int:
                     parts.append(_silence(rate, gap_ms))
             present = [p for p in parts if getattr(p, "size", 0)]
             joined = (
-                np.concatenate(present).astype(np.float32, copy=False)
-                if present
-                else np.zeros(0, dtype=np.float32)
+                np.concatenate(present).astype(np.float32, copy=False) if present else np.zeros(0, dtype=np.float32)
             )
             _out({"sample_rate": rate, "pcm": b64encode(_pcm16(joined))})
             _out({"done": True})

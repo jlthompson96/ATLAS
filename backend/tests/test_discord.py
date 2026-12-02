@@ -404,9 +404,7 @@ def test_create_message_posts_json_and_rejects_bad_ids(monkeypatch: pytest.Monke
 def test_parse_poster_and_format_pending_notice() -> None:
     assert parse_poster(None) is None
     assert parse_poster({"token": "short", "notify_channel_id": CHANNEL, "notify_label": "#x"}) is None
-    cfg = parse_poster(
-        {"token": FAKE_POSTER, "notify_channel_id": CHANNEL, "notify_label": "approvals"}
-    )
+    cfg = parse_poster({"token": FAKE_POSTER, "notify_channel_id": CHANNEL, "notify_label": "approvals"})
     assert cfg == (FAKE_POSTER, CHANNEL, "#approvals")
     text = format_pending_notice(
         {
@@ -457,9 +455,7 @@ def test_pending_approval_notifier_posts_once(monkeypatch: pytest.MonkeyPatch) -
     assert FAKE_POSTER.encode() not in (posts[0][1] or b"")
 
 
-def test_cli_setup_poster(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_cli_setup_poster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     store = MemoryStore()
     path = tmp_path / "poster-token.txt"
     path.write_text(FAKE_POSTER)

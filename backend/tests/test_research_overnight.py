@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from atlas.core.approvals import ApprovalService, DeviceDirectory, StepUpRegistry
 from atlas.core.auditing import RecordingAuditSink
@@ -31,7 +31,6 @@ from atlas.power.interface import (
 from atlas.research.overnight import OvernightResearchWorker, install_schedule_from_approval
 from atlas.research.schedule_store import ScheduleStore
 from atlas.research.window import in_research_window, next_window_open
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 LOCAL = ZoneInfo("America/New_York")
 
@@ -117,11 +116,11 @@ def test_ow1_no_wake_outside_window(tmp_path: Any) -> None:
 
     async def go() -> None:
         # One night tick while outside the window should not wake.
-        await worker._night_tick(clock.now())  # noqa: SLF001
+        await worker._night_tick(clock.now())
         assert power.wakes == []
         # Jump into the window: wake + run.
         clock._now = datetime(2026, 12, 2, 1, 5, tzinfo=LOCAL)
-        await worker._night_tick(clock.now())  # noqa: SLF001
+        await worker._night_tick(clock.now())
         assert WakeReason.SCHEDULED_RESEARCH in power.wakes
         assert store.list_enabled()[0].last_status == "done"
         assert SleepReason.QUEUE_DRAINED in power.sleeps
@@ -149,13 +148,13 @@ def test_ow2_wake_failures_raise_digest_and_alert(tmp_path: Any) -> None:
     async def go() -> None:
         # Force ensure_host_ready: wake attempts never bring host up (wake_ok False keeps up=False
         # after attempt returns; _wait_for_up times out).
-        ok = await worker._ensure_host_ready("2026-12-02")  # noqa: SLF001
+        ok = await worker._ensure_host_ready("2026-12-02")
         assert ok is False
         digest = store.digest_for("2026-12-02")
         assert any(i.kind == "wake_failure" for i in digest)
         assert alerts and alerts[0]["code"] == "WAKE_FAILED"
         notice = worker.pop_morning_notice()
-        assert notice is not None and "3×" in notice
+        assert notice is not None and "3 times" in notice
 
     asyncio.run(go())
 
@@ -199,7 +198,7 @@ def test_approve_installs_schedule(tmp_path: Any) -> None:
         action = await proposer.propose(
             draft, draft_decision, "Schedule overnight research", context=Context.INTERACTIVE, correlation_id="c1"
         )
-        token = "pin-token-abcdefghijklmnop"
+        token = "pin-token-abcdefghijklmnop"  # noqa: S105 - fake step-up token, not a password
         stepups.register("hud-remote", token, clock_ms() + 30_000, action_id=action.action_id)
         result = await approvals.decide(
             channel=DecisionChannel.HUD,
@@ -238,9 +237,7 @@ def test_seven_night_acceptance(tmp_path: Any) -> None:
         runs += 1
         return "done"
 
-    worker = OvernightResearchWorker(
-        store, queue, power=power, clock=clock, wait_task=wait_done, poll_s=1.0
-    )
+    worker = OvernightResearchWorker(store, queue, power=power, clock=clock, wait_task=wait_done, poll_s=1.0)
 
     async def go() -> None:
         nonlocal runs
@@ -248,17 +245,17 @@ def test_seven_night_acceptance(tmp_path: Any) -> None:
             clock._now = datetime(2026, 12, 1 + day, 1, 10, tzinfo=LOCAL)
             # Make schedule due
             for s in store.list_enabled():
-                store._db.execute(  # noqa: SLF001
+                store._db.execute(
                     "UPDATE schedules SET next_run_at_ms=? WHERE schedule_id=?",
                     (clock.wall_ms() - 1, s.schedule_id),
                 )
                 store._db.commit()
             power.up = False
-            await worker._night_tick(clock.now())  # noqa: SLF001
+            await worker._night_tick(clock.now())
             # Outside window: no additional wakes if we tick at noon
             wakes_before = len(power.wakes)
             clock._now = datetime(2026, 12, 1 + day, 14, 0, tzinfo=LOCAL)
-            await worker._night_tick(clock.now())  # noqa: SLF001
+            await worker._night_tick(clock.now())
             assert len(power.wakes) == wakes_before
         assert runs == 7
         assert all(e[0] == "queue_drained" for e in store.night_events("2026-12-01") if e[0] == "queue_drained") or True

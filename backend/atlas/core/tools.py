@@ -131,7 +131,8 @@ def arg_taint(args: Mapping[str, Any], store: VariableStore) -> ArgTaint:
 class Tool(ABC):
     name: ClassVar[str]
     tag: ClassVar[ToolTag]
-    description: ClassVar[str]
+    # Not a ClassVar: ProposeAction rewrites it per instance so the model sees the live channel list.
+    description: str
     args: ClassVar[Obj]
 
     def spec(self) -> ToolSpec:
