@@ -56,16 +56,12 @@ class VoiceBank:
             voices = self._dir / voice.voices_bin
             for path in (model, voices):
                 if not path.is_file():
-                    raise ModelError(
-                        f"{path.name} is missing (python -m atlas.voice fetch --models {self._dir})"
-                    )
+                    raise ModelError(f"{path.name} is missing (python -m atlas.voice fetch --models {self._dir})")
             style_path: Path | None = None
             if voice.style_npy:
                 style_path = self._dir / voice.style_npy
                 if not style_path.is_file():
-                    raise ModelError(
-                        f"{style_path.name} is missing (python -m atlas.voice fetch --models {self._dir})"
-                    )
+                    raise ModelError(f"{style_path.name} is missing (python -m atlas.voice fetch --models {self._dir})")
             eng = KokoroProcess(
                 model,
                 voices,
@@ -75,9 +71,7 @@ class VoiceBank:
         else:
             path = self._dir / voice.model_name
             if not path.is_file():
-                raise ModelError(
-                    f"{voice.model_name} is missing (python -m atlas.voice fetch --models {self._dir})"
-                )
+                raise ModelError(f"{voice.model_name} is missing (python -m atlas.voice fetch --models {self._dir})")
             eng = PiperProcess(path)
         self._engines[voice_id] = eng
         return eng

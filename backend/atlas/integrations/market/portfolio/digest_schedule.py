@@ -130,7 +130,7 @@ async def propose_portfolio_digest(
         decision = Decision(
             decision.verdict,
             decision.reasons,
-            decision.warnings + (ProposalWarning.UNATTENDED_ORIGIN,),
+            (*decision.warnings, ProposalWarning.UNATTENDED_ORIGIN),
             decision.provenance,
         )
     summary = f"Weekday portfolio digest → Discord {_label(channel_id, channel_labels)}"

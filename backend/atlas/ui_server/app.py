@@ -273,7 +273,8 @@ class UiServer:
         if self.voice is None:
             return _text(HTTPStatus.NOT_FOUND, "Voice not available")
         qs = parse_qs(urlsplit(request.path).query)
-        set_to = (qs.get("set") or [None])[0]
+        raw_set = qs.get("set")
+        set_to = raw_set[0] if raw_set else None
         if set_to is not None:
             try:
                 self.voice.set_tts_voice(set_to)

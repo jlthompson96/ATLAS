@@ -1276,7 +1276,7 @@ The host sleeps **only if all of the following hold:**
   - If the window ends mid-task, checkpoint, pause, and resume in the next window or the next natural wake.
 - **Wake failure:**
   - Retry at +10 min and +20 min.
-  - After 3 failures, raise an `alert` (critical), add a **morning digest** entry ("Overnight research did not run: host failed to wake 3×; last stage reached: link"), and play a spoken notice at the first interaction after 06:00.
+  - After 3 failures, raise an `alert` (critical), add a **morning digest** entry ("Overnight research did not run: host failed to wake 3 times; last stage reached: link"), and play a spoken notice at the first interaction after 06:00.
   - **Alerts are local only.** No email or Discord, because those would be write actions.
 - **Unattended = read-only, structurally:**
   - The worker runs with the `unattended` registry, which contains **no write tools**.

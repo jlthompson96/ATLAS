@@ -181,9 +181,7 @@ def _looks_like_seo_title(sentence: str) -> bool:
     if "|" in s and len(s.split()) <= 14:
         return True
     letters = [c for c in s if c.isalpha()]
-    return bool(
-        letters and sum(1 for c in letters if c.isupper()) / len(letters) > 0.7 and len(s.split()) <= 10
-    )
+    return bool(letters and sum(1 for c in letters if c.isupper()) / len(letters) > 0.7 and len(s.split()) <= 10)
 
 
 def _first_substantive_sentence(text: str) -> str:

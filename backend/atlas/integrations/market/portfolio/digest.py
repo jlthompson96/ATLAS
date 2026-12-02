@@ -47,8 +47,10 @@ def format_portfolio_digest(
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=EASTERN)
     local = moment.astimezone(EASTERN)
-    summary = figures.get("summary") if isinstance(figures.get("summary"), dict) else {}
-    holdings = figures.get("holdings") if isinstance(figures.get("holdings"), list) else []
+    raw_summary = figures.get("summary")
+    summary: dict[str, Any] = raw_summary if isinstance(raw_summary, dict) else {}
+    raw_holdings = figures.get("holdings")
+    holdings: list[Any] = raw_holdings if isinstance(raw_holdings, list) else []
     lines = [
         f"**Portfolio digest — {local.strftime('%A %Y-%m-%d')} ET**",
         f"Today: {_pct(summary.get('day_change_pct'))}%",

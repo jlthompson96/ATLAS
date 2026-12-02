@@ -1,4 +1,4 @@
-"""Off-hours research window helpers (PLAN.md §5.5; default 01:00–06:00 local)."""
+"""Off-hours research window helpers (PLAN.md §5.5; default 01:00-06:00 local)."""
 
 from __future__ import annotations
 

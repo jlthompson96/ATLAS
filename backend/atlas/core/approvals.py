@@ -163,6 +163,10 @@ class ApprovalService:
         # Phase 5: approved research.schedule is installed by atlas-core (not atlas-executor).
         self._apply_schedule = apply_schedule
 
+    def set_schedule_applier(self, apply_schedule: Callable[[str, str], None]) -> None:
+        """Install approved ``research.schedule`` payloads (Mac dev server, after the worker exists)."""
+        self._apply_schedule = apply_schedule
+
     async def expire_due(self) -> list[str]:
         now = self._clock()
         expired = []

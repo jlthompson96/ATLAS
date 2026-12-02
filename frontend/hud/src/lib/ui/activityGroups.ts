@@ -13,7 +13,8 @@ export type JournalGroup = {
   kind: 'turn' | 'single';
   /** User prompt for turns; otherwise the lone entry summary. */
   title: string;
-  rows: JournalRow[];
+  /** At least one row. A non-empty tuple so `rows[0]` is defined under noUncheckedIndexedAccess. */
+  rows: [JournalRow, ...JournalRow[]];
 };
 
 function roleOf(row: JournalRow): string {

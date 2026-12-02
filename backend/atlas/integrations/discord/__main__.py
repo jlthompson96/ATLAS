@@ -13,6 +13,7 @@ file (never argv); delete the file after setup.
 from __future__ import annotations
 
 import argparse
+import platform
 import sys
 from pathlib import Path
 
@@ -218,7 +219,8 @@ def main(argv: list[str] | None = None, store: SecretStore | None = None) -> int
     sub.add_parser("revoke")
     args = ap.parse_args(argv)
     if store is None:
-        if sys.platform != "darwin":
+        # platform.system(), not sys.platform: mypy treats sys.platform as a constant.
+        if platform.system() != "Darwin":
             raise SystemExit(
                 "This command keeps secrets in the macOS Keychain; on the Pi they come from systemd-creds."
             )

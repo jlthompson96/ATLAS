@@ -6,10 +6,8 @@ import asyncio
 from datetime import datetime
 from typing import Any
 
-import pytest
-
+from atlas.core.auditing import RecordingAuditSink
 from atlas.core.pending import ActionProposer, ListEventSink, PendingActionStore
-from atlas.core.taint import EMPTY_PROVENANCE
 from atlas.integrations.market.portfolio.digest import (
     BLANKET_PROMPT,
     EASTERN,
@@ -18,7 +16,6 @@ from atlas.integrations.market.portfolio.digest import (
 )
 from atlas.integrations.market.portfolio.digest_schedule import propose_portfolio_digest
 from atlas.policy.engine import Allowlists
-from atlas.core.auditing import RecordingAuditSink
 from atlas.policy.types import ProposalWarning
 
 

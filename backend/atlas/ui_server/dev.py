@@ -41,6 +41,7 @@ import ipaddress
 import json
 import logging
 import os
+import platform
 import re
 import shutil
 import signal
@@ -512,7 +513,9 @@ def mac_host_status(
     hub: EventHub, link: Link, stop: asyncio.Event, voice_sock: Path | None = None
 ) -> asyncio.Task[None] | None:
     """``host.status`` with this Mac's own figures in the ``pi`` fields (owner's decision 2026-11-28), or None."""
-    if sys.platform != "darwin":
+    # platform.system(), not sys.platform: mypy treats sys.platform as a constant and would
+    # mark the Mac metrics path unreachable when this file is checked on Linux.
+    if platform.system() != "Darwin":
         return None
     try:
         metrics = MacMetrics()
@@ -591,7 +594,8 @@ async def run(args: argparse.Namespace) -> int:
     hub.subscribe(journal.subscriber())
     discord_notify_note = ""
     if args.discord_notify:
-        from atlas.integrations.discord.keychain import POSTER_ITEM, KeychainStore as DiscordKeychain
+        from atlas.integrations.discord.keychain import POSTER_ITEM
+        from atlas.integrations.discord.keychain import KeychainStore as DiscordKeychain
         from atlas.integrations.discord.notify import PendingApprovalNotifier, parse_poster
 
         poster_store = DiscordKeychain()
@@ -602,8 +606,7 @@ async def run(args: argparse.Namespace) -> int:
             )
         hub.subscribe(PendingApprovalNotifier(poster_store).subscriber())
         discord_notify_note = (
-            "Discord notify: pending-approval notices via poster bot "
-            "(`python -m atlas.integrations.discord status`)."
+            "Discord notify: pending-approval notices via poster bot (`python -m atlas.integrations.discord status`)."
         )
     purged = journal.purge_expired()
     journal_note = f"Journal: {journal.path}" + (f" (purged {purged} old line(s))" if purged else "")
@@ -644,15 +647,13 @@ async def run(args: argparse.Namespace) -> int:
         from atlas.research.schedule_store import ScheduleStore
 
         schedule_store = ScheduleStore(directory / "research-schedules.sqlite3")
+        bound_store = schedule_store
 
         def apply_schedule(payload_canonical: str, action_id: str) -> None:
-            assert schedule_store is not None
-            install_schedule_from_approval(
-                schedule_store, payload_canonical, action_id=action_id, now_ms=now_ms()
-            )
+            install_schedule_from_approval(bound_store, payload_canonical, action_id=action_id, now_ms=now_ms())
 
         overnight_note = (
-            "Overnight research: 01:00–06:00 local; approved research.schedule runs unattended "
+            "Overnight research: 01:00-06:00 local; approved research.schedule runs unattended "
             "(wake/sleep when hostd is configured; local digest only)."
         )
     link: Link | None = None
@@ -684,7 +685,8 @@ async def run(args: argparse.Namespace) -> int:
         else:
             google_send_note += " Could not resolve your mailbox for the allowlist; use a bare address."
     if args.discord_post:
-        from atlas.integrations.discord.keychain import POSTER_ITEM, KeychainStore as DiscordKeychain
+        from atlas.integrations.discord.keychain import POSTER_ITEM
+        from atlas.integrations.discord.keychain import KeychainStore as DiscordKeychain
         from atlas.integrations.discord.notify import parse_poster
 
         poster_store = DiscordKeychain()
@@ -698,9 +700,7 @@ async def run(args: argparse.Namespace) -> int:
         discord_sender = DiscordPoster(poster_store)
         discord_channels = frozenset({post_cid})
         channel_labels = {post_cid: post_label}
-        discord_post_note = (
-            f"Writes: DiscordPoster to {post_label} only (poster bot; Approve + PIN still required)."
-        )
+        discord_post_note = f"Writes: DiscordPoster to {post_label} only (poster bot; Approve + PIN still required)."
     core = build_core(
         peers=SameUserPeers(),
         backend=link.backend if link is not None else None,
@@ -859,30 +859,32 @@ async def run(args: argparse.Namespace) -> int:
     stop = asyncio.Event()
     retention = asyncio.ensure_future(run_retention(core.runtime.memory, stop))  # PT-12, as atlas-core
     overnight_task = None
-    if args.research_overnight:
+    if schedule_store is not None:
         from atlas.research.overnight import OvernightResearchWorker
 
-        assert schedule_store is not None
+        schedules = schedule_store
 
-        async def emit_digest_panel(payload: dict[str, Any]) -> None:
+        async def emit_digest_panel(payload: Mapping[str, Any]) -> None:
             # Digest is core-owned on the Mac overnight path (no atlas-research peer process yet).
             await hub.emit("panel.update", payload)
 
-        async def emit_wake_alert(payload: dict[str, Any]) -> None:
+        async def emit_wake_alert(payload: Mapping[str, Any]) -> None:
             await hub.emit("alert", payload)
 
         overnight = OvernightResearchWorker(
-            schedule_store,
+            schedules,
             core.runtime.research,
             power=link.controller if link is not None else None,
             emit_alert=emit_wake_alert,
             emit_digest_panel=emit_digest_panel,
             jitter_s=0.0,
         )
-        # So Approve + PIN installs into the same store the worker reads.
-        core.approvals._apply_schedule = (  # noqa: SLF001 - Mac wire-up after CoreStack build
-            lambda payload, action_id: overnight.install_approved(payload, action_id=action_id)
-        )
+
+        def install_approved(payload: str, action_id: str) -> None:
+            # Same store the worker reads. install_approved returns the row; the hook returns None.
+            overnight.install_approved(payload, action_id=action_id)
+
+        core.approvals.set_schedule_applier(install_approved)
         overnight_task = asyncio.ensure_future(overnight.run(stop))
     digest_task = None
     digest_note = ""
@@ -935,7 +937,7 @@ async def run(args: argparse.Namespace) -> int:
         try:
             server.voice.tts_voice = str(getattr(args, "tts_voice", "lessac"))
         except Exception:
-            pass
+            log.warning("could not apply the startup TTS voice")
     url = f"https://localhost:{server.bound_port}"
     ca_pem = cert.parent / "ca.pem"  # tls/ or, with --lan, tls-lan/ (which localhost then uses too)
     print(f"\nATLAS dev server: {url}")
@@ -991,16 +993,10 @@ async def run(args: argparse.Namespace) -> int:
             "(verify / nonce / write_ahead; nothing leaves this Mac; phase6-dev.md)."
         )
     elif not google_send_note or not discord_post_note:
-        print(
-            f"Other writes: local drafts under {directory / 'drafts'} "
-            "(nothing else leaves this Mac; phase6-dev.md)."
-        )
+        print(f"Other writes: local drafts under {directory / 'drafts'} (nothing else leaves this Mac; phase6-dev.md).")
     if voice is not None:
         voice_id = getattr(args, "tts_voice", "lessac")
-        print(
-            f"Voice: on (TTS {voice_id}). Press the mic button (or hold Space) and speak; "
-            "ATLAS answers out loud."
-        )
+        print(f"Voice: on (TTS {voice_id}). Press the mic button (or hold Space) and speak; ATLAS answers out loud.")
     print(
         "Try: 'what time is it', 'check my email', 'send an email to Dana', 'research solar panels'. Ctrl-C to stop.\n"
     )
@@ -1116,7 +1112,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--research-overnight",
         action="store_true",
         help=(
-            "Phase 5: run approved research.schedule jobs in the 01:00–06:00 local window "
+            "Phase 5: run approved research.schedule jobs in the 01:00-06:00 local window "
             "(needs --research; wake/sleep when hostd is configured; research-dev.md)"
         ),
     )

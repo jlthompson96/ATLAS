@@ -329,6 +329,14 @@ def test_only_pinned_modules_reveal_tainted_content(attr: str) -> None:
     assert _calls(attr) <= REVEAL_ALLOWED[attr]
 
 
+# PLAN §2.13 research is not a planner read. page_text sanitizes fetched bytes into the stored
+# page text citation checks need (the reader returns a paraphrase, not that text). summarize builds
+# the tool-less research prompt; its prose goes to a tainted transcript, not planner history.
+# ADR 0001, "Research exception". These two modules are the whole allowlist.
+RESEARCH_SANITIZE_ALLOW = frozenset({"atlas/research/page_text.py"})
+RESEARCH_MESSAGE_ALLOW = frozenset({"atlas/research/summarize.py"})
+
+
 def test_only_the_reader_sanitizes_untrusted_items_into_text() -> None:
     users = set()
     for path in ATLAS.rglob("*.py"):
@@ -340,11 +348,11 @@ def test_only_the_reader_sanitizes_untrusted_items_into_text() -> None:
                 and any(a.name in ("sanitize", "html_visible_text", "strip_invisible") for a in node.names)
             ):
                 users.add(str(path.relative_to(ATLAS.parent)))
-    assert users <= {"atlas/core/reader.py"}
+    assert users <= {"atlas/core/reader.py"} | RESEARCH_SANITIZE_ALLOW
 
 
 def test_only_the_prompt_builder_and_the_reader_build_llm_messages() -> None:
-    """Messages reach LLMBackend.chat only through PlannerContext.render() or the reader's own prompt."""
+    """Messages reach LLMBackend.chat only through PlannerContext.render(), the reader, or research."""
     builders = set()
     for path in ATLAS.rglob("*.py"):
         if "llm" in path.parts:
@@ -353,4 +361,27 @@ def test_only_the_prompt_builder_and_the_reader_build_llm_messages() -> None:
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "Message":
                 builders.add(str(path.relative_to(ATLAS.parent)))
-    assert builders <= {"atlas/core/prompt.py", "atlas/core/reader.py"}
+    assert builders <= {"atlas/core/prompt.py", "atlas/core/reader.py"} | RESEARCH_MESSAGE_ALLOW
+
+
+def test_research_exception_cannot_reach_the_planner() -> None:
+    """The research allowlist must not become a way to build a planner prompt or request tools."""
+    forbidden_calls = {"TrustedText", "PlannerContext", "VariableStore"}
+    forbidden_modules = {"atlas.core.prompt", "atlas.core.taint"}
+    problems: list[str] = []
+    for rel in RESEARCH_SANITIZE_ALLOW | RESEARCH_MESSAGE_ALLOW:
+        tree = ast.parse((ATLAS.parent / rel).read_text(encoding="utf-8"))
+        saw_chat = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module in forbidden_modules:
+                problems.append(f"{rel} imports {node.module}")
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in forbidden_calls:
+                problems.append(f"{rel}:{node.lineno} calls {node.func.id}")
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "chat":
+                saw_chat = True
+                tools = next((kw.value for kw in node.keywords if kw.arg == "tools"), None)
+                if not (isinstance(tools, ast.Constant) and tools.value is None):
+                    problems.append(f"{rel}:{node.lineno} chat() must pass tools=None")
+        if rel in RESEARCH_MESSAGE_ALLOW and not saw_chat:
+            problems.append(f"{rel} no longer calls chat(); the tools=None check found nothing")
+    assert problems == []

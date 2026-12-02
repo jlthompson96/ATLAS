@@ -3,6 +3,11 @@
 The runner gathers pages and verified quotes; this module turns that evidence pack into a short
 narrative for ``transcript.final``. The Research HUD still uses ``task.progress`` (status / flags /
 result_ref) and never needs the raw per-URL dump in chat.
+
+This module is the one place outside ``prompt.py`` and the quarantined reader that constructs
+``Message`` (ADR 0001, research exception). The call has no tools and no private data. The prose
+is shown to the user with ``provenance.tainted`` and is not replayed into the planner. Do not
+build a ``PlannerContext`` here.
 """
 
 from __future__ import annotations

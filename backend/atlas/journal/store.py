@@ -112,12 +112,14 @@ class InteractionJournal:
             return payload
         if type_ == "action.resolved":
             aid = payload.get("action_id")
-            meta = self._pending_meta.get(aid) if isinstance(aid, str) else None
-            if meta:
+            if not isinstance(aid, str):
+                return payload
+            saved = self._pending_meta.get(aid)
+            if saved:
                 # Keep meta through approve → execute (both rows need kind/summary); drop on terminal.
                 if payload.get("outcome") in ("executed", "failed", "denied", "expired", "withdrawn"):
                     self._pending_meta.pop(aid, None)
-                return {**payload, **meta}
+                return {**payload, **saved}
         return payload
 
     def iter_entries(

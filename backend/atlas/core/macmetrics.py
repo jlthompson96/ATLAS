@@ -39,6 +39,23 @@ IOREG: Final = "/usr/sbin/ioreg"
 _WRITE_BYTES: Final = re.compile(rb'"Bytes \(Write\)"=(\d+)')
 
 
+def _running_on_macos() -> bool:
+    """True on the development Mac.
+
+    The comparison stays in this function. An inline ``sys.platform`` check is a constant to mypy,
+    so on Linux the Mac-only body is unreachable and the ctypes handles are never typed. Callers
+    see a plain ``bool``. Tests patch ``macmetrics.sys.platform``.
+    """
+    return sys.platform == "darwin"
+
+
+def _load_library(name: str, *, use_errno: bool = False) -> ctypes.CDLL:
+    path = ctypes.util.find_library(name)
+    if not path:
+        raise OSError(f"{name} not found")
+    return ctypes.CDLL(path, use_errno=use_errno)
+
+
 class _VmStatistics64(ctypes.Structure):
     """``struct vm_statistics64`` (mach/vm_statistics.h)."""
 
@@ -74,9 +91,9 @@ class _Mach:
     """Mach host statistics and ``sysctlbyname`` through libSystem."""
 
     def __init__(self) -> None:
-        if sys.platform != "darwin":
+        if not _running_on_macos():
             raise OSError("not macOS")
-        lib = ctypes.CDLL(ctypes.util.find_library("System"), use_errno=True)
+        lib = _load_library("System", use_errno=True)
         lib.mach_host_self.restype = ctypes.c_uint32
         lib.host_statistics.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
         lib.host_statistics64.argtypes = lib.host_statistics.argtypes
@@ -135,11 +152,11 @@ class _Sensors:
     EVENT_TEMPERATURE: Final = 15
 
     def __init__(self) -> None:
-        if sys.platform != "darwin":
+        if not _running_on_macos():
             raise OSError("not macOS")
         v, p = ctypes.c_void_p, ctypes.c_char_p
-        cf = ctypes.CDLL(ctypes.util.find_library("CoreFoundation"))
-        iokit = ctypes.CDLL(ctypes.util.find_library("IOKit"))
+        cf = _load_library("CoreFoundation")
+        iokit = _load_library("IOKit")
         cf.CFStringCreateWithCString.restype = v
         cf.CFStringCreateWithCString.argtypes = [v, p, ctypes.c_uint32]
         cf.CFNumberCreate.restype = v

@@ -97,6 +97,7 @@ class VoiceDesk:
         self._queue: list[tuple[str, str]] = []  # (utterance_id, text) waiting to be spoken
         self._tts: asyncio.Task[None] | None = None
         self.tts_voice: str = DEFAULT_TTS_VOICE
+        self._apply_task: asyncio.Task[None] | None = None
 
     def voice_catalog(self) -> list[dict[str, str]]:
         return [{"id": v.id, "label": v.label} for v in TTS_VOICES.values()]
@@ -106,9 +107,9 @@ class VoiceDesk:
         applied = resolve_voice(voice_id).id
         self.tts_voice = applied
         try:
-            asyncio.get_running_loop().create_task(self._apply_voice(applied))
+            self._apply_task = asyncio.get_running_loop().create_task(self._apply_voice(applied))
         except RuntimeError:
-            pass  # no loop yet; next synthesize still passes tts_voice
+            self._apply_task = None  # no loop yet; next synthesize still passes tts_voice
         return applied
 
     async def _apply_voice(self, voice_id: str) -> None:

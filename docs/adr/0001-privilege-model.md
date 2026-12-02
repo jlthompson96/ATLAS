@@ -38,9 +38,19 @@ There are three independent layers:
    - Fingerprints are reference-counted per variable. Each request prunes variables older than 6 h and items no longer in the index, taking their fingerprints with them. At 4,096 variables the oldest is evicted rather than failing. Names are never reused.
 3. **Static rules** (tests).
    - Only five pinned modules call `_reveal()`: display, payload building, contact matching, memory persistence and the taint index.
-   - Only the reader calls `_raw_bytes()` and the sanitizer.
+   - Only the reader calls `_raw_bytes()` and the sanitizer, except the research case below.
    - The name-mangled slots (`_TaintedStr__value`, `_UntrustedContent__raw`) and `getattr`-by-string access are covered too.
-   - Only `prompt.py` and `reader.py` construct `Message`s.
+   - Only `prompt.py` and `reader.py` construct `Message`s, except the research case below.
+
+#### Research exception (2026-12-02)
+
+`atlas/research/page_text.py` may call `sanitize`, and `atlas/research/summarize.py` may construct `Message`s. This does not let fetched pages into the planner.
+
+- PLAN §2.13 citation checks need the verbatim visible text of a fetched page. The quarantined reader returns a schema-constrained paraphrase (free text only as `$VAR`s), not that text. Exporting `sanitize().text` as a plain `str` from `reader.py` would pass the import scan and break the rule the scan exists for.
+- The research summary is a separate model context: no tools, no private data (the only input is the user's own question), and the prose is a user-facing `transcript.final` with `provenance.tainted` set. It is not appended to planner history. `CoreSession._chat` stores orchestrator `PromptPart`s only; `ResearchQueue` emits the transcript directly and `queue_research` returns a task id to the planner.
+- Folding that summary into `ReaderTask` would change the reader's one-item closed schema, which is this privilege model, and still could not do the substring citation check.
+- Threat T3's mitigation for web pages is that isolation, not the reader. Email, Discord and calendar bodies still become planner-visible only through the reader.
+- The allowlist is those two modules. A test refuses `PlannerContext`, `TrustedText` and `VariableStore` there, and requires the summary call to pass `tools=None`.
 
 ### 3. The quarantined reader
 

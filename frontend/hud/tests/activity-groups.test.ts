@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { groupJournalEntries, type JournalRow } from '../src/lib/ui/activityGroups';
 
+function at<T>(items: readonly T[], index: number): T {
+  const item = items[index];
+  if (item === undefined) throw new Error(`missing index ${index}`);
+  return item;
+}
+
 function row(partial: Partial<JournalRow> & Pick<JournalRow, 'ts' | 'type'>): JournalRow {
   return {
     summary: partial.summary ?? partial.type,
@@ -41,11 +47,13 @@ describe('groupJournalEntries', () => {
 
     const groups = groupJournalEntries(entries);
     expect(groups).toHaveLength(2);
-    expect(groups[0].kind).toBe('turn');
-    expect(groups[0].title).toBe('later');
-    expect(groups[0].rows.map((r) => r.payload.role)).toEqual(['user', 'assistant']);
-    expect(groups[1].title).toBe('hello');
-    expect(groups[1].rows.map((r) => r.payload.role)).toEqual(['user', 'assistant']);
+    const latest = at(groups, 0);
+    const earlier = at(groups, 1);
+    expect(latest.kind).toBe('turn');
+    expect(latest.title).toBe('later');
+    expect(latest.rows.map((r) => r.payload.role)).toEqual(['user', 'assistant']);
+    expect(earlier.title).toBe('hello');
+    expect(earlier.rows.map((r) => r.payload.role)).toEqual(['user', 'assistant']);
   });
 
   it('keeps research and actions inside the open turn', () => {
@@ -72,7 +80,7 @@ describe('groupJournalEntries', () => {
 
     const groups = groupJournalEntries(entries);
     expect(groups).toHaveLength(1);
-    expect(groups[0].rows.map((r) => r.type)).toEqual([
+    expect(at(groups, 0).rows.map((r) => r.type)).toEqual([
       'transcript.final',
       'task.progress',
       'transcript.final'
@@ -97,7 +105,7 @@ describe('groupJournalEntries', () => {
 
     const groups = groupJournalEntries(entries);
     expect(groups.map((g) => g.kind)).toEqual(['single', 'turn']);
-    expect(groups[0].rows[0].type).toBe('alert');
-    expect(groups[1].rows).toHaveLength(1);
+    expect(at(at(groups, 0).rows, 0).type).toBe('alert');
+    expect(at(groups, 1).rows).toHaveLength(1);
   });
 });
