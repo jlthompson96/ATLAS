@@ -2,7 +2,7 @@
 
 Source: PLAN §2.11 (R-DISC: official bot application, Message Content intent, channel allowlist, no self-bots), contracts/services.md (`atlas-discord`: the reader bot only). Code: `backend/atlas/integrations/discord/`.
 
-This is the Phase 4 proof of concept on the Mac for **read**, plus Phase 6 for **pending-approval notices**. ATLAS gets **read-only** access to channels you allowlist. The reader bot must not have Send Messages in any channel. A **separate** poster bot (different Discord application) posts short “approval needed” notices; full `discord.post` tool sends come later. Details: [phase6-dev.md](phase6-dev.md).
+This is the Phase 4 proof of concept on the Mac for **read**, plus Phase 6 for **pending-approval notices** and approved **`discord.post`**. ATLAS gets **read-only** access to channels you allowlist. The reader bot must not have Send Messages in any channel. A **separate** poster bot (different Discord application) posts notices and, with `--discord-post`, approved messages. Details: [phase6-dev.md](phase6-dev.md).
 
 **Decision (Mac PoC, same pattern as Google):** PLAN §7.0 keeps real tokens off the Mac. For this PoC the owner authorizes on the Mac, with the bot token in the macOS Keychain (encrypted at rest, never a plain file), read-only bot permissions, and a mandatory channel allowlist. It moves to the Pi (systemd-creds `discord-reader-bot-token`) when atlas-discord is deployed there.
 
@@ -85,10 +85,12 @@ rm ~/atlas-poster-token.txt
 
 When an action becomes pending, ATLAS posts a short notice (kind + approval-card summary only — never recipients, bodies, or `payload_canonical`). Approve or deny still happens in the HUD with the step-up PIN.
 
+To **send** approved `discord.post` messages into that same channel, also pass `--discord-post` (phase6-dev.md). The reader bot still must not have Send Messages.
+
 ## Not done yet
 
 - Items stay in atlas-core's memory after a channel leaves the allowlist, a message is deleted in Discord, or `revoke`, until they are evicted or ATLAS restarts (known-issues DR-N6). Restart the dev server after narrowing the allowlist.
 
 - atlas-discord on the Pi: unit, systemd-creds, egress through `atlas-egress`, packet capture for the final host list.
-- Full `discord.post` tool execution via `DiscordPoster` (Phase 6).
+- Multi-channel poster allowlist (Mac PoC: one channel from `setup-poster`).
 - RT-6..7 red-team runs against real-looking channel traffic on hardware.

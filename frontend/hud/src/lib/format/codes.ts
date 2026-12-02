@@ -74,7 +74,7 @@ export const UNREACHABLE_LABELS: Readonly<Record<string, string>> = {
 };
 
 /** Codes whose server message is the useful part (it names columns or a reason, never a value): shown too. */
-const DETAILED: ReadonlySet<string> = new Set(['IMPORT_INVALID', 'RULE_INVALID']);
+const DETAILED: ReadonlySet<string> = new Set(['IMPORT_INVALID', 'RULE_INVALID', 'RATE_LIMITED', 'BUSY', 'NOT_AVAILABLE']);
 
 export function resultMessage(code: string | undefined, message: string | undefined): string {
   if (code && message && DETAILED.has(code)) return `${REQUEST_RESULT_MESSAGES[code] ?? 'Request failed.'} (${message})`;

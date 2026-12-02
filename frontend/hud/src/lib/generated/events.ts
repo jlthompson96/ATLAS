@@ -2,11 +2,11 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.8.0" as const;
+export const SCHEMA_REVISION = "1.9.0" as const;
 
 export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
-export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth"] as const;
+export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","markets.refresh"] as const;
 export type ClientType = (typeof CLIENT_TYPES)[number];
 
 /** Fields that must never be logged (x-atlas-sensitive). */
@@ -727,4 +727,5 @@ export interface ClientPayloads {
   "portfolio.import.decide": PortfolioImportDecide;
   "portfolio.alert_rule": PortfolioAlertRule;
   "google.reauth": GoogleReauth;
+  "markets.refresh": Empty;
 }

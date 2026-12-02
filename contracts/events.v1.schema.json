@@ -3,7 +3,7 @@
   "$id": "urn:atlas:contracts:events:v1",
   "title": "ATLAS backend <-> HUD event stream, v1",
   "description": "Every WebSocket text frame on /ws/events is one JSON envelope. Validate server->client frames against #/$defs/ServerMessage and client->server frames against #/$defs/ClientMessage. Source: PLAN.md §4.5. Versioning rules: contracts/README.md.",
-  "x-atlas-schema-revision": "1.8.0",
+  "x-atlas-schema-revision": "1.9.0",
   "oneOf": [
     { "$ref": "#/$defs/ServerMessage" },
     { "$ref": "#/$defs/ClientMessage" }
@@ -76,7 +76,7 @@
                 "killswitch.all", "privacy.set", "portfolio.unlock", "layout.save",
                 "clock.ping", "sync.request", "stepup.verify", "activity.ping", "ptt.audio",
                 "portfolio.import", "portfolio.import.decide", "portfolio.alert_rule",
-                "google.reauth"
+                "google.reauth", "markets.refresh"
               ]
             }
           }
@@ -98,7 +98,8 @@
         { "if": { "properties": { "type": { "const": "portfolio.import" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PortfolioImport" } } } },
         { "if": { "properties": { "type": { "const": "portfolio.import.decide" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PortfolioImportDecide" } } } },
         { "if": { "properties": { "type": { "const": "portfolio.alert_rule" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PortfolioAlertRule" } } } },
-        { "if": { "properties": { "type": { "const": "google.reauth" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/GoogleReauth" } } } }
+        { "if": { "properties": { "type": { "const": "google.reauth" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/GoogleReauth" } } } },
+        { "if": { "properties": { "type": { "const": "markets.refresh" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/Empty" } } } }
       ]
     },
 

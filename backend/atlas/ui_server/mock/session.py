@@ -351,6 +351,10 @@ class Session:
             },
         )
 
+    async def _on_markets_refresh(self, seq: int, p: Json) -> None:
+        """events.v1 1.9.0: mock has no live poller; pretend the round succeeded."""
+        await self._result(seq, True)
+
     async def _on_portfolio_alert_rule(self, seq: int, p: Json) -> None:
         """events.v1 1.7.0: the rules live in the mock's copy of the panel; no step-up (as atlas-ui)."""
         if await self._import_refused(seq):

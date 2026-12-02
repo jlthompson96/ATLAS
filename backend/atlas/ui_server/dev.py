@@ -75,7 +75,7 @@ from atlas.core.macmetrics import MacMetrics
 from atlas.core.runtime import CoreRuntime, build_runtime
 from atlas.core.taint import Source, SourceKind, UntrustedContent
 from atlas.executor.approval_record import ApprovalSigner
-from atlas.executor.senders import FakeSender, GmailSender, LocalDraftSender
+from atlas.executor.senders import DiscordPoster, FakeSender, GmailSender, LocalDraftSender
 from atlas.executor.service import Executor
 from atlas.executor.verify import ApprovalVerifier, NonceStore
 from atlas.integrations.google.reauth import GoogleServer, ReauthFlows
@@ -161,7 +161,7 @@ class InProcessExecutorLink:
         result = await self._executor.execute(json.loads(json.dumps(envelope)))
         action_id = (envelope.get("approval") or {}).get("action_id", "?")
         if result.ok:
-            log.info("dev executor: executed action %s (fake sender; nothing left the machine)", action_id)
+            log.info("dev executor: executed action %s", action_id)
         else:
             log.warning("dev executor: refused action %s (%s)", action_id, result.code)
         return result.to_json()
@@ -178,7 +178,7 @@ class CoreStack:
     control: ControlServer
     exec_audit: RecordingAuditSink
     fake_email: FakeSender | GmailSender
-    fake_discord: FakeSender
+    fake_discord: FakeSender | DiscordPoster
 
 
 def _google_mailbox_address() -> str | None:
@@ -221,9 +221,15 @@ def build_mac_executor(
     nonce_path: Path | str = ":memory:",
     drafts_dir: Path | None = None,
     email_sender: FakeSender | GmailSender | None = None,
+    discord_sender: FakeSender | DiscordPoster | None = None,
     exec_audit: RecordingAuditSink | None = None,
-) -> tuple[InProcessExecutorLink, RecordingAuditSink, FakeSender | GmailSender, FakeSender]:
-    """Real verifier + Mac senders (E3 local drafts by default; E4 ``GmailSender`` when injected)."""
+) -> tuple[
+    InProcessExecutorLink,
+    RecordingAuditSink,
+    FakeSender | GmailSender,
+    FakeSender | DiscordPoster,
+]:
+    """Real verifier + Mac senders (E3 local drafts by default; Gmail / DiscordPoster when injected)."""
     audit = exec_audit or RecordingAuditSink("atlas-executor")
     if email_sender is not None:
         email: FakeSender | GmailSender = email_sender
@@ -231,11 +237,12 @@ def build_mac_executor(
         email = LocalDraftSender("email.send", drafts_dir, clock_ms=clock_ms)
     else:
         email = FakeSender("email.send")
-    discord: FakeSender = (
-        LocalDraftSender("discord.post", drafts_dir, clock_ms=clock_ms)
-        if drafts_dir is not None
-        else FakeSender("discord.post")
-    )
+    if discord_sender is not None:
+        discord: FakeSender | DiscordPoster = discord_sender
+    elif drafts_dir is not None:
+        discord = LocalDraftSender("discord.post", drafts_dir, clock_ms=clock_ms)
+    else:
+        discord = FakeSender("discord.post")
     verifier = ApprovalVerifier(public_key, NonceStore(nonce_path), clock_ms)
     executor = Executor(verifier, audit, {"email.send": email, "discord.post": discord})
     return InProcessExecutorLink(executor), audit, email, discord
@@ -255,7 +262,10 @@ def build_core(
     nonce_path: Path | str = ":memory:",
     drafts_dir: Path | None = None,
     email_sender: FakeSender | GmailSender | None = None,
+    discord_sender: FakeSender | DiscordPoster | None = None,
     self_address: str | None = None,
+    discord_channels: frozenset[str] | None = None,
+    channel_labels: dict[str, str] | None = None,
 ) -> CoreStack:
     """atlas-core with the given (default: scripted) model, demo mail (unless real mail is on), a throwaway
     approval key, and (unless ``executor`` is injected) the real in-process executor with Mac senders."""
@@ -264,6 +274,7 @@ def build_core(
     recipients = {DEMO_CONTACT}
     if self_address:
         recipients.add(normalize_address(self_address))
+    channels = discord_channels or frozenset()
     runtime = build_runtime(
         backend or ScriptedBackend(responder=dev_responder),
         audit=audit,
@@ -272,8 +283,10 @@ def build_core(
         allowlists=Allowlists(
             recipients=frozenset(recipients),
             self_address=normalize_address(self_address) if self_address else None,
+            discord_channels=channels,
         ),
         contacts={DEMO_CONTACT: "Dana"},
+        channel_labels=channel_labels or {},
         research_gateway=research_gateway,
     )
     t0 = clock_ms()
@@ -292,7 +305,7 @@ def build_core(
     link: ExecutorLink
     exec_audit: RecordingAuditSink
     fake_email: FakeSender | GmailSender
-    fake_discord: FakeSender
+    fake_discord: FakeSender | DiscordPoster
     if executor is None:
         link, exec_audit, fake_email, fake_discord = build_mac_executor(
             key.public_key(),
@@ -300,6 +313,7 @@ def build_core(
             nonce_path=nonce_path,
             drafts_dir=drafts_dir,
             email_sender=email_sender,
+            discord_sender=discord_sender,
         )
     else:
         # Tests inject InstantExecutor (or a custom link); CoreStack still exposes empty FakeSenders.
@@ -609,7 +623,11 @@ async def run(args: argparse.Namespace) -> int:
         link = await build_link(args, audit, sys.stdout, events=hub)
         print(f"Using LM Studio at {args.base_url}, model {link.model}.")
     email_sender: FakeSender | GmailSender | None = None
+    discord_sender: FakeSender | DiscordPoster | None = None
     google_send_note = ""
+    discord_post_note = ""
+    discord_channels: frozenset[str] = frozenset()
+    channel_labels: dict[str, str] = {}
     self_address: str | None = None
     if args.google_send or args.google:
         self_address = await asyncio.to_thread(_google_mailbox_address)
@@ -628,6 +646,24 @@ async def run(args: argparse.Namespace) -> int:
             google_send_note += " Your Google mailbox is allowlisted (say “email myself …”)."
         else:
             google_send_note += " Could not resolve your mailbox for the allowlist; use a bare address."
+    if args.discord_post:
+        from atlas.integrations.discord.keychain import POSTER_ITEM, KeychainStore as DiscordKeychain
+        from atlas.integrations.discord.notify import parse_poster
+
+        poster_store = DiscordKeychain()
+        poster_cfg = parse_poster(poster_store.get(POSTER_ITEM))
+        if poster_cfg is None:
+            raise SystemExit(
+                "--discord-post needs the poster Keychain item: "
+                "`python -m atlas.integrations.discord setup-poster` (phase6-dev.md)."
+            )
+        _token, post_cid, post_label = poster_cfg
+        discord_sender = DiscordPoster(poster_store)
+        discord_channels = frozenset({post_cid})
+        channel_labels = {post_cid: post_label}
+        discord_post_note = (
+            f"Writes: DiscordPoster to {post_label} only (poster bot; Approve + PIN still required)."
+        )
     core = build_core(
         peers=SameUserPeers(),
         backend=link.backend if link is not None else None,
@@ -639,7 +675,10 @@ async def run(args: argparse.Namespace) -> int:
         nonce_path=directory / "executor-nonces.sqlite3",
         drafts_dir=directory / "drafts",
         email_sender=email_sender,
+        discord_sender=discord_sender,
         self_address=self_address,
+        discord_channels=discord_channels,
+        channel_labels=channel_labels,
     )
     control = core.control
     sleeper = (
@@ -772,6 +811,7 @@ async def run(args: argparse.Namespace) -> int:
             cache=directory / MARKET_CACHE_FILE,  # a restart reuses the last round instead of spending credits
         )
         pollers.append(poller)
+        market_server.set_refresh(poller.refresh_now)
         markets = asyncio.ensure_future(poller.run())
         shown = ", ".join(e.symbol for e in watchlist.display)
         extra = len(watchlist.requested) - len(watchlist.display)
@@ -780,6 +820,26 @@ async def run(args: argparse.Namespace) -> int:
         )
     stop = asyncio.Event()
     retention = asyncio.ensure_future(run_retention(core.runtime.memory, stop))  # PT-12, as atlas-core
+    digest_task = None
+    digest_note = ""
+    if args.portfolio_digest:
+        if not args.discord_post:
+            raise SystemExit("--portfolio-digest needs --discord-post (poster bot + allowlisted channel).")
+        from atlas.integrations.market.portfolio.digest_schedule import run_portfolio_digest_loop
+
+        digest_task = asyncio.ensure_future(
+            run_portfolio_digest_loop(
+                figures=core.runtime.deps.portfolio,
+                proposer=core.runtime.proposer,
+                allowlists=core.runtime.deps.allowlists,
+                channel_labels=channel_labels,
+                stop=stop,
+            )
+        )
+        digest_note = (
+            "Portfolio digest: weekdays 18:00 America/New_York → pending discord.post "
+            "(Approve + PIN; fixed template, no LLM)."
+        )
     host_status = (
         mac_host_status(hub, link, stop, voice_sock if voice is not None else None) if link is not None else None
     )
@@ -849,10 +909,19 @@ async def run(args: argparse.Namespace) -> int:
     print("  Re-read later: .venv/bin/python -m atlas.journal show")
     if google_send_note:
         print(google_send_note)
-    else:
+    if discord_post_note:
+        print(discord_post_note)
+    if digest_note:
+        print(digest_note)
+    if not google_send_note and not discord_post_note:
         print(
             f"Writes: real Executor + local drafts under {directory / 'drafts'} "
             "(verify / nonce / write_ahead; nothing leaves this Mac; phase6-dev.md)."
+        )
+    elif not google_send_note or not discord_post_note:
+        print(
+            f"Other writes: local drafts under {directory / 'drafts'} "
+            "(nothing else leaves this Mac; phase6-dev.md)."
         )
     if voice is not None:
         print("Voice: on. Press the mic button (or hold Space) and speak; ATLAS answers out loud.")
@@ -864,7 +933,7 @@ async def run(args: argparse.Namespace) -> int:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
     await stop.wait()
-    for task in (sleeper, weather, host_status, markets, google, discord, retention):
+    for task in (sleeper, weather, host_status, markets, google, discord, retention, digest_task):
         if task is not None:
             task.cancel()
     await server.stop()
@@ -929,6 +998,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--discord-notify",
         action="store_true",
         help="post a short Discord notice when an action needs HUD approval (poster bot; phase6-dev.md)",
+    )
+    parser.add_argument(
+        "--discord-post",
+        action="store_true",
+        help="send approved discord.post via poster bot to the setup-poster channel (phase6-dev.md)",
+    )
+    parser.add_argument(
+        "--portfolio-digest",
+        action="store_true",
+        help=(
+            "weekdays at 18:00 America/New_York, auto-propose a fixed-structure portfolio Discord post "
+            "(needs --discord-post; still Approve + PIN; phase6-dev.md)"
+        ),
     )
     parser.add_argument(
         "--research",

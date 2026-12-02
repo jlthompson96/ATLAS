@@ -450,6 +450,11 @@ class UiServer:
             return "NOT_AVAILABLE", "There's no portfolio service"
         return await MarketClient(self.cfg.market_socket).alert_rule(change)
 
+    async def markets_refresh(self) -> tuple[str | None, str | None]:
+        if self.cfg.market_socket is None:
+            return "NOT_AVAILABLE", "There's no market service"
+        return await MarketClient(self.cfg.market_socket).markets_refresh()
+
     async def google_reauth(self, op: str, **fields: Any) -> tuple[str | None, str | None, Json]:
         if self.cfg.google_socket is None:
             return "NOT_AVAILABLE", "Google isn't connected to this ATLAS", {}

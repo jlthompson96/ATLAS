@@ -90,9 +90,11 @@ def test_a_new_symbol_or_a_close_since_the_round_means_a_round_now(tmp_path: Pat
     doc["quotes"].pop("AMD")  # as if AMD were a holding added since
     cache.write_text(json.dumps(doc))
     clock.now += 5 * 60_000
-    second, _, _ = make(clock, provider, cache)
+    second, published2, portfolio2 = make(clock, provider, cache)
     first_pass(second)
     assert len(provider.calls) == 2 * calls
+    # Partial cache still restores quotes for the Markets panel / portfolio before the new round.
+    assert published2[0]["data"]["quotes"] and portfolio2
 
     clock.now += 20 * 60_000  # about 16:10: the close came after the last round started
     third, _, _ = make(clock, provider, cache)

@@ -6,7 +6,7 @@
   import AlertRules from './AlertRules.svelte';
   import { useHud } from '../ctx';
   import { decimalSign, formatClock, formatDecimal, formatPct, safeText, trendGlyph } from '../format/text';
-  import { portfolioUnlocked, typed, type PortfolioPanel } from './data';
+  import { portfolioUnlocked, typed, type MarketsPanel, type PortfolioPanel } from './data';
   import { MAX_IMPORT_FILE_BYTES } from '../state/hud.svelte';
 
   let { collapsible = false }: { collapsible?: boolean } = $props();
@@ -16,6 +16,15 @@
   let passphrase = $state('');
   let busy = $state(false);
   let error = $state('');
+  let refreshing = $state(false);
+  let refreshError = $state('');
+  const markets = $derived(typed(store.panels.markets) as MarketsPanel | undefined);
+  const creditsLeft = $derived(
+    markets?.data.credits
+      ? Math.max(0, markets.data.credits.limit_today - markets.data.credits.used_today)
+      : null
+  );
+  const canRefresh = $derived(creditsLeft === null || creditsLeft > 0);
 
   async function unlock(e: SubmitEvent): Promise<void> {
     e.preventDefault();
@@ -26,6 +35,15 @@
     busy = false;
     passphrase = ''; // never kept around after sending
     if (!r.ok) error = r.message;
+  }
+
+  async function refreshPrices(): Promise<void> {
+    if (refreshing || !canRefresh) return;
+    refreshing = true;
+    refreshError = '';
+    const r = await store.refreshMarkets();
+    refreshing = false;
+    if (!r.ok) refreshError = r.message;
   }
 
   // --- CSV import (events.v1 1.4.0): the file is read here and sent over the WebSocket; never stored. ---
@@ -126,6 +144,15 @@
       </p>
     {/if}
     <p class="sub">As of {formatClock(d.as_of)}{d.nav_as_of ? ` · fund NAV as of ${d.nav_as_of}` : ''}</p>
+    <div class="row refresh">
+      <button class="btn" type="button" disabled={refreshing || !canRefresh} onclick={refreshPrices}>
+        {refreshing ? 'Refreshing…' : 'Refresh prices'}
+      </button>
+      {#if creditsLeft !== null}
+        <span class="sub">{creditsLeft} credit{creditsLeft === 1 ? '' : 's'} left today</span>
+      {/if}
+    </div>
+    {#if refreshError}<p class="err" role="alert">{refreshError}</p>{/if}
     {#if d.holdings?.length}
       {@const waiting = d.holdings.filter((h) => h.kind === 'equity' && h.priced !== 'live').length}
       {#if waiting}<p class="sub warn">{waiting} not priced live yet: gain and day change update at the next market round.</p>{/if}
@@ -236,6 +263,13 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
+  }
+  .refresh {
+    margin: 6px 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     gap: 8px;
   }
 </style>

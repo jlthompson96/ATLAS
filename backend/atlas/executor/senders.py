@@ -11,7 +11,7 @@ Phase 1 ships ``FakeSender`` only. Phase 6 Mac adds:
 * ``GmailSender`` (E4: ``gmail.send`` via the separate send grant in the Keychain on the Mac; on the Pi,
   through CONNECT port 3133 with ``google-send-refresh-token``).
 
-Later: ``DiscordPoster`` (Send Messages only, allowlisted channels).
+* ``DiscordPoster`` (Send Messages via the separate poster bot; channel must match the Keychain allowlist).
 
 Senders must never log payload content. Local draft files intentionally hold the approved payload
 (gitignored under ``.atlas-dev/``); that is the E3 artifact, not a log line.
@@ -160,4 +160,58 @@ class GmailSender(Sender):
             return SendOutcome(False, "SEND_FAILED")
         self.sent_ids.append(remote_id)
         log.info("gmail send ok")
+        return SendOutcome(True, None, remote_id)
+
+
+class DiscordPoster(Sender):
+    """Post an approved ``discord.post`` with the **poster** bot only (never the reader token).
+
+    On the Mac the token + single notify/post channel live in Keychain ``atlas.discord.poster``.
+    Defense in depth: refuses any ``channel_id`` that is not that channel (policy also allowlists it).
+    Never logs message content or channel names — only outcome codes.
+    """
+
+    kind: ClassVar[str] = "discord.post"
+    audit_tool: ClassVar[str] = "discord.post"
+
+    def __init__(self, store: _GrantStore) -> None:
+        self._store = store
+        self.sent_ids: list[str] = []
+
+    async def send(self, payload: dict[str, Any]) -> SendOutcome:
+        from atlas.integrations.discord import api
+        from atlas.integrations.discord.keychain import POSTER_ITEM, StoreError
+        from atlas.integrations.discord.notify import parse_poster
+
+        channel_id = payload.get("channel_id")
+        content = payload.get("content")
+        if not isinstance(channel_id, str) or not isinstance(content, str) or not content.strip():
+            return SendOutcome(False, "INVALID_PAYLOAD")
+        try:
+            cfg = parse_poster(self._store.get(POSTER_ITEM))
+        except StoreError:
+            log.warning("discord post refused: poster credentials unreadable")
+            return SendOutcome(False, "GRANT_MISSING")
+        if cfg is None:
+            return SendOutcome(False, "GRANT_MISSING")
+        token, allowed_cid, _label = cfg
+        if channel_id != allowed_cid:
+            log.warning("discord post refused: channel not in poster allowlist")
+            return SendOutcome(False, "CHANNEL_NOT_ALLOWLISTED")
+        try:
+            remote_id = await asyncio.to_thread(api.create_message, token, channel_id, content)
+        except api.AccessExpired:
+            log.warning("discord post refused: poster token rejected")
+            return SendOutcome(False, "GRANT_EXPIRED")
+        except api.Forbidden:
+            log.warning("discord post refused: channel forbidden")
+            return SendOutcome(False, "SEND_FORBIDDEN")
+        except api.ApiError:
+            log.warning("discord post failed (ApiError)")
+            return SendOutcome(False, "SEND_FAILED")
+        except Exception as exc:
+            log.error("discord post raised %s", type(exc).__name__)
+            return SendOutcome(False, "SEND_FAILED")
+        self.sent_ids.append(remote_id)
+        log.info("discord post ok")
         return SendOutcome(True, None, remote_id)

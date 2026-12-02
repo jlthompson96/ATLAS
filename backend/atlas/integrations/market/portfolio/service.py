@@ -451,13 +451,27 @@ class PortfolioService:
 # --- market.sock ---------------------------------------------------------------------------------------------
 
 
-class MarketServer:
-    """``/run/atlas/market.sock``: one request per connection, ``{"op": ..., ...}``; operations in services.md 1.7.2."""
+RefreshNow = Callable[[], Awaitable[str | None]]  # None = ok; else request.result code
 
-    def __init__(self, service: PortfolioService, peers: PeerAuthenticator) -> None:
+
+class MarketServer:
+    """``/run/atlas/market.sock``: one request per connection, ``{"op": ..., ...}``; operations in services.md 1.7.3."""
+
+    def __init__(
+        self,
+        service: PortfolioService,
+        peers: PeerAuthenticator,
+        *,
+        refresh: RefreshNow | None = None,
+    ) -> None:
         self._service = service
         self._peers = peers
+        self._refresh = refresh
         self._server: asyncio.Server | None = None
+
+    def set_refresh(self, refresh: RefreshNow | None) -> None:
+        """Wire the market poller's ``refresh_now`` after the poller exists (Mac in-process)."""
+        self._refresh = refresh
 
     async def start(self, path: Path | None = None, *, sock: socket.socket | None = None) -> None:
         if (path is None) == (sock is None):
@@ -543,6 +557,18 @@ class MarketServer:
                 return {"ok": False, "code": "INVALID_MESSAGE"}
             code, message = await self._service.alert_rule(change)
             return {"ok": True} if code is None else _refusal(code, message)
+        if op == "markets.refresh":
+            if self._refresh is None:
+                return {"ok": False, "code": "NOT_AVAILABLE", "message": "Market data isn't running"}
+            code = await self._refresh()
+            if code is None:
+                return {"ok": True}
+            messages = {
+                "RATE_LIMITED": "No credits left today, or wait a minute after the last fetch",
+                "BUSY": "A market round is already running",
+                "NOT_AVAILABLE": "The quote fetch failed; try again later",
+            }
+            return {"ok": False, "code": code, "message": messages.get(code, "Can't refresh right now")}
         return {"ok": False, "code": "INVALID_MESSAGE"}
 
 

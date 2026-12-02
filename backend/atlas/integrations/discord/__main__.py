@@ -120,7 +120,7 @@ def setup_poster(store: SecretStore, token_file: Path, channel_spec: str) -> int
     )
     print(f"Stored the poster bot ({name!r}) and notify channel {channel.label} in the Keychain.")
     print(f"You can delete {token_file.name} now.")
-    print("Next: run the dev server with --discord-notify (phase6-dev.md).")
+    print("Next: run the dev server with --discord-notify and/or --discord-post (phase6-dev.md).")
     return 0
 
 

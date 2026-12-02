@@ -674,8 +674,10 @@ class ProposeAction(Tool):
         "payload in the HUD and approves it with a PIN. Give kind, summary and exactly the fields of that kind:\n"
         "- email.send: to, body; optional subject, cc, in_reply_to (the $EMAIL_n being answered). "
         'For the account owner use to: ["myself"] (or me/self) — a real address is fine too.\n'
-        "- discord.post: channel_id, content.\n"
+        "- discord.post: content (required); channel_id optional when exactly one channel is allowlisted.\n"
         "- research.schedule: question, every_minutes (60 to 10080).\n"
+        "When the user asks you to post or email, gather what you need and call propose_action in the same "
+        "turn — do not ask them to confirm the draft in chat (the HUD + PIN is the confirmation).\n"
         "Text fields take literal text or a $VAR name. body and content are lists of parts joined in order. "
         'A $VAR must be a whole value or a whole list entry, never inside other text: ["Summary: ", "$SUMMARY_1"].'
     )
@@ -691,6 +693,24 @@ class ProposeAction(Tool):
         self._proposer = proposer
         self._labels = dict(channel_labels)
         self._self_address = self_address
+        # Instance description so the model sees the live allowlist (same idea as myself for email).
+        if len(channel_labels) == 1:
+            cid, label = next(iter(channel_labels.items()))
+            self.description = (
+                f"{type(self).description} Only Discord channel: {label} ({cid}). "
+                "For discord.post omit channel_id (or pass that #name); never ask the user for a channel id."
+            )
+        elif channel_labels:
+            listed = ", ".join(
+                f"{label} → {cid}" for cid, label in sorted(channel_labels.items(), key=lambda kv: kv[1].casefold())
+            )
+            self.description = (
+                f"{type(self).description} Allowlisted Discord channels (pass #name or channel_id): {listed}."
+            )
+        else:
+            self.description = (
+                f"{type(self).description} No Discord channels are allowlisted; do not propose discord.post."
+            )
 
     def prepare(self, args: Mapping[str, Any], rc: RequestCtx) -> Prepared:
         arg_taint(args, rc.store)  # undefined references fail first, with the same code as elsewhere

@@ -140,6 +140,7 @@ class MarketPoller:
         if cache is not None:
             self._load_cache(cache)
         self._failing_since: int | None = None
+        self._round_lock = asyncio.Lock()
 
     @property
     def watchlist(self) -> Watchlist:
@@ -159,8 +160,34 @@ class MarketPoller:
         close = last_close_before(moment)
         return close is not None and self._last_round_ms < close.timestamp() * 1000
 
+    async def refresh_now(self) -> str | None:
+        """HUD ``markets.refresh``: one round now if credits and the per-minute gap allow.
+
+        Returns None on success, else a ``request.result`` code: ``RATE_LIMITED`` (day budget or
+        provider minute), ``BUSY`` (a round already running), ``NOT_AVAILABLE`` (fetch failed).
+        """
+        now = self._clock()
+        n = len(self._watchlist.requested)
+        if not self.budget.can_spend(n, now):
+            return "RATE_LIMITED"
+        if self._last_call_ms is not None and now < self._last_call_ms + MINUTE_MS:
+            return "RATE_LIMITED"
+        if self._round_lock.locked():
+            return "BUSY"
+        async with self._round_lock:
+            now = self._clock()
+            if not self.budget.can_spend(n, now):
+                return "RATE_LIMITED"
+            if self._last_call_ms is not None and now < self._last_call_ms + MINUTE_MS:
+                return "RATE_LIMITED"
+            return None if await self._round_unlocked() else "NOT_AVAILABLE"
+
     async def round(self) -> bool:
         """Fetch the whole request set and publish. Returns whether it succeeded."""
+        async with self._round_lock:
+            return await self._round_unlocked()
+
+    async def _round_unlocked(self) -> bool:
         requested = self._watchlist.requested
         started = self._clock()
         if not self.budget.can_spend(len(requested), started):
@@ -242,12 +269,17 @@ class MarketPoller:
         except (OSError, ValueError, KeyError, TypeError, QuoteError) as exc:  # never the content
             log.warning("market cache ignored: %s", type(exc).__name__)
             return
-        if not set(self._watchlist.requested) <= set(raw):
-            log.info("market cache doesn't cover the request set: a round runs now")
-            return
-        self._raw, self._last_round_ms, self._good_started, self._restored = raw, started, started, True
         quotes_shown = display_quotes(self._watchlist, raw, delayed_after_ms=self._delay_rule(now), now_ms=now)
-        self._last_good = (quotes_shown, fetched)
+        self._raw, self._good_started, self._last_good, self._restored = raw, started, (quotes_shown, fetched), True
+        if not set(self._watchlist.requested) <= set(raw):
+            # Keep what we have so unlock still shows day-change; leave _last_round_ms unset so a round runs.
+            log.info(
+                "market cache covers %d/%d symbols: restoring quotes; a round runs for the rest",
+                len(raw),
+                len(self._watchlist.requested),
+            )
+            return
+        self._last_round_ms = started
         log.info("market cache: quotes from %d s ago; next round when due", (now - fetched) // 1000)
 
     async def _publish_restored(self) -> None:

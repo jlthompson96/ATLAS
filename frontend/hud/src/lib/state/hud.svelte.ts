@@ -578,6 +578,11 @@ export class HudStore {
     return this.ask('portfolio.alert_rule', change, { silent: true });
   }
 
+  /** One quote round now if Twelve Data credits remain (events.v1 1.9.0). Markets + Portfolio update on success. */
+  async refreshMarkets(): Promise<Outcome> {
+    return this.ask('markets.refresh', {}, { silent: true });
+  }
+
   /**
    * Reconnect Google (events.v1 1.8.0, PLAN §2.10): start a flow; `reauth` then holds Google's consent link. After
    * consent the browser lands on a 127.0.0.1 page that won't load (unless it's the machine ATLAS runs on, which

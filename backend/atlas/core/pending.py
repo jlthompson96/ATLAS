@@ -14,6 +14,7 @@ The planner learns only the action ID and that approval is pending.
 
 from __future__ import annotations
 
+import re
 import secrets
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
@@ -92,7 +93,13 @@ PROPOSE_ARGS: Final = Obj(
         ),
         "in_reply_to": Ref(description="email.send (optional): the $EMAIL_n item being answered."),
         "channel_id": PlainText(
-            20, pattern="[0-9]{17,20}", description="discord.post (required): an allowlisted channel ID."
+            80,
+            pattern=r"(?:[0-9]{17,20}|#?[A-Za-z0-9][A-Za-z0-9 _\-.]{0,39})",
+            single_line=True,
+            description=(
+                "discord.post: allowlisted channel snowflake or #name. Optional when exactly one "
+                "channel is allowlisted (omit it then)."
+            ),
         ),
         "content": Array(
             RefOr(PlainText(4000)),
@@ -110,7 +117,7 @@ PROPOSE_ARGS: Final = Obj(
 
 _KIND_FIELDS: Final[dict[str, tuple[frozenset[str], frozenset[str]]]] = {
     "email.send": (frozenset({"to", "body"}), frozenset({"cc", "subject", "in_reply_to"})),
-    "discord.post": (frozenset({"channel_id", "content"}), frozenset()),
+    "discord.post": (frozenset({"content"}), frozenset({"channel_id"})),
     "research.schedule": (frozenset({"question", "every_minutes"}), frozenset()),
 }
 
@@ -137,6 +144,35 @@ def _text_of(value: str, store: VariableStore, used: list[Provenance]) -> tuple[
 
 
 _SELF_ALIASES: Final = frozenset({"me", "myself", "self"})
+_SNOWFLAKE: Final = re.compile(r"^[0-9]{17,20}$")
+
+
+def resolve_channel_id(raw: str | None, channel_labels: Mapping[str, str]) -> str:
+    """Map a snowflake or an allowlisted #name to the channel id. Labels are owner config (trusted).
+
+    When ``raw`` is omitted/empty and exactly one channel is allowlisted, that channel is used
+    (same idea as ``myself`` for email when there is a clear default).
+    """
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        if len(channel_labels) == 1:
+            return next(iter(channel_labels))
+        raise DraftError("CHANNEL_NOT_ALLOWLISTED", "channel_id required")
+    text = str(raw).strip()
+    if _SNOWFLAKE.fullmatch(text):
+        return text
+    needle = text.casefold().lstrip("#").strip()
+    if not needle:
+        raise DraftError("CHANNEL_NOT_ALLOWLISTED", "empty channel")
+    matches = [
+        cid
+        for cid, label in channel_labels.items()
+        if isinstance(label, str) and label.casefold().lstrip("#").strip() == needle
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    if not matches:
+        raise DraftError("CHANNEL_NOT_ALLOWLISTED", "unknown channel name")
+    raise DraftError("CHANNEL_NOT_ALLOWLISTED", "ambiguous channel name")
 
 
 def draft_payload(
@@ -202,7 +238,7 @@ def draft_payload(
             payload["in_reply_to"] = item.value.source.resource_id
         action = ProposedAction(kind, tuple(recipients["to"] + recipients["cc"]))
     elif kind == "discord.post":
-        channel_id = args["channel_id"]
+        channel_id = resolve_channel_id(args.get("channel_id"), channel_labels)
         parts: list[str] = []
         for part in args["content"]:
             text, from_var = _text_of(part, store, used)

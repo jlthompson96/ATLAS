@@ -63,6 +63,10 @@ class Backend(Protocol):
         """One alert-rule change to atlas-market (market.sock, never core): (code, message); code None on success."""
         ...
 
+    async def markets_refresh(self) -> tuple[str | None, str | None]:
+        """One market quote round now (market.sock, never core): (code, message); code None on success."""
+        ...
+
     async def google_reauth(self, op: str, **fields: Any) -> tuple[str | None, str | None, Json]:
         """One google.sock call (services.md 1.8.0): (code, message, reply); code None on success."""
         ...
@@ -401,6 +405,11 @@ class Session:
             await self._result(seq, False, "PRIVACY_MODE", "Leave privacy mode to change alerts")
             return
         code, message = await self._backend.portfolio_alert_rule(dict(p))
+        await self._result(seq, code is None, code, message)
+
+    async def _on_markets_refresh(self, seq: int, p: Json) -> None:
+        """events.v1 1.9.0: one quote round if credits allow; Markets + Portfolio update via panel.update."""
+        code, message = await self._backend.markets_refresh()
         await self._result(seq, code is None, code, message)
 
     # --- Google reconnect (events.v1 1.8.0; contracts/README.md "Google sign-in from the HUD") -----------------

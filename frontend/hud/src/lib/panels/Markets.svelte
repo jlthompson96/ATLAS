@@ -16,6 +16,21 @@
     holiday: 'MARKET HOLIDAY'
   } as const;
   const session = $derived(known(p?.data.session, ['pre', 'open', 'after', 'closed', 'holiday'] as const, 'closed'));
+  let refreshing = $state(false);
+  let refreshError = $state('');
+  const creditsLeft = $derived(
+    p?.data.credits ? Math.max(0, p.data.credits.limit_today - p.data.credits.used_today) : null
+  );
+  const canRefresh = $derived(creditsLeft === null || creditsLeft > 0);
+
+  async function refreshPrices(): Promise<void> {
+    if (refreshing || !canRefresh) return;
+    refreshing = true;
+    refreshError = '';
+    const r = await store.refreshMarkets();
+    refreshing = false;
+    if (!r.ok) refreshError = r.message;
+  }
 </script>
 
 <Panel id="markets" title="Markets" sensitivity="personal" status={p ? SESSION[session] : ''} statusTone={session === 'open' ? 'ok' : 'muted'} staleSince={p?.update.stale_since} {collapsible} collapsed={collapsible}>
@@ -43,9 +58,19 @@
         {/each}
       </ul>
     {/if}
-    {#if p.data.credits}
-      <p class="sub credits">Data credits today: {p.data.credits.used_today} / {p.data.credits.limit_today}</p>
-    {/if}
+    <div class="row refresh">
+      <button class="btn" type="button" disabled={refreshing || !canRefresh} onclick={refreshPrices}>
+        {refreshing ? 'Refreshing…' : 'Refresh prices'}
+      </button>
+      {#if p.data.credits}
+        <span class="sub credits"
+          >{p.data.credits.used_today} / {p.data.credits.limit_today} credits today{creditsLeft !== null
+            ? ` · ${creditsLeft} left`
+            : ''}</span
+        >
+      {/if}
+    </div>
+    {#if refreshError}<p class="err" role="alert">{refreshError}</p>{/if}
   {:else}
     <p class="empty">Waiting for market data.</p>
   {/if}
@@ -76,7 +101,19 @@
     grid-column: 1 / -1;
     justify-self: start;
   }
-  .credits {
+  .refresh {
     margin: 6px 0 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .err {
+    margin: 4px 0 0;
+    color: var(--danger);
+    font-size: 0.82rem;
+  }
+  .credits {
+    margin: 0;
   }
 </style>

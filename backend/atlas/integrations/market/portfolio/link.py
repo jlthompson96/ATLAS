@@ -20,6 +20,8 @@ IMPORT_CODES: Final = frozenset(
 RULE_CODES: Final = frozenset(
     {"PORTFOLIO_LOCKED", "RATE_LIMITED", "RULE_INVALID", "UNKNOWN_RULE", "NOT_AVAILABLE", "INVALID_MESSAGE"}
 )
+REFRESH_CODES: Final = frozenset({"RATE_LIMITED", "BUSY", "NOT_AVAILABLE", "INVALID_MESSAGE"})
+REFRESH_TIMEOUT_S: Final = 120.0  # a full request set can take several provider minutes
 Json = dict[str, Any]
 
 
@@ -73,6 +75,13 @@ class MarketClient:
         if reply is not None and reply.get("ok") is True:
             return None, None
         return _refused(reply, RULE_CODES)
+
+    async def markets_refresh(self) -> tuple[str | None, str | None]:
+        """One quote round now (events.v1 1.9.0). May take a while; panels update on success."""
+        reply = await self._call({"op": "markets.refresh"}, REFRESH_TIMEOUT_S)
+        if reply is not None and reply.get("ok") is True:
+            return None, None
+        return _refused(reply, REFRESH_CODES)
 
 
 def _refused(reply: Json | None, codes: frozenset[str] = IMPORT_CODES) -> tuple[str, str | None]:

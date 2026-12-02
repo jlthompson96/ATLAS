@@ -54,15 +54,39 @@ A **second** Discord application (poster bot) with Send Messages in one notify c
 .venv/bin/python -m atlas.ui_server.dev --discord-notify ...
 ```
 
-On `action.pending`, ATLAS posts kind + approval-card summary only (no payload / recipients / bodies). Reader setup (`--discord`) is independent. Full approved `discord.post` via `DiscordPoster` is still later.
+On `action.pending`, ATLAS posts kind + approval-card summary only (no payload / recipients / bodies). Reader setup (`--discord`) is independent.
 
 Tests: notify / `create_message` / `setup-poster` in `backend/tests/test_discord.py`.
+
+### Discord post (opt-in, same poster bot)
+
+Approved `discord.post` → **`DiscordPoster`** → Discord `channels/{id}/messages` with the poster token. The only allowlisted channel is the one stored by `setup-poster` (same Keychain item as notices). Policy + sender both refuse any other channel.
+
+```sh
+.venv/bin/python -m atlas.ui_server.dev --discord-post ...   # often with --discord-notify
+```
+
+**Warning:** this really posts to Discord. Prefer a private channel you control for the first trial.
+
+Tests: `backend/tests/test_phase6_discord.py`.
+
+### Weekday portfolio digest (6pm ET, auto-propose)
+
+With `--discord-post` and `--portfolio-digest`, ATLAS builds a **fixed-structure** portfolio report (no LLM) every weekday at **18:00 America/New_York** and proposes `discord.post`. It still needs **Approve + PIN** in the HUD (UW-1). Use `--discord-notify` so Discord pings you when the card appears. Portfolio must be unlocked that day or the slot is skipped.
+
+```sh
+.venv/bin/python -m atlas.ui_server.dev --discord-post --discord-notify --portfolio-digest ...
+```
+
+Interactive one-shot (when you want the model to draft): paste the blanket prompt from [portfolio-digest.md](portfolio-digest.md).
+
+Tests: `backend/tests/test_portfolio_digest.py`.
 
 ## Not yet (later Phase 6 slices)
 
 | Slice | What |
 |---|---|
-| DiscordPoster | Approved `discord.post` execution (poster bot already used for notices) |
+| Multi-channel poster allowlist | More than one postable channel in Keychain |
 | Pi service | `atlas-executor` unit, `executor.sock`, credentials, CONNECT 3133 |
 | HUD send-grant reconnect | Weekly renew for send (read reconnect exists; send is terminal `authorize-send` for now) |
 
