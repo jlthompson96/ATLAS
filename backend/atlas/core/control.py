@@ -383,8 +383,8 @@ def reply_text(parts: tuple[PromptPart, ...], store: VariableStore) -> Reply:
 
 
 FAILURE_TEXT: Final = {
-    Phase.FAILED: "I couldn't complete that request.",
-    Phase.BUDGET_EXHAUSTED: "That took more steps than I'm allowed to use, so I stopped.",
+    Phase.FAILED: "I couldn't complete that, sir.",
+    Phase.BUDGET_EXHAUSTED: "That took more steps than I'm allowed, sir, so I stopped.",
 }
 
 

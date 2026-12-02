@@ -73,6 +73,7 @@ from atlas.core.fake_llm import ScriptedBackend, Turn, call_turn, demo_responder
 from atlas.core.hoststatus import HostStatusPublisher
 from atlas.core.link import Link, LinkTextHooks, add_link_arguments, build_link
 from atlas.core.macmetrics import MacMetrics
+from atlas.core.persona import DEFAULT_PERSONA
 from atlas.core.runtime import CoreRuntime, build_runtime
 from atlas.core.taint import Source, SourceKind, UntrustedContent
 from atlas.executor.approval_record import ApprovalSigner
@@ -269,6 +270,7 @@ def build_core(
     discord_channels: frozenset[str] | None = None,
     channel_labels: dict[str, str] | None = None,
     apply_schedule: Callable[[str, str], None] | None = None,
+    persona: str = DEFAULT_PERSONA,
 ) -> CoreStack:
     """atlas-core with the given (default: scripted) model, demo mail (unless real mail is on), a throwaway
     approval key, and (unless ``executor`` is injected) the real in-process executor with Mac senders."""
@@ -291,6 +293,7 @@ def build_core(
         contacts={DEMO_CONTACT: "Dana"},
         channel_labels=channel_labels or {},
         research_gateway=research_gateway,
+        persona=persona,
     )
     t0 = clock_ms()
     if demo_mail:
@@ -718,6 +721,7 @@ async def run(args: argparse.Namespace) -> int:
         discord_channels=discord_channels,
         channel_labels=channel_labels,
         apply_schedule=apply_schedule,
+        persona=args.persona,
     )
     control = core.control
     sleeper = (

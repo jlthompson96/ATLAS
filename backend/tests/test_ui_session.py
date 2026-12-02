@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from atlas.ui_server import privacy
 from atlas.ui_server.devices import Device
 from atlas.ui_server.devtls import make_dev_tls
 from atlas.ui_server.model import Model
@@ -190,6 +191,7 @@ def test_markets_refresh_requires_the_market_capability_and_privacy_off() -> Non
         await private.client(1, "markets.refresh")
         private_result = next(f["payload"] for f in private.frames if f["type"] == "request.result")
         assert private_result["ok"] is False and private_result["code"] == "PRIVACY_MODE"
+        assert private_result["message"] == privacy.PRIVACY_REFRESH
         assert private.backend.calls == []
 
         remote = Rig("remote")

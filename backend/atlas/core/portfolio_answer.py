@@ -30,21 +30,22 @@ def portfolio_answer(text: str, panel: Mapping[str, Any] | None) -> str | None:
     if not _ASK.match(text):
         return None
     if panel is None:
-        return "There's no portfolio yet. Import a Fidelity positions export first."
+        return "There's no portfolio yet, sir. Import a Fidelity positions export first."
     data = panel.get("data") or {}
     if data.get("locked", True):
-        return "Your portfolio is locked. Unlock it with your passphrase in the Portfolio panel."
+        return "Your portfolio is locked, sir. Unlock it with your passphrase in the Portfolio panel."
     reply = f"Your portfolio is {_signed(float(data.get('day_change_pct', 0.0)))} today"
     gain = data.get("total_gain_pct")
     if isinstance(gain, (int, float)):
         reply += f", and {_signed(float(gain))} overall"
-    reply += "."
+    reply += ", sir."
     movers = [m for m in data.get("top_movers", []) if isinstance(m, Mapping)][:3]
     if movers:
         parts = [f"{m['symbol']} {_signed(float(m['change_pct']))}" for m in movers]
         reply += " Biggest moves: " + ", ".join(parts) + "."
     if panel.get("stale_since"):
         reply += " Prices may be out of date."
+    reply += " The Portfolio panel has the rest."
     return reply
 
 
@@ -70,4 +71,4 @@ def alert_notice(panel: Mapping[str, Any] | None, announced: set[str]) -> str | 
     more = len(new) - len(parts)
     head = "Portfolio alert" if len(new) == 1 else "Portfolio alerts"
     tail = f" And {more} more on the Portfolio panel." if more > 0 else ""
-    return f"{head}. " + ". ".join(parts) + "." + tail
+    return f"{head}, sir. " + ". ".join(parts) + "." + tail

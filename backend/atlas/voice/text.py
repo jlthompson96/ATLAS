@@ -1,8 +1,9 @@
-"""Turn an assistant reply into what Piper should say.
+"""Turn an assistant reply into what Piper or Kokoro should say.
 
-Replies may carry the HUD's small Markdown subset (bold, italic, code, headings, lists). Read aloud, the markers
-would be spoken or mangled, so they are stripped. Long replies are cut at a sentence boundary: the full text is
-on screen, and a minute of speech is rarely what anyone wants from a voice assistant.
+The HUD shows the transcript as written. This path only prepares speech: markdown markers would be
+read aloud, so they are stripped, and a reply past ``MAX_SPOKEN`` characters is cut at a sentence
+boundary. The planner is asked to stay within a few sentences (``atlas.core.persona``); this cap is
+the backstop when it doesn't.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ import re
 from typing import Final
 
 MAX_SPOKEN: Final = 600
-MORE: Final = " The rest is on screen."
+MORE: Final = " The rest is on screen, sir."
 
 _FENCE = re.compile(r"```.*?```", re.S)
 _LINE_MARK = re.compile(r"^\s{0,3}(?:#{1,6}\s+|[-*+]\s+|\d{1,3}[.)]\s+|>\s?)", re.M)

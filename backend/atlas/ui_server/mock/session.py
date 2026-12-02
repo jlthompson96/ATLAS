@@ -279,7 +279,7 @@ class Session:
 
     async def _on_privacy_set(self, seq: int, p: Json) -> None:
         if not p["on"] and self.device["role"] == "remote" and not self._step_up_ok(p.get("step_up_token")):
-            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to leave privacy mode")
+            await self._result(seq, False, "STEP_UP_REQUIRED", privacy.LEAVE_PRIVACY_PIN)
             return
         await self._result(seq, True)
         await self.emit("privacy.mode", {"on": p["on"], "reason": "user"})
@@ -308,7 +308,7 @@ class Session:
         if not self.device["can_unlock_portfolio"]:
             await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't change the portfolio")
         elif self.model.privacy["on"] and not discard:
-            await self._result(seq, False, "PRIVACY_MODE", "Leave privacy mode to import")
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_IMPORT)
         elif not self._portfolio_unlocked():
             await self._result(seq, False, "PORTFOLIO_LOCKED", "Unlock the portfolio first")
         else:
@@ -360,7 +360,7 @@ class Session:
             await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't refresh markets")
             return
         if self.model.privacy["on"]:
-            await self._result(seq, False, "PRIVACY_MODE", "Leave privacy mode to refresh prices")
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_REFRESH)
             return
         await self._result(seq, True)
 

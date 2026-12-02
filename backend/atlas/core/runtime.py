@@ -16,6 +16,7 @@ from atlas.core.auditing import AuditSink
 from atlas.core.index import ItemIndex
 from atlas.core.orchestrator import Budget, Orchestrator
 from atlas.core.pending import ActionProposer, EventSink, PendingActionStore
+from atlas.core.persona import DEFAULT_PERSONA
 from atlas.core.reader import QuarantinedReader
 from atlas.core.taint import VariableStore
 from atlas.core.tools import ResearchQueue, ToolDeps
@@ -55,6 +56,7 @@ def build_runtime(
     reader_backend: LLMBackend | None = None,
     research_gateway: ResearchGateway | None = None,
     research_store: ResultStore | None = None,
+    persona: str = DEFAULT_PERSONA,
 ) -> CoreRuntime:
     store = VariableStore(clock_ms)
     index = ItemIndex(contacts)
@@ -81,5 +83,5 @@ def build_runtime(
         allowlists=allowlists or Allowlists(),
         channel_labels=dict(channel_labels or {}),
     )
-    orchestrator = Orchestrator(backend, deps, audit, budgets=budgets, monotonic=monotonic)
+    orchestrator = Orchestrator(backend, deps, audit, budgets=budgets, monotonic=monotonic, persona=persona)
     return CoreRuntime(store, index, memory, pending, research, proposer, reader, deps, orchestrator)

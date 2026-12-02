@@ -8,9 +8,16 @@ HUD's blur/fade is a second layer, not the protection.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Final
 
 Json = dict[str, Any]
+
+#: User-visible refusals. The code stays PRIVACY_MODE or STEP_UP_REQUIRED; the sentence is the voice.
+#: ShortText is 200 characters (events.v1). These state the limit; they do not offer a way around it.
+LEAVE_PRIVACY_PIN: Final = "Enter your PIN to leave privacy mode, sir."
+PRIVACY_IMPORT: Final = "Privacy mode is on, sir. I can't import until you leave it."
+PRIVACY_ALERTS: Final = "Privacy mode is on, sir. I won't change alerts until you leave it."
+PRIVACY_REFRESH: Final = "Privacy mode is on, sir. I won't refresh prices until you leave it."
 
 #: Server frame types withheld entirely while privacy mode is on.
 WITHHELD_TYPES = frozenset(
