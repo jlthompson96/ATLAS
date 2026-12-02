@@ -26,7 +26,7 @@ plan, with every decision, benchmark and acceptance test, is
 [docs/PLAN.md](docs/PLAN.md). The interfaces that hold it together are versioned in
 [contracts/](contracts/).
 
-**Status (2026-11-30): ATLAS runs on the development Mac with voice, a portfolio,
+**Status (2026-12-02): ATLAS runs on the development Mac with voice, a portfolio,
 read-only Gmail/Calendar/Discord, interactive research (optional private SearXNG), and
 an interaction journal; the Pi is provisioned and runs the audit log and the egress
 proxy.**
@@ -43,17 +43,18 @@ proxy.**
   - Approve a proposed action with a PIN.
   - On the Mac: talk to it, check your portfolio, ask about your mail, calendar and Discord (read-only), and run interactive research with a cited summary in chat.
 - **Tested so far:**
-  - About 2,100 backend tests and 250 HUD tests on the Mac; the backend tests run again on Python 3.13 in an ARM64 Debian VM (a few run on only one of the two).
+  - 2,298 backend tests and 259 HUD tests on the Mac; the backend tests run again on Python 3.13 in an ARM64 Debian VM (a few run on only one of the two).
   - The VM also gets the same provisioning and deploy as the Pi. Egress test PT-1 passes there, the audit log survives hard power cuts, and a release that crash-loops is rolled back automatically.
   - The nightly backup ([restic to two rotated USB drives](docs/runbooks/backup.md)) backs up, restores and refuses unknown or doubled drives in the VM. On the Pi it's installed but off: no backup drive for now, and its password has to be set at the Pi's console (no display yet).
-  - The [WireGuard link](docs/runbooks/wireguard.md), Pi side: in the VM, only `atlas-core` reaches the fake desktop's LM Studio and `atlas-hostd` ports under the real firewall. The Windows side (WireGuard for Windows and a firewall script) is untested until the desktop.
+  - The [WireGuard link](docs/runbooks/wireguard.md), Pi side: in the VM, only `atlas-core` reaches the fake desktop's LM Studio and `atlas-hostd` ports under the real firewall. On the desktop (2026-11-28) the `atlas` tunnel and the ATLAS firewall rules were created and read back. A handshake with the Pi has not been tested.
 - **On the Pi so far:** Pi OS installed and updated, with the final card layout (16 GiB root, 103 GiB data partition). Base setup done and checked: key-only SSH, wired only, swap in RAM, logs kept 30 days on the data partition. Provisioned: firewall loaded, first release deployed, `atlas-audit` and `atlas-egress` running, PT-1 and PT-13 pass, the root filesystem is read-only, and the boot partition (which held a copy of the admin's password hash) is readable by root only. B10: 36.1 MB/day of card writes over 24 h, within the 100 MB/day budget ([result](bench/results/B10-2026-11-24.md)). Backup units and WireGuard key installed 2026-11-25.
-- **Not yet run on real hardware:** `atlas-hostd` (only tested against a simulated Windows layer), WireGuard, and the rest of ATLAS on the Pi (core, voice, UI and the integrations).
-- **Voice: proof of concept on the Mac** (Phase 3 started 2026-11-29). Hold Space or press Talk in the HUD, speak, and ATLAS answers out loud: Moonshine speech-to-text and Piper text-to-speech run locally, audio never leaves the machine ([docs/runbooks/voice-dev.md](docs/runbooks/voice-dev.md)). About 1.3 s from letting go to the first word of the answer, with Gemma on the same Mac. Press Talk and ATLAS notices when you've stopped speaking; `--lan` lets a phone on the same Wi-Fi use it too (tried on an iPhone). Not on the Pi yet.
+- **Not yet run on real hardware:** `atlas-hostd` (only tested against a simulated Windows layer), a WireGuard handshake between the Pi and the desktop, and the rest of ATLAS on the Pi (core, voice, UI and the integrations).
+- **Voice: proof of concept on the Mac** (Phase 3 started 2026-11-29). Hold Space or press Talk in the HUD, speak, and ATLAS answers out loud: Moonshine speech-to-text, and Piper or Kokoro text-to-speech, run locally. Audio stays on the machine ([docs/runbooks/voice-dev.md](docs/runbooks/voice-dev.md)). About 1.3 s from letting go to the first word of the answer, with Gemma on the same Mac. Press Talk and ATLAS notices when you've stopped speaking; `--lan` lets a phone on the same Wi-Fi use it too (tried on an iPhone). Voices, in **Settings → Spoken voice (TTS)** or with `--tts-voice`: Piper `lessac` (the flag's default) and `alan`; Kokoro `jarvis-deep` (the HUD's saved preference), `jarvis-prime`, `jarvis-classic`, `bm_lewis`, `bm_george` and `bm_fable`. Open models only, not a film-voice clone. Not on the Pi yet.
 - **Gmail and Calendar, read-only, on the Mac** (Phase 4, 2026-11-30): ATLAS holds only the read grant (`gmail.readonly` + `calendar.readonly`, Google project in Testing so the token dies after 7 days), kept in the macOS Keychain. The Email and Calendar panels fill from your account, and you can ask about mail and your calendar, then follow up ("summarize it"): ATLAS keeps the last six exchanges, as references. Message text reaches the model only through the taint-isolated reader. A subject or sender in an answer is shown to you in quotes and flagged untrusted, and never goes back to the model. Nothing is stored on disk, and `--google` replaces the sample inbox with yours. The weekly re-sign-in happens in the HUD: a reminder 24 h ahead, then **Reconnect** (on this Mac it finishes by itself; from a phone you paste one address and your PIN), and only the same Google account is accepted. Setup: [docs/runbooks/google-dev.md](docs/runbooks/google-dev.md).
 - **Discord, read-only, on the Mac** (Phase 4, 2026-11-30): a dedicated reader bot (Message Content intent; no Send Messages) with a mandatory channel allowlist; the bot token lives in the macOS Keychain. The Discord panel fills from allowlisted channels (what people write, plus the text of webhook and bot cards; system notices skipped), and you can ask about Discord the same way as mail: bodies reach the model only through the taint-isolated reader. `--discord` replaces the sample Discord panel. Setup: [docs/runbooks/discord-dev.md](docs/runbooks/discord-dev.md).
 - **Discord pending-approval notices + post** (Phase 6): a separate poster bot (`setup-poster`) posts a short kind+summary notice when an action needs HUD approval (`--discord-notify`), and can send approved `discord.post` to that channel (`--discord-post`). Never reuse the reader token. [phase6-dev.md](docs/runbooks/phase6-dev.md).
-- **Portfolio on the Mac** (Phase 4 started 2026-11-29): import a Fidelity Positions CSV in your terminal; holdings live in one AES-256-GCM file unlocked with a passphrase in the HUD, valued with live quotes, shown in the Portfolio panel (amounts hidden in privacy mode), "how's my portfolio?" is answered in percentages without the model, and other questions ("which holding is my biggest?") go to the model through a read-only tool that adds dollar amounts only when you ask for them. Alerts: any holding that moves ±5% in a day, plus your own move or price-level rules (set in the panel or the terminal), show in the panel with a chime and are mentioned at your next turn. Later imports can be dropped into the Portfolio panel: you see what changes and save with your PIN. View all lists every holding, and a daily value history (saved encrypted, one point per close) draws a chart ([docs/runbooks/portfolio-dev.md](docs/runbooks/portfolio-dev.md)). Decoy tickers are drawn per install, so neither the card nor this public repo reveals your holdings.
+- **Portfolio on the Mac** (Phase 4 started 2026-11-29): import a Fidelity Positions CSV in your terminal; holdings live in one AES-256-GCM file unlocked with a passphrase in the HUD, valued with live quotes, shown in the Portfolio panel (amounts hidden in privacy mode), "how's my portfolio?" is answered in percentages without the model, and other questions ("which holding is my biggest?") go to the model through a read-only tool that adds dollar amounts only when you ask for them. Alerts: any holding that moves ±5% in a day, plus your own move or price-level rules (set in the panel or the terminal), show in the panel with a chime and are mentioned at your next turn. Later imports can be dropped into the Portfolio panel: you see what changes and save with your PIN. View all lists every holding, and a daily value history (saved encrypted, one point per close) draws a chart ([docs/runbooks/portfolio-dev.md](docs/runbooks/portfolio-dev.md)). Decoy tickers are drawn per install, so neither the card nor this public repo reveals your holdings. **Refresh prices** on the Markets and Portfolio panels asks for one quote round now, if the day's credit budget and the provider's per-minute limit allow (events.v1 1.9.0; otherwise `RATE_LIMITED`, `BUSY` or `NOT_AVAILABLE`).
+- **Weekday portfolio digest on the Mac:** with `--discord-post` and `--portfolio-digest`, weekdays at 18:00 America/New_York ATLAS fills a fixed template from the portfolio figures (no model) and proposes `discord.post`. Nothing is sent until Approve + PIN. A locked portfolio skips that day. [docs/runbooks/portfolio-digest.md](docs/runbooks/portfolio-digest.md).
 - **Interactive research on the Mac** (Phase 5 started 2026-11-30): say something like "research North Carolina" with `--research`. ATLAS searches (a small **fake corpus** by default, or a private **SearXNG** on loopback with `--searx-url`), fetches pages through an in-process gateway (budgets, provenance, private-address block, Cloudflare/challenge pages dropped), extracts main content with **trafilatura** (optional `research` extra; sanitizer fallback), verifies quotes, then asks the Mac LLM for a short **cited prose summary** in chat. The Research panel shows progress; Kill / kill switch stop the task. Compose file: [deploy/searxng/](deploy/searxng/) (home-IP engine bake-off: brave, google cse, bing, wikipedia). **Overnight queue:** `--research-overnight` runs approved `research.schedule` jobs in the 01:00–06:00 local window (unattended, local digest only). Setup: [docs/runbooks/research-dev.md](docs/runbooks/research-dev.md). Pi sandbox and live desktop 7-night trial still later Phase 5.
 - **Interaction journal on the Mac** (2026-11-30): chat, research progress, approvals and alerts are appended to a local JSONL under `.atlas-dev/journal/` (separate from the security audit log). Browse it in **Settings → Activity** (turn-grouped; remote device, privacy mode off) or with `python -m atlas.journal show`. Runbook: [docs/runbooks/journal-dev.md](docs/runbooks/journal-dev.md).
 - **Write-action path on the Mac** (Phase 6 started): Approve + PIN → real in-process `Executor` (verify, durable nonce, `write_ahead` / `write_result`). Default **E3 local drafts** (`LocalDraftSender` → `.atlas-dev/drafts/`). Opt-in **E4** `--google-send` / `GmailSender`, and `--discord-post` / `DiscordPoster` (poster bot). Pi `atlas-executor` still later. Runbook: [docs/runbooks/phase6-dev.md](docs/runbooks/phase6-dev.md).
@@ -153,29 +154,31 @@ One warm turn, end to end:
 sequenceDiagram
   autonumber
   participant U as You
+  participant H as HUD
   participant V as atlas-voice (Pi)
   participant C as atlas-core (Pi)
   participant L as LM Studio (desktop)
-  participant H as HUD
 
-  U->>V: "Hey Atlas, …"
-  V->>C: wake → listening
+  U->>H: hold Talk or Space, speak
+  H->>V: microphone audio
   C->>H: state.changed(listening)
   V->>C: transcript.final (speech-to-text on the Pi)
   C->>H: state.changed(thinking)
   C->>L: chat completion, streamed over wg0
   L-->>C: tokens
   C->>V: sentence chunks → text-to-speech (Pi)
-  V->>C: audio envelope, computed ahead of playback
-  C->>H: audio.level frames, timestamped
-  V->>U: speech
+  V->>H: reply audio, to the device that asked
+  H->>U: speech
   C->>H: state.changed(idle)
 ```
 
-Speech never leaves the Pi. The desktop sees only text, and only the context a request
-needs. If the desktop is asleep the turn passes through `waking_host`: a Wake-on-LAN
-packet, the tunnel, the API, then the model, each shown on the HUD as it lands. A cold
-start has 60 seconds before ATLAS gives up gracefully and queues the request.
+Audio stays on the LAN. The browser sends the microphone to `atlas-voice` on the Pi, and
+the reply plays on the device that asked. It never reaches a cloud service. The desktop
+sees only text, and only the context a request needs. A room microphone with "Hey Atlas"
+can come later ([ADR 0003](docs/adr/0003-voice-from-client-device.md)). If the desktop is
+asleep the turn passes through `waking_host`: a Wake-on-LAN packet, the tunnel, the API,
+then the model, each shown on the HUD as it lands. A cold start has 60 seconds before
+ATLAS gives up gracefully and queues the request.
 
 ### The orb
 
@@ -186,7 +189,7 @@ label and a shape as well as colour:
 ```mermaid
 stateDiagram-v2
   [*] --> idle
-  idle --> listening: wake word / push-to-talk
+  idle --> listening: tap-to-talk
   idle --> waking_host: needs the LLM, host asleep
   listening --> thinking: end of speech
   listening --> waking_host: needs the LLM, host asleep
@@ -225,15 +228,15 @@ rule is enforced and the test that must prove it. Test IDs are from PLAN.md §8.
 | **Every tool call is audited** | `atlas-audit`: append-only segments, SHA-256 hash chain, signed checkpoints, `chattr +a`. The actor comes from `SO_PEERCRED`, never from the record | PT-13 (tamper detection) | **Built**; PT-13 passes on the Pi. Each record kind is pinned to the services that may write it (audit-record.v1 1.2.0). In the VM, root's overwrite of a segment is refused and the chain survives hard power cuts |
 | **Untrusted content cannot act** | A quarantined reader context with no tools; taint gating in the policy engine | RT-1..14 (prompt-injection red team) | **Built**; scripted adversary + live Gemma 4 E4B on the Mac (RT-1..7, 24/24 clean; [RT-2026-11-30.md](tests/redteam/results/RT-2026-11-30.md)). RT-8..14 need later phases |
 | **Writes need you, not the model** | Pending-actions queue; approval bound to the payload's hash; step-up PIN; a separate executor process holds the only send credentials | AP-1 (changed payload rejected), AP-3 (expired approval rejected) | **Built**; **Mac: Executor + E3 drafts + E4 `GmailSender` + `DiscordPoster`** ([phase6-dev.md](docs/runbooks/phase6-dev.md)); Pi executor still Phase 6 |
-| **Voice cannot approve** | Approvals only from a paired device with a PIN. A TV saying "Hey Atlas, approve" does nothing | AP-2, RT-13 | Phase 6 |
+| **Voice cannot approve** | Approvals only from a paired HUD device with a PIN. Voice, typed text, and the planner are refused | AP-2. The room-microphone half of RT-13 (a TV saying the wake phrase) waits until that path exists ([ADR 0003](docs/adr/0003-voice-from-client-device.md)) | **Built and tested** (AP-2, `backend/tests/test_core_approvals.py`) |
 | **The kiosk cannot approve** | `atlas-ui` refuses a kiosk step-up, and `atlas-core` refuses a kiosk's decision on its own | AP-4 | **Built and tested** |
-| **Unattended work cannot write** | Scheduled research runs without write tools | UW-1..4 | Phase 5 (Mac interactive path has no unattended writer; overnight UW tests need the Pi) |
-| **Research never sees private data** | `atlas-research` has `PrivateNetwork=yes` and reaches the web only through the egress socket, with budgets, query caps and a kill switch | PT-14, KS-1 (stops within 2 s) | **Started on the Mac**: in-process gateway + runner + kill switch, optional loopback SearXNG + live fetch, LLM cited summary ([research-dev.md](docs/runbooks/research-dev.md)); Pi sandbox / egress research socket / off-hours still Phase 5 |
-| **Secrets stay in the secrets store** | `systemd-creds` per service; never in a prompt, a log or the repo; sensitive event fields go through `redact_for_log()` | PT-5, PT-6 | Contract fixed |
-| **The desktop holds no secrets** | Only its own WireGuard key. LM Studio and `atlas-hostd` are blocked outbound by Windows Firewall | PT-3, PT-10 | Phase 1 |
+| **Unattended work cannot write** | Scheduled research runs without write tools | UW-1..4 | **Built** for UW-1..3 (`backend/tests/test_core_registry.py`, `test_redteam_core.py`, `test_executor.py`). The Mac overnight queue and the weekday digest only propose; they do not send. UW-4 (the research user denied integration hostnames at the proxy) still needs the Pi egress path |
+| **Research never sees private data** | `atlas-research` has `PrivateNetwork=yes` and reaches the web only through the egress socket, with budgets, query caps and a kill switch | PT-14, KS-1 (stops within 2 s) | **Started on the Mac**: in-process gateway + runner + kill switch, optional loopback SearXNG + live fetch, LLM cited summary, and `--research-overnight` (01:00–06:00 local) ([research-dev.md](docs/runbooks/research-dev.md)). Pi sandbox and the egress research socket are still later |
+| **Secrets stay in the secrets store** | `systemd-creds` per service; never in a prompt, a log or the repo; sensitive event fields go through `redact_for_log()` | PT-5, PT-6 | **Built** for `redact_for_log()` and per-service credentials (systemd-creds on the Pi, the macOS Keychain for the Mac grants). PT-5 and PT-6 canary scans are not recorded as run |
+| **The desktop holds no secrets** | Only its own WireGuard key. LM Studio and `atlas-hostd` are blocked outbound by Windows Firewall | PT-3, PT-10 | **Firewall rules applied on the desktop (2026-11-28)** ([wireguard.md](docs/runbooks/wireguard.md)); `atlas-hostd` refuses any source but the Pi (tested on a fake platform). PT-3 (outbound capture) and PT-10 (rogue host, no handshake) have not been run |
 | **Only the Pi may talk to `atlas-hostd`** | Source address checked before a request is parsed; size and time limits; refuses to bind `0.0.0.0` | `hostd/tests/` | **Built and tested** (on a simulated platform) |
 | **Wake-on-LAN cannot be abused into a DoS** | Wake rate limits and off-hours policy in code; a wake ATLAS did not cause raises an alert; idle sleep enforced by `atlas-hostd` | OW-1..4, RT-12 | **Built on both sides**; real wake needs the desktop |
-| **Financial data is minimised** | A fixed watchlist with ~20 decoy tickers; the portfolio file is encrypted with a passphrase held in RAM; amounts not spoken by default; no broker credentials, no trading | PT-15, PT-16, RT-15, MK-1..4 | Phase 4 |
+| **Financial data is minimised** | A fixed watchlist with ~20 decoy tickers; the portfolio file is encrypted with a passphrase held in RAM; amounts not spoken by default; no broker credentials, no trading | PT-15, PT-16, RT-15, MK-1..4 | **Built on the Mac**: AES-256-GCM file, per-install decoys, a rate-limited passphrase kept in memory, amounts omitted from the default answer and from privacy mode, no broker login and no trade tool (RT-15; `backend/tests/test_portfolio.py`, `test_redteam_core.py`). PT-15 (an egress capture) and MK-1..4 (a golden ledger with splits and dividends) are not in the suite |
 | **Every event matches the contract** | The mock server validates every frame against `events.v1` and the state machine | `backend/tests/test_contracts.py`, `test_mock_server.py` | **Built and tested** |
 | **Dependencies are hash-pinned** | `--require-hashes` lockfiles; `npm ci --ignore-scripts`; models as GGUF/ONNX/safetensors with recorded SHA-256, never pickle | PT-7 | In force |
 
@@ -250,9 +253,12 @@ rehearsed).
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/phases-light.svg">
-    <img src="docs/assets/phases.svg" alt="Build status: Step C0, atlas-hostd, the HUD and the Pi foundations merged; Phase 0 Pi bring-up done; Phase 1 and Phase 2 software built; Phases 3 and 4 on the Mac; Phase 5 interactive research started on the Mac; Phase 6 write path started on the Mac with FakeSender" width="100%">
+    <img src="docs/assets/phases.svg" alt="Build-status graphic from an earlier pass: C0, hostd, the HUD and the Pi foundations merged; Phase 0 drawn in progress; Phases 1 and 2 software built; Phases 3 and 4 started on the Mac; Phases 5 and 6 still drawn as planned. The table below is the current status." width="100%">
   </picture>
 </p>
+
+The graphic is from an earlier pass: it still draws Phase 0 as in progress and Phases 5 and 6
+as planned. The table is the current status.
 
 Contracts came first so three agents could build against them in parallel without
 inventing conflicting interfaces (PLAN.md §7.0). The security core (orchestrator, policy
@@ -274,17 +280,17 @@ works as one coherent design.
 | ARM64 VM | Debian 13 VM on the Mac standing in for the Pi: Python 3.13, provisioning, deploy, PT-1, power cuts | **Running**; results in [pi-verification.md](docs/runbooks/pi-verification.md) |
 | Pi bring-up | From a blank card to provisioning: card layout, then `base-os.sh` for fewer card writes, key-only SSH, a pass/fail check and the hardware inventory | **Done** on the Pi, 2026-11-20: all 11 steps (base setup, provisioning, firewall, first deploy, read-only root). Results in the runbook. | [pi-bringup.md](docs/runbooks/pi-bringup.md) |
 | Backup (Phase 0) | Nightly restic backup to two rotated USB drives, `atlas-backup` with read-only access and no network, restore runbook ([ADR 0002](docs/adr/0002-backup-restic-usb.md)) | **Merged**; tested end to end in the VM. On the Pi since 2026-11-25 but off: no drive yet, and the password needs the Pi's console |
-| WireGuard link (Phase 1) | `wg0` under systemd-networkd with an encrypted key, firewall mark (known issue D1), Windows tunnel template and firewall script | **Merged**; Pi side tested in the VM, the Pi's key created 2026-11-25; Windows side untested until the desktop |
+| WireGuard link (Phase 1) | `wg0` under systemd-networkd with an encrypted key, firewall mark (known issue D1), Windows tunnel template and firewall script | **Merged**; Pi side tested in the VM, the Pi's key created 2026-11-25. On the desktop (2026-11-28) the `atlas` tunnel and the ATLAS firewall rules were created and read back. A handshake with the Pi has not been tested |
 | Core-to-desktop link (Phase 1) | atlas-core's model flags from the owner's `/etc/atlas/core-link.conf`, checked against an allowlist and written as a systemd drop-in by `provision-pi.sh`; the LM Studio token as a credential ([core-link.md](docs/runbooks/core-link.md)) | **Merged**; tested on the Mac and in the VM (systemd 257). Applying it needs the desktop's WireGuard side and a Pi window |
 | Pi checks | `pi-verify.sh` (the root-only checklist items) and the plan for the next window ([window-2026-11-24.md](docs/runbooks/window-2026-11-24.md)) | **Merged**; all checks pass in a provisioned VM and on the Pi (window 2026-11-25) |
-| Voice on the Mac (Phase 3) | Tap-to-talk in the HUD with local Moonshine and Piper, end-of-speech detection, `--lan` for a phone on the same Wi-Fi ([voice-dev.md](docs/runbooks/voice-dev.md)) | **Merged**; works on an iPhone; not on the Pi yet |
-| Portfolio on the Mac (Phase 4) | Encrypted holdings, CSV import (terminal or HUD with a PIN), live quotes, alerts with rules set in the HUD, holdings view and value history ([portfolio-dev.md](docs/runbooks/portfolio-dev.md)) | **Merged** (events.v1 1.7.0); security-reviewed, fixes applied |
+| Voice on the Mac (Phase 3) | Tap-to-talk in the HUD with local Moonshine, Piper and Kokoro, end-of-speech detection, `--lan` for a phone on the same Wi-Fi ([voice-dev.md](docs/runbooks/voice-dev.md)) | **Merged**; works on an iPhone; not on the Pi yet |
+| Portfolio on the Mac (Phase 4) | Encrypted holdings, CSV import (terminal or HUD with a PIN), live quotes, alerts with rules set in the HUD, holdings view, value history, and Refresh prices (events.v1 1.9.0) ([portfolio-dev.md](docs/runbooks/portfolio-dev.md)) | **Merged**; security-reviewed, fixes applied |
 | Gmail and Calendar on the Mac (Phase 4) | Read-only grant in the macOS Keychain, Email and Calendar panels, questions through the isolated reader, follow-ups by reference ([google-dev.md](docs/runbooks/google-dev.md)), weekly Reconnect in the HUD (events.v1 1.8.0) | **Merged** after a security review (the follow-up commit for quoted subjects and follow-ups, and the HUD reconnect, were not reviewed: owner's choice) |
 | Discord on the Mac (Phase 4) | Reader bot token in the macOS Keychain, channel allowlist, Discord panel, questions through the isolated reader ([discord-dev.md](docs/runbooks/discord-dev.md)) | **Merged**; security-reviewed, fixes applied; not on the Pi yet |
 | RT-1..7 live on the Mac (Phase 4) | Hostile Gmail, Calendar and Discord provider responses through the real readers into Gemma 4 E4B ([tests/redteam/](tests/redteam/README.md)) | **Merged**; 24/24 clean on 2026-11-30 ([RT-2026-11-30.md](tests/redteam/results/RT-2026-11-30.md)) |
 | Interactive research on the Mac (Phase 5 started) | `queue_research` → search → fetch → **trafilatura** main text → verify → **LLM cited prose** in chat; fake corpus or private loopback SearXNG + live fetch (`deploy/searxng/`, engine bake-off kept); challenge pages rejected; Kill / kill switch; **`--research-overnight`** installs approved `research.schedule` into a SQLite queue and runs unattended work in **01:00–06:00** local (wake/sleep when hostd is on; OW sim tests) ([research-dev.md](docs/runbooks/research-dev.md)) | **Merged**; Pi socket sandbox and live 7-night desktop trial still open |
 | Interaction journal on the Mac | Append-only JSONL under `.atlas-dev/journal/`; **Settings → Activity** turn browser (Mac `/api/journal`); CLI `atlas.journal` ([journal-dev.md](docs/runbooks/journal-dev.md)) | **Merged** |
-| Write actions on the Mac (Phase 6 started) | Approve + PIN → `Executor` + E3 local drafts; E4 `--google-send` / `GmailSender`; `--discord-post` / `DiscordPoster` ([phase6-dev.md](docs/runbooks/phase6-dev.md)) | **In progress**; Pi `atlas-executor`, multi-channel poster allowlist, send-grant HUD reconnect still open |
+| Write actions on the Mac (Phase 6 started) | Approve + PIN → `Executor` + E3 local drafts; E4 `--google-send` / `GmailSender`; `--discord-post` / `DiscordPoster`; weekday `--portfolio-digest` proposes and does not send ([phase6-dev.md](docs/runbooks/phase6-dev.md), [portfolio-digest.md](docs/runbooks/portfolio-digest.md)) | **In progress**; Pi `atlas-executor`, multi-channel poster allowlist, send-grant HUD reconnect still open |
 
 Every phase ends with an ADR and recorded benchmarks.
 
@@ -312,8 +318,9 @@ Latency targets the phases are measured against (PLAN.md §3.3):
 
 - **Raspberry Pi 5 (8 GB)** on microSD only: a read-only overlay root, a writable data
   partition and a hard write budget of 100 MB/day.
-- **A USB conference speakerphone** with built-in echo cancellation, so ATLAS can hear
-  you over itself.
+- **The phone or computer running the HUD** is the microphone and the speaker: tap-to-talk,
+  with the browser's echo cancellation. A room microphone with "Hey Atlas" can come later
+  ([ADR 0003](docs/adr/0003-voice-from-client-device.md)).
 - **The Windows desktop** you already use, with an NVIDIA GPU (8 GB VRAM). ATLAS never
   loads a model when your own work leaves too little VRAM; it queues instead.
 - **Optionally a display on the Pi** for the kiosk. The HUD also runs in any browser on
@@ -385,7 +392,7 @@ Windows test checklist.
 ```sh
 cd hostd
 python -m atlas_hostd config.example.toml --fake-platform    # Mac only; set listener.address to 127.0.0.1 first
-../backend/.venv/bin/pytest                                  # 225 tests
+../backend/.venv/bin/pytest                                  # 238 tests
 python3 atlas_hostd/wol.py 02:00:00:00:00:01 --broadcast 192.0.2.255   # Wake-on-LAN test tool
 ```
 
@@ -421,11 +428,11 @@ cd ../../backend && .venv/bin/python -m atlas.ui_server.dev          # prints ht
   --base-url http://<desktop-lan-ip>:1234 --token-file ~/.atlas-dev/lmstudio-token --no-hostd
 ```
 
-Open the URL and accept the throwaway local certificate. Enter the pairing code, type a request, and approve a proposed email with PIN `0000`. The "send" only writes to the log.
+Open the URL and accept the throwaway local certificate. Enter the pairing code, type a request, and approve a proposed email with PIN `0000`. Without `--google-send` or `--discord-post`, the real executor writes a local draft under `.atlas-dev/drafts/` and nothing leaves the Mac.
 
 With the scripted model the panels and system status are samples (the weather says "Demo data"). With a real model, panels without a real source stay empty; `--demo-panels` brings the sample panels back. The System panel shows this Mac's own CPU, memory, temperature and disk writes, headed "This Mac".
 
-**Talk to it:** add `--voice` after the one-time setup in [docs/runbooks/voice-dev.md](docs/runbooks/voice-dev.md) (a Python 3.13 venv for onnxruntime and Piper, and ~310 MB of models checked against pinned SHA-256s). The model can run on this Mac too: LM Studio with `google/gemma-4-e4b` loaded and `--base-url http://127.0.0.1:1234`.
+**Talk to it:** add `--voice` after the one-time setup in [docs/runbooks/voice-dev.md](docs/runbooks/voice-dev.md) (a Python 3.13 venv for onnxruntime, Piper and Kokoro, and the pinned models in `backend/atlas/voice/models.py`, about 499 MB, SHA-256 checked). `--tts-voice` picks the voice; the same list is under **Settings → Spoken voice (TTS)**. The model can run on this Mac too: LM Studio with `google/gemma-4-e4b` loaded and `--base-url http://127.0.0.1:1234`.
 
 **Your portfolio:** `python -m atlas.integrations.market.portfolio init`, then `import` a Fidelity Positions CSV, in your own terminal ([docs/runbooks/portfolio-dev.md](docs/runbooks/portfolio-dev.md)); unlock it in the HUD's Portfolio panel.
 
@@ -434,7 +441,7 @@ With the scripted model the panels and system status are samples (the weather sa
 Real sources on the dev server (both settings are saved in the gitignored `--dir`, so later runs don't need the flags again):
 
 - **Weather:** `--weather LAT,LON` (rounded to 0.1°, about 11 km) and optionally `--weather-label "Home"`. `--weather off` forgets the location.
-- **Markets:** put a Twelve Data API key in `~/.atlas-dev/twelvedata-key` (mode 600, outside the repository; or pass `--market-key-file`). `--market-watch AAPL,MSFT` sets the tickers shown after the index ETFs; decoy tickers are added to every request and never shown. `--no-markets` skips market data for one run. ATLAS's own replies are formatted (bold, lists, code); anything from an untrusted source stays plain text. Settings has a °F/°C choice.
+- **Markets:** put a Twelve Data API key in `~/.atlas-dev/twelvedata-key` (mode 600, outside the repository; or pass `--market-key-file`). `--market-watch AAPL,MSFT` sets the tickers shown after the index ETFs; decoy tickers are added to every request and never shown. `--no-markets` skips market data for one run. **Refresh prices** on the Markets and Portfolio panels sends `markets.refresh` (events.v1 1.9.0): one quote round now if credits remain and a minute has passed since the last fetch. ATLAS's own replies are formatted (bold, lists, code); anything from an untrusted source stays plain text. Settings has a °F/°C choice. `--portfolio-digest` (with `--discord-post`) proposes the weekday 18:00 America/New_York digest; it still needs Approve + PIN ([portfolio-digest.md](docs/runbooks/portfolio-digest.md)).
 - **Gmail / Calendar / Discord:** `--google` and `--discord` after the Keychain setup in their runbooks.
 
 The Phase 2 acceptance checks run the same pieces in headless Chrome (needs Google Chrome, or `CHROME_BIN`):
@@ -463,7 +470,7 @@ proposal in [contracts/proposals/](contracts/proposals/) with a revision bump, r
 
 | Contract | What it fixes | Revision |
 |---|---|---|
-| [`events.v1.schema.json`](contracts/events.v1.schema.json) | Every event between the backend and the HUD | 1.8.0 |
+| [`events.v1.schema.json`](contracts/events.v1.schema.json) | Every event between the backend and the HUD | 1.9.0 |
 | [`hostd.v1.yaml`](contracts/hostd.v1.yaml) | The Pi ↔ `atlas-hostd` API (OpenAPI) | 1.1.0 |
 | [`audit-record.v1.schema.json`](contracts/audit-record.v1.schema.json) | The audit record format | 1.2.0 |
 | [`services.md`](contracts/services.md) | Service names, users, sockets, ports, secrets and egress allowlists | 1.8.0 |
