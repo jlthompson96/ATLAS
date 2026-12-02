@@ -385,3 +385,28 @@ def test_research_exception_cannot_reach_the_planner() -> None:
         if rel in RESEARCH_MESSAGE_ALLOW and not saw_chat:
             problems.append(f"{rel} no longer calls chat(); the tools=None check found nothing")
     assert problems == []
+
+
+def test_research_package_cannot_promote_text_into_trusted_context() -> None:
+    """Page text and summaries stay in the research package. They are not written as trusted memory
+    or planner parts, and atlas-core does not read the journal back (that log is for the human)."""
+    forbidden_calls = {"TrustedText", "PlannerContext", "remember_user_fact", "remember_tainted"}
+    forbidden_modules = ("atlas.core.prompt", "atlas.memory", "atlas.journal")
+    problems: list[str] = []
+    for path in (ATLAS / "research").rglob("*.py"):
+        rel = str(path.relative_to(ATLAS.parent))
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith(forbidden_modules):
+                problems.append(f"{rel} imports {node.module}")
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in forbidden_calls:
+                problems.append(f"{rel}:{node.lineno} calls {node.func.id}")
+            if isinstance(node, ast.Attribute) and node.attr == "summary" and rel.endswith("overnight.py"):
+                problems.append(f"{rel}:{node.lineno} reads a summary into the overnight digest")
+    for path in (ATLAS / "core").rglob("*.py"):
+        rel = str(path.relative_to(ATLAS.parent))
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("atlas.journal"):
+                problems.append(f"{rel} imports {node.module}")
+    assert problems == []
