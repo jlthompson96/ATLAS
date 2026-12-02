@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 from atlas.integrations.market.poller import MarketPoller
+from atlas.integrations.market.portfolio.link import MarketClient
 from atlas.integrations.market.twelvedata import Watchlist
 from tests.test_market import EXTRA, Clock, Provider, et
 
@@ -52,3 +54,57 @@ def test_refresh_now_refuses_when_day_budget_spent() -> None:
     )
     assert asyncio.run(poller.refresh_now()) == "RATE_LIMITED"
     assert provider.calls == []
+
+
+def test_socket_timeout_while_a_round_runs_is_not_unavailable(tmp_path: Path) -> None:
+    """Owner 2026-12-02: the 120 s wait must not report NOT_AVAILABLE for a round still running."""
+
+    async def go() -> None:
+        path = tmp_path / "market.sock"
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def hold(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            await reader.readline()
+            started.set()
+            await release.wait()
+            writer.write(b'{"ok":false,"code":"NOT_AVAILABLE"}\n')
+            await writer.drain()
+            writer.close()
+
+        server = await asyncio.start_unix_server(hold, path=path)
+        try:
+            code, _message = await MarketClient(path).markets_refresh(timeout_s=0.2)
+            assert started.is_set()
+            assert code is None
+        finally:
+            release.set()
+            server.close()
+            await server.wait_closed()
+
+    asyncio.run(go())
+
+
+def test_socket_reports_a_refusal_and_an_unreachable_service(tmp_path: Path) -> None:
+    async def go() -> None:
+        missing, _message = await MarketClient(tmp_path / "absent.sock").markets_refresh(timeout_s=0.05)
+        assert missing == "NOT_AVAILABLE"
+
+        path = tmp_path / "market.sock"
+
+        async def refuse(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            await reader.readline()
+            writer.write(b'{"ok":false,"code":"NOT_AVAILABLE","message":"Market data isn\'t running"}\n')
+            await writer.drain()
+            writer.close()
+
+        server = await asyncio.start_unix_server(refuse, path=path)
+        try:
+            code, message = await MarketClient(path).markets_refresh(timeout_s=0.5)
+            assert code == "NOT_AVAILABLE"
+            assert message == "Market data isn't running"
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    asyncio.run(go())

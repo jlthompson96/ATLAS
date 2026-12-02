@@ -21,7 +21,9 @@
   const creditsLeft = $derived(
     p?.data.credits ? Math.max(0, p.data.credits.limit_today - p.data.credits.used_today) : null
   );
-  const canRefresh = $derived(creditsLeft === null || creditsLeft > 0);
+  const canRefresh = $derived(
+    store.canRefreshMarkets && !store.privacy.on && (creditsLeft === null || creditsLeft > 0)
+  );
 
   async function refreshPrices(): Promise<void> {
     if (refreshing || !canRefresh) return;

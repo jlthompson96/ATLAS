@@ -176,6 +176,10 @@ export class HudStore {
   get canUnlock(): boolean {
     return this.device?.can_unlock_portfolio === true;
   }
+  /** Market capability (owner 2026-12-02): a remote device. The kiosk is view-only. */
+  get canRefreshMarkets(): boolean {
+    return this.device?.role === 'remote';
+  }
   get pendingCount(): number {
     return this.actions.length;
   }
@@ -413,12 +417,13 @@ export class HudStore {
   private async ask<T extends ClientType>(
     type: T,
     payload: ClientPayloads[T],
-    opts: { silent?: boolean; until?: (m: ServerMessage) => boolean } = {}
+    opts: { silent?: boolean; until?: (m: ServerMessage) => boolean; timeoutMs?: number } = {}
   ): Promise<Outcome> {
     const t = this.transport;
     if (!t?.isOpen) return fail('NO_CONNECTION', 'Not connected to ATLAS core.');
     const m = await t.request(type, payload, {
       until: opts.until,
+      timeoutMs: opts.timeoutMs,
       onSent: (seq) => {
         if (opts.silent) this.silent.add(seq);
       }
@@ -578,9 +583,13 @@ export class HudStore {
     return this.ask('portfolio.alert_rule', change, { silent: true });
   }
 
-  /** One quote round now if Twelve Data credits remain (events.v1 1.9.0). Markets + Portfolio update on success. */
+  /**
+   * One quote round now if credits remain (events.v1 1.9.0). The socket client waits 120 s and then,
+   * if the round is still running, answers ok rather than NOT_AVAILABLE (owner 2026-12-02). This wait
+   * is longer than that so the button hears that answer. Panels update when the round finishes.
+   */
   async refreshMarkets(): Promise<Outcome> {
-    return this.ask('markets.refresh', {}, { silent: true });
+    return this.ask('markets.refresh', {}, { silent: true, timeoutMs: 130_000 });
   }
 
   /**

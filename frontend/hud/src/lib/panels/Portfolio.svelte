@@ -24,7 +24,9 @@
       ? Math.max(0, markets.data.credits.limit_today - markets.data.credits.used_today)
       : null
   );
-  const canRefresh = $derived(creditsLeft === null || creditsLeft > 0);
+  const canRefresh = $derived(
+    store.canRefreshMarkets && !store.privacy.on && (creditsLeft === null || creditsLeft > 0)
+  );
 
   async function unlock(e: SubmitEvent): Promise<void> {
     e.preventDefault();

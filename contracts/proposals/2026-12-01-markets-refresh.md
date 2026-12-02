@@ -3,8 +3,8 @@
 - **Date:** 2026-12-01 (the change). This file was written on 2026-12-02. No proposal was on file when the revision was bumped.
 - **Author:** not recorded. The change is commit `876f78ee46974d9156f7aa3199cdc166926c4f72` (`phase6: DiscordPoster, markets refresh, weekday portfolio digest`). That commit does not name a proposal or an owner decision for this contract change.
 - **Contracts:** `contracts/events.v1.schema.json` (was 1.8.0), `contracts/services.md` (`market.sock` row; header was already 1.8.0), and one rule bullet in `contracts/README.md`.
-- **Bumps:** events.v1 MINOR to **1.9.0** (one new client message, empty payload; applied). services.md: the changelog records **1.7.3**; the header of `services.md` was not changed and still reads **1.8.0**. See open question 1.
-- **Status:** Applied in the tree on 2026-12-01 before this proposal existed. Filed for the owner to review. This proposal does not edit the contracts.
+- **Bumps:** events.v1 MINOR to **1.9.0** (one new client message, empty payload; applied 2026-12-01). services.md PATCH to **1.8.1** (the `market.sock` command and `BUSY`, plus `set_voice` and `ping` on `voice.sock`; applied with the owner decisions below). The changelog once said 1.7.3. That number is below 1.8.0 and was not written into the header. It is withdrawn.
+- **Status:** Approved by the owner 2026-12-02, with the decisions in the section below. events.v1 1.9.0 was already in the tree. services.md 1.8.1 is applied in this change.
 
 ## What
 
@@ -22,17 +22,17 @@ The same commit added this bullet under "Rules the schemas can't fully express":
 
 > **Manual market refresh (since events.v1 1.9.0).** `markets.refresh` (empty payload) goes from atlas-ui to atlas-market (`market.sock`) only, never through atlas-core. Any paired device may ask (markets are personal, not secret). atlas-market runs one quote round if the day's credit budget covers the request set and the provider's per-minute gap has elapsed; otherwise `RATE_LIMITED` (budget or throttle) or `BUSY` (a round already running) or `NOT_AVAILABLE` (no poller / fetch failed). On success the Markets and Portfolio panels update via the usual `panel.update`.
 
-That sentence is the only place that says who may send the message. No separate owner decision is recorded for it.
+That sentence was the only place that said who may send the message. The owner replaced it on 2026-12-02: the market capability (a remote device), refused in privacy mode, no step-up. The current bullet is in `contracts/README.md`.
 
-### 3. services.md, recorded as 1.7.3
+### 3. services.md
 
-The `market.sock` row gained one operation and one answer code. Nothing else in the file changed. The header stayed `**Schema revision:** 1.8.0`.
+The `market.sock` row gained one operation and one answer code. The 2026-12-01 commit left the header at 1.8.0 and the changelog said 1.7.3. The owner set the revision to **1.8.1** (PATCH).
 
 - Operations: the existing list, plus `markets.refresh` (one quote round now if credits allow, events.v1 1.9.0). `ping` stays last.
 - Answer codes: the existing list, plus `BUSY`. The changelog says "same codes as above", meaning `RATE_LIMITED`, `BUSY` and `NOT_AVAILABLE` from the events.v1 line. `BUSY` was not on this row before. It was already a `request.result` code.
 - The changelog calls the new operation out as having no sensitive fields. The events.v1 payload is empty. The row's existing sentence about the passphrase and the CSV is unchanged.
 
-`backend/atlas/integrations/market/portfolio/service.py` comments the server as "operations in services.md 1.7.3", which is the changelog's number, not the header's.
+`backend/atlas/integrations/market/portfolio/service.py` comments the server as operations in services.md 1.8.1.
 
 ## Why
 
@@ -44,8 +44,8 @@ PLAN §2.16 (R-MKT) already says the credit budget is enforced in code, and that
 
 This is what landed in the same commit. It is not a second copy of the contract.
 
-- atlas-ui handles `markets.refresh` in `backend/atlas/ui_server/session.py` (`_on_markets_refresh`). The handler does not check device capability, privacy mode, or a step-up token. It calls `markets_refresh()` and returns `request.result`.
-- atlas-ui forwards `{"op": "markets.refresh"}` on `market.sock` (`MarketClient.markets_refresh`). The wait is `REFRESH_TIMEOUT_S` = 120 seconds. A missing socket is `NOT_AVAILABLE` with message "There's no market service". A timeout or a non-dict reply becomes `NOT_AVAILABLE` with message "The portfolio service isn't reachable" (`_refused` when the reply is `None`).
+- atlas-ui handles `markets.refresh` in `backend/atlas/ui_server/session.py` (`_on_markets_refresh`). After the owner decision: `FORBIDDEN_DEVICE` unless `Device.can_refresh_markets` (a remote device; the kiosk is view-only), `PRIVACY_MODE` while privacy mode is on, and no step-up token. It then calls `markets_refresh()` and returns `request.result`.
+- atlas-ui forwards `{"op": "markets.refresh"}` on `market.sock` (`MarketClient.markets_refresh`). The wait is `REFRESH_TIMEOUT_S` = 120 seconds. A missing socket is `NOT_AVAILABLE` with message "There's no market service". A read timeout after the request was written is a round still running: the client returns success and does not use `NOT_AVAILABLE` (owner, 2026-12-02). A non-dict reply is still `NOT_AVAILABLE`.
 - atlas-market (`MarketServer._handle`) runs the poller's `refresh_now` when one is wired. With no poller it answers `NOT_AVAILABLE`, "Market data isn't running".
 - `MarketPoller.refresh_now` (`backend/atlas/integrations/market/poller.py`) refuses with `RATE_LIMITED` when the day's budget cannot cover `len(watchlist.requested)`, or when the last provider call was inside `MINUTE_MS` (61 seconds; the poller's existing gap, from the module comment: stay clear of the provider's rolling minute). It refuses with `BUSY` when a round lock is already held. Otherwise it runs one round (`_round_unlocked`). A failed fetch returns `NOT_AVAILABLE`. The messages sent on the socket are "No credits left today, or wait a minute after the last fetch", "A market round is already running", and "The quote fetch failed; try again later".
 - A successful round is the poller's existing round: it publishes the Markets panel and calls `on_quotes`, which is how the Portfolio panel updates. Decoys are still dropped before publish (D22). The round still goes out in chunks of `per_minute` (default 8) a minute apart when the request set is larger than that. `docs/runbooks/portfolio-dev.md` says one round here is about 48 symbols.
@@ -63,10 +63,10 @@ The `market.sock` change is additive. Existing operations are unchanged. An olde
 | Component | Change |
 |---|---|
 | events.v1 | New client type `markets.refresh`, payload `Empty`. Revision 1.9.0. |
-| services.md | `market.sock` lists `markets.refresh` and `BUSY`. Header left at 1.8.0. Changelog says 1.7.3. |
+| services.md | `market.sock` lists `markets.refresh` and `BUSY`. Header **1.8.1** (PATCH). The same revision adds `set_voice` and `ping` on `voice.sock`. |
 | contracts/README.md | The manual-refresh bullet quoted above. No new catalogue code. |
 | atlas-market | `markets.refresh` on `market.sock`; `MarketPoller.refresh_now`. |
-| atlas-ui | Forwards the client message to `market.sock`. No device, privacy, or step-up check in the handler. |
+| atlas-ui | Forwards the client message to `market.sock` after the market-capability and privacy checks. No step-up. |
 | HUD | **Refresh prices** on Markets and Portfolio. Generated types in `frontend/hud/src/lib/generated/events.ts` (`SCHEMA_REVISION` `1.9.0`). |
 | Mock server | Accepts the message and answers `ok`. |
 | nftables, egress | No new listener or host. The quote fetch uses the market provider path the poller already uses. |
@@ -77,16 +77,20 @@ The `market.sock` change is additive. Existing operations are unchanged. An olde
 - `backend/tests/test_markets_refresh.py::test_refresh_now_spends_credits_then_rate_limits` — one round spends one credit per requested symbol, and a second call inside the minute returns `RATE_LIMITED` without another fetch.
 - `backend/tests/test_markets_refresh.py::test_refresh_now_refuses_when_day_budget_spent` — a day budget that cannot cover the request set returns `RATE_LIMITED` and does not call the provider.
 - `backend/tests/test_contracts.py` loads events.v1 and checks client messages in general. It does not name `markets.refresh`.
-- No test in `test_markets_refresh.py` covers `BUSY`, `NOT_AVAILABLE`, the atlas-ui handler, or the 120 second client wait.
-- No HUD test mentions **Refresh prices**.
+- `backend/tests/test_markets_refresh.py::test_socket_timeout_while_a_round_runs_is_not_unavailable` — a read that ends while the handler is still in the round returns no failure code.
+- `backend/tests/test_markets_refresh.py::test_socket_reports_a_refusal_and_an_unreachable_service` — an immediate `NOT_AVAILABLE` and a missing socket still return `NOT_AVAILABLE`.
+- `backend/tests/test_ui_session.py::test_markets_refresh_requires_the_market_capability_and_privacy_off` — kiosk `FORBIDDEN_DEVICE`, privacy mode `PRIVACY_MODE`, remote with an empty payload (no step-up) calls atlas-market.
+- `BUSY` is still not covered by `test_markets_refresh.py`.
 
 ## Migration
 
-None for a 1.8.0 HUD: it never sends the new type. The services.md revision number was not written into the file; see open question 1.
+None for a 1.8.0 HUD: it never sends the new type. services.md is 1.8.1. The withdrawn changelog number 1.7.3 was never the file's header.
 
-## Open questions for the owner
+## Owner decisions (2026-12-02)
 
-1. **services.md revision.** The changelog says 1.7.3. The header still says 1.8.0, which was applied on 2026-11-30 (proposal `2026-11-30-google-reauth`). 1.7.3 is below 1.8.0, so the recorded number goes backwards, and the header was not bumped at all. Under the versioning rules, a wording or catalogue change after 1.8.0 is 1.8.1 (PATCH). A new operation treated like a new listener would be a MINOR (1.9.0). The earlier `market.sock` edits that only listed operations were PATCH (1.7.1, 1.7.2). Which number should the header and the changelog use?
-2. **Who may send it.** The README bullet says any paired device may ask, and the handler checks neither capability, privacy mode, nor a step-up token. A kiosk, or a device in privacy mode, can spend the shared daily credit budget. No owner decision for that sentence is on file. Is that the rule?
-3. **Why this message exists.** The commit and the README describe the button and the credit checks. PLAN §2.16's on-demand lookup example is "what's NVDA at?", not a full round from the HUD. Is the button what you wanted recorded as events.v1 1.9.0?
-4. **How long the caller waits.** The socket client gives up after 120 seconds (`REFRESH_TIMEOUT_S`). The comment on that constant says a full request set can take several provider minutes. The poller still sends a large set in per-minute chunks (default 8 symbols, 61 seconds apart). `docs/runbooks/portfolio-dev.md` puts this install's round at about 48 symbols, which is several chunks. A round that later succeeds can already have been reported to the HUD as `NOT_AVAILABLE` ("The portfolio service isn't reachable"). The contract does not say how long `markets.refresh` may take, or what the HUD is told if the wait ends first.
+The owner accepted this proposal and decided the questions that were open:
+
+1. **Authorization.** `markets.refresh` requires the market capability. That is a remote device (`Device.can_refresh_markets`). The kiosk is view-only and receives `FORBIDDEN_DEVICE`. Privacy mode refuses the request (`PRIVACY_MODE`). There is no step-up token.
+2. **services.md is 1.8.1**, on the header and in the changelog. It is a PATCH because it adds a command and the `BUSY` code on `market.sock`. The same bump adds `set_voice` and `ping` to the `voice.sock` row (proposal `2026-12-01-voice-set-voice`). 1.7.3 is not a revision of this file.
+3. **events.v1 1.9.0 stands** as the record of the HUD refresh. PLAN §2.16's "what's NVDA at?" sentence was not a decision against this message; the owner accepted the message as specified here.
+4. **The 120 s socket timeout is a required fix, and it is applied.** If the read ends while the round is still running, the client must not report `NOT_AVAILABLE`. `MarketClient.markets_refresh` treats that timeout as the round still running (success, no failure code). Panels update when the round finishes. A socket that never connects, or a round the server has already refused or failed, still returns its code. The HUD waits 130 s so it hears that answer instead of its own 10 s "no response".

@@ -34,11 +34,11 @@ Models (`atlas/voice/models.py`: fixed Hugging Face commits plus SHA-256; `fetch
 | File | Model | Licence |
 |---|---|---|
 | `moonshine-base-encoder.onnx`, `moonshine-base-decoder.onnx`, `moonshine-tokenizer.json` | Moonshine base, English, float | MIT |
-| `en_US-lessac-medium.onnx` (+ `.json`) | Piper voice **lessac** (default), 22.05 kHz | Model MIT; training data Blizzard 2013, non-commercial (fine under PLAN A10: personal use only) |
+| `en_US-lessac-medium.onnx` (+ `.json`) | Piper voice **lessac**, 22.05 kHz | Model MIT; training data Blizzard 2013, non-commercial (fine under PLAN A10: personal use only) |
 | `en_GB-alan-medium.onnx` (+ `.json`) | Piper voice **alan** (British male), 22.05 kHz | Model MIT; personal use under PLAN A10 |
 | `kokoro-v1.0.int8.onnx`, `voices-v1.0.bin`, `jarvis-prime.npy` | Kokoro **jarvis-prime** (broduer/Jarvis), 24 kHz | Apache-2.0; British-butler style vector — **not** a Paul Bettany / Marvel clone |
 
-Switch voices at runtime in **Settings → Spoken voice (TTS)** (`lessac` / `alan` / `jarvis-prime`), or start with `--tts-voice jarvis-prime`. Celebrity / film voice clones are not supported: ATLAS only loads the pinned voices above.
+Switch voices at runtime in **Settings → Spoken voice (TTS)**, or with `--tts-voice`. The default is `jarvis-deep` (owner, 2026-12-02). The ids are `TTS_VOICES` in `backend/atlas/voice/models.py`. Celebrity / film voice clones are not supported: ATLAS only loads the pinned voices above.
 
 ## Run it
 
@@ -48,8 +48,8 @@ With the model on this Mac (LM Studio, Gemma 4 E4B loaded, server on `127.0.0.1:
 ~/.lmstudio/bin/lms server start
 ~/.lmstudio/bin/lms load google/gemma-4-e4b --context-length 16384 -y
 cd backend
-# Kokoro British butler: --tts-voice jarvis-prime  |  Piper GB: alan  |  default US: lessac
-.venv/bin/python -m atlas.ui_server.dev --voice --tts-voice jarvis-prime \
+# Default voice is jarvis-deep. Piper GB: --tts-voice alan. US Piper: --tts-voice lessac.
+.venv/bin/python -m atlas.ui_server.dev --voice --tts-voice jarvis-deep \
   --backend lmstudio --base-url http://127.0.0.1:1234 \
   --model google/gemma-4-e4b --reasoning-effort none --no-hostd
 ```

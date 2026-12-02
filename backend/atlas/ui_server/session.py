@@ -408,7 +408,17 @@ class Session:
         await self._result(seq, code is None, code, message)
 
     async def _on_markets_refresh(self, seq: int, p: Json) -> None:
-        """events.v1 1.9.0: one quote round if credits allow; Markets + Portfolio update via panel.update."""
+        """events.v1 1.9.0. Owner 2026-12-02: the market capability, not in privacy mode, no step-up.
+
+        A remote device may ask. The kiosk is view-only. Markets and Portfolio update via panel.update
+        when the round finishes.
+        """
+        if not self.device.can_refresh_markets:
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't refresh markets")
+            return
+        if self.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", "Leave privacy mode to refresh prices")
+            return
         code, message = await self._backend.markets_refresh()
         await self._result(seq, code is None, code, message)
 

@@ -352,7 +352,16 @@ class Session:
         )
 
     async def _on_markets_refresh(self, seq: int, p: Json) -> None:
-        """events.v1 1.9.0: mock has no live poller; pretend the round succeeded."""
+        """events.v1 1.9.0. Owner 2026-12-02: remote devices only, not in privacy mode, no step-up.
+
+        The mock has no live poller; an allowed request pretends the round succeeded.
+        """
+        if self.device["role"] != "remote":
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't refresh markets")
+            return
+        if self.model.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", "Leave privacy mode to refresh prices")
+            return
         await self._result(seq, True)
 
     async def _on_portfolio_alert_rule(self, seq: int, p: Json) -> None:

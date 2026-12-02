@@ -148,6 +148,20 @@ def test_pinned_models_are_safe_formats_from_fixed_revisions() -> None:
         assert len(m.sha256) == 64
 
 
+def test_default_tts_voice_is_jarvis_deep() -> None:
+    """Owner 2026-12-02: jarvis-deep is the default, including both --tts-voice CLIs."""
+    import argparse
+
+    from atlas.ui_server.dev import build_parser
+    from atlas.voice.__main__ import _add_voice_arg
+
+    assert models.DEFAULT_TTS_VOICE == "jarvis-deep"
+    voice = argparse.ArgumentParser()
+    _add_voice_arg(voice)
+    assert voice.parse_args([]).tts_voice == "jarvis-deep"
+    assert build_parser().parse_args([]).tts_voice == "jarvis-deep"
+
+
 def test_tts_voice_alan_is_british_male_piper() -> None:
     voice = models.resolve_voice("alan")
     assert voice.onnx_name == "en_GB-alan-medium.onnx"

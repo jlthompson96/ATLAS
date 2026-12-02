@@ -60,6 +60,14 @@ class Device:
     def can_unlock_portfolio(self) -> bool:
         return self.role == "remote"
 
+    @property
+    def can_refresh_markets(self) -> bool:
+        """The market capability (owner, 2026-12-02): a remote device may ask for one quote round.
+
+        The kiosk is view-only (PLAN §4.5) and must not spend the shared credit budget.
+        """
+        return self.role == "remote"
+
 
 def _write_private(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
