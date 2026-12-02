@@ -161,6 +161,7 @@ PANEL_SENSITIVITY: Final[dict[str, str]] = {
     "email": "secret",
     "calendar": "secret",
     "discord": "secret",
+    "digest": "personal",
 }
 PANEL_KEYS: Final = frozenset({"panel_id", "sensitivity", "redacted", "updated_at", "stale_since", "data"})
 PANEL_REQUIRED: Final = frozenset({"panel_id", "sensitivity", "redacted", "updated_at", "data"})

@@ -43,7 +43,7 @@ from atlas.core.taint import (
     VarRef,
     size_bucket,
 )
-from atlas.egress.research_api import BUDGET_INTERACTIVE, ResearchGateway
+from atlas.egress.research_api import BUDGET_INTERACTIVE, BUDGET_UNATTENDED, ResearchGateway
 from atlas.llm.interface import LLMBackend, ToolSpec
 from atlas.memory.store import MemoryStore
 from atlas.policy.engine import Allowlists, ArgTaint, Decision, ProposedAction
@@ -460,6 +460,7 @@ class ResearchQueue:
     """
 
     BUDGET_INTERACTIVE: Final = {k: BUDGET_INTERACTIVE[k] for k in ("steps", "time_s", "tokens", "bytes")}
+    BUDGET_UNATTENDED: Final = {k: BUDGET_UNATTENDED[k] for k in ("steps", "time_s", "tokens", "bytes")}
 
     def __init__(
         self,
@@ -483,6 +484,7 @@ class ResearchQueue:
     async def enqueue(self, question: str, *, unattended: bool) -> ResearchTask:
         task = ResearchTask("task-" + secrets.token_hex(6), question, unattended)
         self.tasks.append(task)
+        budget = dict(self.BUDGET_UNATTENDED if unattended else self.BUDGET_INTERACTIVE)
         await self._events.emit(
             "task.progress",
             {
@@ -492,7 +494,7 @@ class ResearchQueue:
                 "title": question[:120],
                 "redacted": False,
                 "step": 0,
-                "budget": dict(self.BUDGET_INTERACTIVE),
+                "budget": budget,
                 "used": {"steps": 0, "time_s": 0, "tokens": 0, "bytes": 0},
                 "unattended": unattended,
             },
@@ -674,7 +676,7 @@ class ProposeAction(Tool):
         "payload in the HUD and approves it with a PIN. Give kind, summary and exactly the fields of that kind:\n"
         "- email.send: to, body; optional subject, cc, in_reply_to (the $EMAIL_n being answered). "
         'For the account owner use to: ["myself"] (or me/self) — a real address is fine too.\n'
-        "- discord.post: content (required); channel_id optional when exactly one channel is allowlisted.\n"
+        "- discord.post: content; optional channel_id when exactly one channel is allowlisted (omit it then).\n"
         "- research.schedule: question, every_minutes (60 to 10080).\n"
         "When the user asks you to post or email, gather what you need and call propose_action in the same "
         "turn — do not ask them to confirm the draft in chat (the HUD + PIN is the confirmation).\n"

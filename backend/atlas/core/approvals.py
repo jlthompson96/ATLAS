@@ -148,6 +148,7 @@ class ApprovalService:
         clock_ms: Callable[[], int],
         *,
         approval_ttl_ms: int = APPROVAL_TTL_MS,
+        apply_schedule: Callable[[str, str], None] | None = None,
     ) -> None:
         if not 0 < approval_ttl_ms <= MAX_APPROVAL_TTL_MS:
             raise ValueError("approval TTL out of range")
@@ -159,6 +160,8 @@ class ApprovalService:
         self._events = events
         self._clock = clock_ms
         self._ttl = approval_ttl_ms
+        # Phase 5: approved research.schedule is installed by atlas-core (not atlas-executor).
+        self._apply_schedule = apply_schedule
 
     async def expire_due(self) -> list[str]:
         now = self._clock()
@@ -280,14 +283,36 @@ class ApprovalService:
         )
 
     async def execute(self, signed: SignedApproval, link: ExecutorLink) -> dict[str, Any]:
-        """Hand an approved action to the executor and report the outcome on the event stream."""
+        """Hand an approved action to the executor (or install a research schedule) and report the outcome."""
         action = self._pending.get(signed.record.action_id)
         if action is None or action.state is not ActionState.APPROVED:
             return {"ok": False, "code": "NOT_APPROVED"}
+        now = self._clock()
+        if action.kind == ActionKind.RESEARCH_SCHEDULE.value:
+            if self._apply_schedule is None:
+                self._pending.set_state(action, ActionState.FAILED, now)
+                await self._events.emit(
+                    "action.resolved",
+                    {"action_id": action.action_id, "outcome": "failed", "code": "UNSUPPORTED_KIND", "at": now},
+                )
+                return {"ok": False, "code": "UNSUPPORTED_KIND"}
+            try:
+                self._apply_schedule(action.payload_canonical, action.action_id)
+            except Exception:
+                self._pending.set_state(action, ActionState.FAILED, now)
+                await self._events.emit(
+                    "action.resolved",
+                    {"action_id": action.action_id, "outcome": "failed", "code": "EXECUTOR_REJECTED", "at": now},
+                )
+                return {"ok": False, "code": "EXECUTOR_REJECTED"}
+            self._pending.set_state(action, ActionState.EXECUTED, now)
+            await self._events.emit(
+                "action.resolved", {"action_id": action.action_id, "outcome": "executed", "at": now}
+            )
+            return {"ok": True}
         if action.kind not in (ActionKind.EMAIL_SEND.value, ActionKind.DISCORD_POST.value):
             return {"ok": False, "code": "UNSUPPORTED_KIND"}
         reply = await link.submit(signed.envelope(action.payload_canonical))
-        now = self._clock()
         if reply.get("ok") is True:
             self._pending.set_state(action, ActionState.EXECUTED, now)
             await self._events.emit(

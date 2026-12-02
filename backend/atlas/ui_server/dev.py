@@ -266,6 +266,7 @@ def build_core(
     self_address: str | None = None,
     discord_channels: frozenset[str] | None = None,
     channel_labels: dict[str, str] | None = None,
+    apply_schedule: Callable[[str, str], None] | None = None,
 ) -> CoreStack:
     """atlas-core with the given (default: scripted) model, demo mail (unless real mail is on), a throwaway
     approval key, and (unless ``executor`` is injected) the real in-process executor with Mac senders."""
@@ -301,7 +302,16 @@ def build_core(
         )
     devices, stepups = DeviceDirectory(), StepUpRegistry(clock_ms)
     key = Ed25519PrivateKey.generate()
-    approvals = ApprovalService(runtime.pending, devices, stepups, ApprovalSigner(key), audit, hub, clock_ms)
+    approvals = ApprovalService(
+        runtime.pending,
+        devices,
+        stepups,
+        ApprovalSigner(key),
+        audit,
+        hub,
+        clock_ms,
+        apply_schedule=apply_schedule,
+    )
     link: ExecutorLink
     exec_audit: RecordingAuditSink
     fake_email: FakeSender | GmailSender
@@ -618,6 +628,27 @@ async def run(args: argparse.Namespace) -> int:
         else:
             research_gateway = LocalResearchGateway(egress_audit, search=fake_search)
             research_note = "Research: on (fake corpus; kill switch live)."
+    if args.research_overnight and not args.research:
+        raise SystemExit("--research-overnight needs --research (or --searx-url).")
+    schedule_store = None
+    apply_schedule = None
+    overnight_note = ""
+    if args.research_overnight:
+        from atlas.research.overnight import install_schedule_from_approval
+        from atlas.research.schedule_store import ScheduleStore
+
+        schedule_store = ScheduleStore(directory / "research-schedules.sqlite3")
+
+        def apply_schedule(payload_canonical: str, action_id: str) -> None:
+            assert schedule_store is not None
+            install_schedule_from_approval(
+                schedule_store, payload_canonical, action_id=action_id, now_ms=now_ms()
+            )
+
+        overnight_note = (
+            "Overnight research: 01:00–06:00 local; approved research.schedule runs unattended "
+            "(wake/sleep when hostd is configured; local digest only)."
+        )
     link: Link | None = None
     if args.backend == "lmstudio":
         link = await build_link(args, audit, sys.stdout, events=hub)
@@ -679,6 +710,7 @@ async def run(args: argparse.Namespace) -> int:
         self_address=self_address,
         discord_channels=discord_channels,
         channel_labels=channel_labels,
+        apply_schedule=apply_schedule,
     )
     control = core.control
     sleeper = (
@@ -820,6 +852,32 @@ async def run(args: argparse.Namespace) -> int:
         )
     stop = asyncio.Event()
     retention = asyncio.ensure_future(run_retention(core.runtime.memory, stop))  # PT-12, as atlas-core
+    overnight_task = None
+    if args.research_overnight:
+        from atlas.research.overnight import OvernightResearchWorker
+
+        assert schedule_store is not None
+
+        async def emit_digest_panel(payload: dict[str, Any]) -> None:
+            # Digest is core-owned on the Mac overnight path (no atlas-research peer process yet).
+            await hub.emit("panel.update", payload)
+
+        async def emit_wake_alert(payload: dict[str, Any]) -> None:
+            await hub.emit("alert", payload)
+
+        overnight = OvernightResearchWorker(
+            schedule_store,
+            core.runtime.research,
+            power=link.controller if link is not None else None,
+            emit_alert=emit_wake_alert,
+            emit_digest_panel=emit_digest_panel,
+            jitter_s=0.0,
+        )
+        # So Approve + PIN installs into the same store the worker reads.
+        core.approvals._apply_schedule = (  # noqa: SLF001 - Mac wire-up after CoreStack build
+            lambda payload, action_id: overnight.install_approved(payload, action_id=action_id)
+        )
+        overnight_task = asyncio.ensure_future(overnight.run(stop))
     digest_task = None
     digest_note = ""
     if args.portfolio_digest:
@@ -905,6 +963,8 @@ async def run(args: argparse.Namespace) -> int:
         print(discord_notify_note)
     if research_note:
         print(research_note)
+    if overnight_note:
+        print(overnight_note)
     print(journal_note)
     print("  Re-read later: .venv/bin/python -m atlas.journal show")
     if google_send_note:
@@ -933,7 +993,7 @@ async def run(args: argparse.Namespace) -> int:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
     await stop.wait()
-    for task in (sleeper, weather, host_status, markets, google, discord, retention, digest_task):
+    for task in (sleeper, weather, host_status, markets, google, discord, retention, digest_task, overnight_task):
         if task is not None:
             task.cancel()
     await server.stop()
@@ -1016,6 +1076,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--research",
         action="store_true",
         help="run interactive research (fake corpus, or --searx-url; research-dev.md)",
+    )
+    parser.add_argument(
+        "--research-overnight",
+        action="store_true",
+        help=(
+            "Phase 5: run approved research.schedule jobs in the 01:00–06:00 local window "
+            "(needs --research; wake/sleep when hostd is configured; research-dev.md)"
+        ),
     )
     parser.add_argument(
         "--searx-url",

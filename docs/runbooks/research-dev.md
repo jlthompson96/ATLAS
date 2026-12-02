@@ -1,6 +1,6 @@
 # Runbook: interactive research on your Mac
 
-Source: PLAN §2.13, Phase 5 first slice. Off-hours wake, nftables, and the Pi `atlas-research` sandbox come later.
+Source: PLAN §2.13 / §5.5, Phase 5. Interactive research is on the Mac; overnight schedule + window policy are on the Mac with optional hostd wake. Pi `atlas-research` sandbox / egress socket / nftables still later.
 
 ## What this gives you
 
@@ -108,18 +108,38 @@ docker compose -f deploy/searxng/docker-compose.yml up -d --force-recreate
 
 Live-fetched HTML uses **trafilatura** (Apache-2.0) from the optional `research` extra to keep article text and drop nav/footer chrome. Install comes with `requirements-dev.lock` (`relock.sh` includes `--extra research`). If trafilatura is missing or returns nothing, ATLAS falls back to the HTML sanitizer’s visible text. Challenge / Cloudflare pages are still rejected before anything is stored.
 
+## Overnight / scheduled research (01:00–06:00 local)
+
+Approve a `research.schedule` (question + `every_minutes` ≥ 60) with HUD + PIN. ATLAS installs it into `--dir/research-schedules.sqlite3` (not via the executor). With `--research-overnight`, the overnight worker:
+
+1. Sleeps until the next **01:00** local open of the research window.
+2. Inside the window, for each due schedule: wake the desktop with `SCHEDULED_RESEARCH` when hostd is configured (Mac `--no-hostd` treats the host as already up), run the question as an **unattended** research task (no write tools; UW-1), then mark the next run.
+3. Wake failures retry at **+10** and **+20** minutes; after **3** failures → critical local `WAKE_FAILED` alert + morning digest entry (never email/Discord).
+4. When the queue drains → `QUEUE_DRAINED` sleep request (hostd may refuse if you are active).
+5. Outside the window ATLAS **never wakes** for research (OW-1).
+
+```sh
+.venv/bin/python -m atlas.ui_server.dev --research --research-overnight \
+  --backend lmstudio --base-url http://127.0.0.1:1234 \
+  --model google/gemma-4-e4b --reasoning-effort none --no-hostd
+```
+
+Propose in chat: *“Schedule research on solar panels every day”* → Approve + PIN. Or wait until 01:00 with a schedule already installed.
+
+Simulated 7-night / OW checks: `tests/test_research_overnight.py`. A real 7-night desktop trial still needs hostd + WoL.
+
 ## Tests
 
 ```sh
 cd backend
-.venv/bin/pytest tests/test_research.py tests/test_redteam_core.py -q
+.venv/bin/pytest tests/test_research.py tests/test_research_overnight.py tests/test_redteam_core.py -q
 ```
 
-Covers provenance (RT-8), private addresses (RT-9), oversize bodies (RT-11), citation verification, kill-switch revocation, mocked SearXNG JSON / live-fetch SSRF guards, and main-content extraction.
+Covers provenance (RT-8), private addresses (RT-9), oversize bodies (RT-11), citation verification, kill-switch revocation, mocked SearXNG JSON / live-fetch SSRF guards, main-content extraction, and off-hours schedule / wake policy (OW-1..2 style + 7-night sim).
 
 ## Not in this slice
 
 - Unix socket `/run/atlas/egress-research.sock` and `PrivateNetwork=yes` sandbox (Pi)
-- Overnight window, WoL, morning digest drain (needs desktop link)
+- Live 7-night acceptance against the real Windows desktop (software + sim tests are in; hardware trial open)
 - nftables allowlists for engine hostnames (Pi)
 - `research.run` one-off approval kind (still a contracts proposal)
