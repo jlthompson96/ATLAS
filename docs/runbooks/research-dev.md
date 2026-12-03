@@ -5,7 +5,9 @@ Source: PLAN §2.13 / §5.5, Phase 5. Interactive research is on the Mac; overni
 ## What this gives you
 
 - Say **`research solar panels`** (scripted model) or ask the live model to research something.
-- ATLAS queues a task, searches (fake corpus by default, or a private SearXNG), fetches pages through the research gateway, extracts **main content** with trafilatura when the `research` extra is installed (else the HTML sanitizer), verifies quotes, then asks the Mac LLM for a short **cited** prose summary in chat (not a raw title/snippet dump). If the model is unavailable, chat gets a short fallback instead.
+- ATLAS queues a task, searches (fake corpus by default, or a private SearXNG), fetches pages through the research gateway, extracts **main content** with trafilatura when the `research` extra is installed (else the HTML sanitizer), verifies quotes, then asks the Mac LLM for a short **cited** prose summary in chat (not a raw title/snippet dump). Every `[src-N]` in that summary must name a source it was given (else it shows as `[unverified]`), and a summary with statements not linked to a source gets a note and the `citation_failures` flag. If the model is unavailable, chat gets a short fallback instead.
+- Live fetches refuse the Mac's own global IPv6 /64 (the home network), have a 30 s total deadline, and stop at once on Kill. Hidden page text (`display:none`, `font-size:0`) is dropped.
+- Overnight runs stop at 06:00. List, disable or delete approved schedules: `.venv/bin/python -m atlas.research.schedule_store --db .atlas-dev/research-schedules.sqlite3 list` (or `disable ID`, `delete ID`; no PIN, it only removes unattended work). At most 10 are enabled.
 - The **Research** panel shows progress; **Kill** / **Kill switch** stop the task and revoke its gateway token (KS-1).
 - Research never sees email, Discord, calendar or memory (existing `RESEARCH_NEEDS_USER` / PlainText question rules). Fetches need **provenance** (search hit or link from an already-fetched page). Private addresses are blocked (RT-9).
 
