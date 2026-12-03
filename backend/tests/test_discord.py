@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -395,6 +396,8 @@ def test_create_message_posts_json_and_rejects_bad_ids(monkeypatch: pytest.Monke
     assert mid == POST_MSG
     assert calls[-1][0].endswith(f"/channels/{CHANNEL}/messages")
     assert calls[-1][1] is not None and b"hello" in calls[-1][1]
+    # No mention ever resolves (@everyone, @here, roles, users).
+    assert json.loads(calls[-1][1])["allowed_mentions"] == {"parse": []}
     with pytest.raises(api.ApiError, match="bad channel"):
         api.create_message(FAKE_POSTER, "not-a-snowflake", "hi")
     with pytest.raises(api.ApiError, match="empty"):
@@ -415,10 +418,16 @@ def test_parse_poster_and_format_pending_notice() -> None:
             "redacted": False,
         }
     )
-    assert "email.send" in text and "Dana" in text
+    assert "`email.send`" in text
+    # The summary is planner text (possibly shaped by hostile mail): it never leaves the HUD.
+    assert "Dana" not in text and "lunch" not in text
     assert "secret@example.com" not in text and "NEVER" not in text
-    redacted = format_pending_notice({"redacted": True, "kind": "email.send", "summary": "x"})
-    assert "redacted" in redacted.lower()
+    # A kind that isn't a plain noun.verb id is not echoed either.
+    hostile = format_pending_notice({"kind": "email.send @everyone https://x.example", "summary": "x"})
+    assert "@everyone" not in hostile and "x.example" not in hostile and "an action" in hostile
+    assert format_pending_notice({"redacted": True, "kind": "email.send", "summary": "secret"}) == (
+        format_pending_notice({"kind": "email.send"})
+    )
 
 
 def test_pending_approval_notifier_posts_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -452,6 +461,7 @@ def test_pending_approval_notifier_posts_once(monkeypatch: pytest.MonkeyPatch) -
     assert len(posts) == 1
     assert posts[0][0].endswith(f"/channels/{CHANNEL}/messages")
     assert posts[0][1] is not None and b"email.send" in posts[0][1]
+    assert b"Dana" not in posts[0][1]
     assert FAKE_POSTER.encode() not in (posts[0][1] or b"")
 
 
@@ -477,6 +487,24 @@ def test_cli_setup_poster(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsy
     out = capsys.readouterr().out
     assert FAKE_POSTER not in out
     assert "approvals" in out.lower() or "#approvals" in out
+
+
+def test_cli_refuses_one_token_for_both_bots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_poster_api(monkeypatch)
+    path = tmp_path / "token.txt"
+    path.write_text(FAKE_TOKEN)
+    store = MemoryStore()
+    store.put(TOKEN_ITEM, {"token": FAKE_TOKEN})
+    with pytest.raises(SystemExit, match="reader bot's token"):
+        cli.main(["setup-poster", "--token-file", str(path), "--channel", f"{CHANNEL}:approvals"], store)
+    assert store.get(POSTER_ITEM) is None
+
+    path.write_text(FAKE_POSTER)
+    store = MemoryStore()
+    store.put(POSTER_ITEM, {"token": FAKE_POSTER, "notify_channel_id": CHANNEL, "notify_label": "#approvals"})
+    with pytest.raises(SystemExit, match="poster bot's token"):
+        cli.main(["setup", "--token-file", str(path), "--channel", f"{CHANNEL}:builds"], store)
+    assert store.get(TOKEN_ITEM) is None
 
 
 # --- security review fixes (Discord review, 2026-11-30) -------------------------------------------------------

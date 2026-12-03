@@ -13,6 +13,7 @@ file (never argv); delete the file after setup.
 from __future__ import annotations
 
 import argparse
+import hmac
 import platform
 import sys
 from pathlib import Path
@@ -66,12 +67,24 @@ def _parse_channel(spec: str) -> AllowedChannel:
     return AllowedChannel(cid, label)
 
 
+def _refuse_shared_token(store: SecretStore, token: str, other_item: str, role: str) -> None:
+    """The reader bot (no Send Messages) and the poster bot must be two bots: refuse one token for both."""
+    other = store.get(other_item)
+    stored = other.get("token") if isinstance(other, dict) else None
+    if isinstance(stored, str) and hmac.compare_digest(stored.encode(), token.encode()):
+        raise SystemExit(
+            f"That is the {role} bot's token. Create a separate bot: the reader may never send, "
+            "and the poster never reads (docs/runbooks/phase6-dev.md)."
+        )
+
+
 def setup(store: SecretStore, token_file: Path, channel_specs: list[str]) -> int:
     if not channel_specs:
         raise SystemExit("At least one --channel ID[:label] is required (threat T2: channel allowlist).")
     if len(channel_specs) > MAX_CHANNELS:
         raise SystemExit(f"At most {MAX_CHANNELS} channels.")
     token = _read_token_file(token_file)
+    _refuse_shared_token(store, token, POSTER_ITEM, "poster")
     channels = [_parse_channel(s) for s in channel_specs]
     if len({c.id for c in channels}) != len(channels):
         raise SystemExit("A channel is listed twice.")
@@ -92,6 +105,7 @@ def setup(store: SecretStore, token_file: Path, channel_specs: list[str]) -> int
 def setup_poster(store: SecretStore, token_file: Path, channel_spec: str) -> int:
     """Store a *separate* bot that may Send Messages in one notify channel (pending-approval notices)."""
     token = _read_token_file(token_file)
+    _refuse_shared_token(store, token, TOKEN_ITEM, "reader")
     channel = _parse_channel(channel_spec)
     try:
         name = api.verify_token(token)

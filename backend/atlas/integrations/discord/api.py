@@ -183,7 +183,8 @@ def create_message(token: str, channel_id: str, content: str) -> str:
     text = fit(content.strip(), MAX_POST_CONTENT)
     if not text:
         raise ApiError("empty message")
-    body = json.dumps({"content": text}, separators=(",", ":")).encode("utf-8")
+    # No mentions ever resolve: approved text or a notice must not ping @everyone, @here, roles or users.
+    body = json.dumps({"content": text, "allowed_mentions": {"parse": []}}, separators=(",", ":")).encode("utf-8")
     doc = _request(f"{API}/channels/{channel_id}/messages", token, data=body)
     if not isinstance(doc, dict):
         raise ApiError("create message isn't an object")
