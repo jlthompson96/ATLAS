@@ -58,7 +58,7 @@ from typing import Any
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from atlas.core.approvals import ApprovalService, DeviceDirectory, ExecutorLink, StepUpRegistry
-from atlas.core.auditing import RecordingAuditSink
+from atlas.core.auditing import JsonlAuditSink, RecordingAuditSink
 from atlas.core.control import (
     ControlServer,
     EventHub,
@@ -269,11 +269,18 @@ def build_core(
     channel_labels: dict[str, str] | None = None,
     apply_schedule: Callable[[str, str], None] | None = None,
     persona: str = DEFAULT_PERSONA,
+    audit_dir: Path | None = None,
 ) -> CoreStack:
     """atlas-core with the given (default: scripted) model, demo mail (unless real mail is on), a throwaway
     approval key, and (unless ``executor`` is injected) the real in-process executor with Mac senders."""
     hub = hub or EventHub()
-    audit = audit or RecordingAuditSink("atlas-core")
+    if audit is None:
+        # With audit_dir (the dev server), core and executor records are fsynced to disk (review N2).
+        audit = (
+            JsonlAuditSink("atlas-core", audit_dir, clock_ms=clock_ms)
+            if audit_dir
+            else RecordingAuditSink("atlas-core")
+        )
     recipients = {DEMO_CONTACT}
     if self_address:
         recipients.add(normalize_address(self_address))
@@ -322,6 +329,7 @@ def build_core(
     if executor is None:
         link, exec_audit, fake_email, fake_discord = build_mac_executor(
             key.public_key(),
+            exec_audit=JsonlAuditSink("atlas-executor", audit_dir, clock_ms=clock_ms) if audit_dir else None,
             clock_ms=clock_ms,
             nonce_path=nonce_path,
             drafts_dir=drafts_dir,
@@ -589,7 +597,8 @@ async def run(args: argparse.Namespace) -> int:
     sock_dir = Path(tempfile.mkdtemp(prefix="atlas-dev-", dir="/tmp"))
     sock = sock_dir / "core.sock"
 
-    hub, audit = EventHub(), RecordingAuditSink("atlas-core")
+    audit_dir = directory / "audit"  # fsynced JSONL, one file per actor and start (review N2)
+    hub, audit = EventHub(), JsonlAuditSink("atlas-core", audit_dir, clock_ms=now_ms)
     from atlas.journal import InteractionJournal
 
     journal = InteractionJournal(directory / "journal")
@@ -612,6 +621,7 @@ async def run(args: argparse.Namespace) -> int:
         )
     purged = journal.purge_expired()
     journal_note = f"Journal: {journal.path}" + (f" (purged {purged} old line(s))" if purged else "")
+    journal_note += f"\nAudit: {audit_dir}/ (fsynced JSONL; approval, write_ahead and write_result records)"
     research_gateway = None
     research_note = ""
     if args.searx_url and not args.research:
@@ -627,7 +637,7 @@ async def run(args: argparse.Namespace) -> int:
             searx_search,
         )
 
-        egress_audit = RecordingAuditSink("atlas-egress")
+        egress_audit = JsonlAuditSink("atlas-egress", audit_dir, clock_ms=now_ms)
         if args.searx_url:
             try:
                 searx_base = normalize_searx_base_url(args.searx_url)
@@ -724,6 +734,7 @@ async def run(args: argparse.Namespace) -> int:
         channel_labels=channel_labels,
         apply_schedule=apply_schedule,
         persona=args.persona,
+        audit_dir=audit_dir,
     )
     control = core.control
     sleeper = (
