@@ -190,7 +190,6 @@ def _google_mailbox_address() -> str | None:
     from atlas.integrations.google.keychain import (
         CLIENT_ITEM,
         GRANT_ITEM,
-        SEND_GRANT_ITEM,
         KeychainStore,
         StoreError,
     )
@@ -203,18 +202,17 @@ def _google_mailbox_address() -> str | None:
         client = oauth.Client.from_json(client_doc)
     except (OSError, StoreError, oauth.OAuthError, ValueError, TypeError):
         return None
-    # Prefer the send grant, but its token may not answer profile; fall through to the read grant.
-    for item in (SEND_GRANT_ITEM, GRANT_ITEM):
-        try:
-            raw = store.get(item)
-            if raw is None:
-                continue
-            grant = oauth.Grant.from_json(raw)
-            token, _ = oauth.refresh(client, grant, now_ms())
-            return api.mailbox_address(token)
-        except (OSError, StoreError, oauth.OAuthError, api.ApiError, ValueError, TypeError):
-            continue
-    return None
+    # The read grant only: the send grant (gmail.send) can't read the profile, and core-side code never
+    # touches it; only GmailSender does (review N7).
+    try:
+        raw = store.get(GRANT_ITEM)
+        if raw is None:
+            return None
+        grant = oauth.Grant.from_json(raw)
+        token, _ = oauth.refresh(client, grant, now_ms())
+        return api.mailbox_address(token)
+    except (OSError, StoreError, oauth.OAuthError, api.ApiError, ValueError, TypeError):
+        return None
 
 
 def build_mac_executor(

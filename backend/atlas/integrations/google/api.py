@@ -153,9 +153,8 @@ def rfc822_for_send(payload: dict[str, Any]) -> bytes:
     if cc:
         msg["Cc"] = ", ".join(str(a) for a in cc)
     msg["Subject"] = str(payload.get("subject") or "")
-    if "in_reply_to" in payload:
-        # Resource id, not a Message-ID header — recorded for humans; Gmail threading needs the real Message-ID.
-        msg["X-Atlas-In-Reply-To"] = str(payload["in_reply_to"])
+    # ``in_reply_to`` is ATLAS's own resource id (``gmail:msg/…``): it stays in the approval and the audit
+    # record and is never sent to the recipient (review N6).
     msg.set_content(str(payload["body"]))
     return msg.as_bytes()
 

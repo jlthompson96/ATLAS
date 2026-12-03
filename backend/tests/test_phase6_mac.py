@@ -79,3 +79,18 @@ def test_approve_runs_real_executor_with_local_draft() -> None:
             assert body["payload"] == sent
 
     run(go())
+
+
+def test_gmail_send_never_carries_atlas_resource_ids() -> None:
+    """Review N6: the gmail:msg/… id being answered stays in the approval and audit, never in the mail."""
+    from atlas.integrations.google.api import rfc822_for_send
+
+    raw = rfc822_for_send(
+        {
+            "to": ["dana@example.org"],
+            "subject": "Re: lunch",
+            "body": "Saturday works.",
+            "in_reply_to": "gmail:msg/18c2f01",
+        }
+    )
+    assert b"gmail:msg" not in raw and b"X-Atlas" not in raw
