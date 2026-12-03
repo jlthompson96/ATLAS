@@ -64,6 +64,7 @@ class InteractionJournal:
         self._lock = threading.Lock()
         # Recent pending cards so action.resolved lines can say Approved/Denied with kind + summary.
         self._pending_meta: dict[str, Json] = {}
+        self._last_purge_ms = self._clock()  # the dev server purges at startup; append() then purges daily
         # Owner-only: the journal holds the owner's own conversations.
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         directory.chmod(0o700)
@@ -85,6 +86,10 @@ class InteractionJournal:
     def append(self, type_: str, payload: Mapping[str, Any]) -> None:
         if type_ not in JOURNALED:
             return
+        if self._clock() - self._last_purge_ms >= 86_400_000:
+            # Retention holds while the server runs for days, not only at the next start (review N8).
+            self._last_purge_ms = self._clock()
+            self.purge_expired()
         clipped = _clip_payload(payload)
         with self._lock:
             clipped = self._enrich_action(type_, clipped)

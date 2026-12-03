@@ -108,7 +108,7 @@ def test_purge_drops_old_lines(tmp_path: Path) -> None:
     clock["t"] = 1_000_000 + 2 * 86_400_000  # two days later
     journal.append("alert", {"alert_id": "a2", "level": "info", "code": "KILLSWITCH", "message": "new"})
     removed = journal.purge_expired()
-    assert removed == 1
+    assert removed == 0  # the second append already purged (daily, while running)
     rows = journal.recent()
     assert len(rows) == 1 and rows[0].payload["alert_id"] == "a2"
 
@@ -145,3 +145,13 @@ def test_journal_tightens_an_existing_loose_file(tmp_path: Path) -> None:
     InteractionJournal(directory)
     assert stat.S_IMODE(directory.stat().st_mode) == 0o700
     assert stat.S_IMODE((directory / "interactions.jsonl").stat().st_mode) == 0o600
+
+
+def test_journal_purges_daily_while_running(tmp_path: Path) -> None:
+    now = [0]
+    j = InteractionJournal(tmp_path / "journal", retention_days=7, clock_ms=lambda: now[0])
+    j.append("transcript.final", {"role": "user", "text": "old"})
+    now[0] = 8 * 86_400_000  # eight days later, same process
+    j.append("transcript.final", {"role": "user", "text": "new"})
+    texts = [e.payload["text"] for e in j.iter_entries()]
+    assert texts == ["new"]
