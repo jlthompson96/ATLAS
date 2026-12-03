@@ -620,10 +620,11 @@ async def run(args: argparse.Namespace) -> int:
         args.research = True
         print("Note: --searx-url implies --research.")
     if args.research:
+        from atlas.egress.addresses import local_ipv6_prefixes
         from atlas.egress.gateway import (
             LocalResearchGateway,
             fake_search,
-            live_http_fetch,
+            live_http_fetch_for,
             normalize_searx_base_url,
             searx_search,
         )
@@ -636,7 +637,10 @@ async def run(args: argparse.Namespace) -> int:
                 raise SystemExit(f"--searx-url: {exc}") from exc
             search = searx_search(searx_base)
             # Real hits need a real GET; fake_fetch only knows the demo corpus.
-            research_gateway = LocalResearchGateway(egress_audit, search=search, fetch=live_http_fetch)
+            # The home LAN's global IPv6 prefix looks public: refuse it like any private address.
+            prefixes = local_ipv6_prefixes()
+            research_fetch = live_http_fetch_for(prefixes)
+            research_gateway = LocalResearchGateway(egress_audit, search=search, fetch=research_fetch)
             research_note = f"Research: on (SearXNG {searx_base} + live fetch; kill switch live)."
         else:
             research_gateway = LocalResearchGateway(egress_audit, search=fake_search)
