@@ -111,10 +111,16 @@ def extract_research_text(body: bytes, *, status: int = 200) -> PageText | None:
 
 def _html_body_text(raw: str, body: bytes) -> str:
     """Main-content text from HTML: trafilatura when available, else sanitize visible text."""
+    visible = sanitize(body, media_type="text/html").text.strip()
     extracted = _trafilatura_text(raw)
     if extracted:
-        return extracted
-    return sanitize(body, media_type="text/html").text.strip()
+        # trafilatura doesn't apply sanitize's hidden-text rules (display:none, font-size:0, white on white):
+        # keep only its lines that a reader of the page can see (review N5).
+        seen = " ".join(visible.split())
+        kept = [line for line in extracted.splitlines() if line.strip() and " ".join(line.split()) in seen]
+        if kept:
+            return "\n".join(kept)
+    return visible
 
 
 def _trafilatura_text(raw: str) -> str:
@@ -140,7 +146,8 @@ def _trafilatura_text(raw: str) -> str:
         return ""
     if not isinstance(out, str):
         return ""
-    return _WS_RE.sub(" ", out).strip()
+    # One line per paragraph, so the visible-text filter in _html_body_text can drop just the hidden ones.
+    return "\n".join(_WS_RE.sub(" ", line).strip() for line in out.splitlines() if line.strip())
 
 
 def _html_title(raw: str) -> str:
