@@ -101,7 +101,7 @@ from atlas.ui_server.mock import scenario as sc
 from atlas.ui_server.pin import hash_pin
 from atlas.uipeer import SameUserPeer
 from atlas.voice.link import VoiceClient
-from atlas.voice.models import DEFAULT_TTS_VOICE
+from atlas.voice.models import DEFAULT_TTS_VOICE, TTS_VOICES
 
 
 def portfolio_vault_exists(directory: Path) -> bool:
@@ -1061,16 +1061,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--tts-voice",
         default=DEFAULT_TTS_VOICE,
-        choices=(
-            "lessac",
-            "alan",
-            "jarvis-prime",
-            "jarvis-classic",
-            "jarvis-deep",
-            "bm_lewis",
-            "bm_george",
-            "bm_fable",
-        ),
+        choices=tuple(TTS_VOICES),
         help=(
             "TTS voice when --voice is on. Piper: lessac/alan. Kokoro butler blends: "
             "jarvis-deep (heaviest), jarvis-prime, jarvis-classic. Stock Kokoro British: "
