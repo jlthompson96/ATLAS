@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any
 
 import pytest
@@ -11,6 +12,7 @@ from atlas.executor.senders import DiscordPoster, SendOutcome
 from atlas.integrations.discord import api
 from atlas.integrations.discord.keychain import POSTER_ITEM, MemoryStore
 from atlas.integrations.discord.notify import parse_poster
+from atlas.policy.payloads import MAX_DISCORD_CONTENT
 
 CHANNEL = "110000000000000055"
 OTHER = "110000000000000066"
@@ -77,3 +79,25 @@ def test_discord_poster_missing_grant_and_api_errors(monkeypatch: pytest.MonkeyP
     assert run(DiscordPoster(_store()).send(PAYLOAD)).code == "SEND_FORBIDDEN"
 
     assert run(DiscordPoster(_store()).send({**PAYLOAD, "content": "   "})).code == "INVALID_PAYLOAD"
+
+
+def test_an_approved_post_is_sent_exactly_or_not_at_all(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review N1: the approval covers this exact text, so a post is never cut or trimmed to fit."""
+    sent: list[bytes] = []
+
+    def fake_request(url: str, token: str, *, data: bytes | None = None) -> Any:
+        assert data is not None
+        sent.append(data)
+        return {"id": "330000000000000099"}
+
+    monkeypatch.setattr(api, "_request", fake_request)
+    exact = "  " + "é" * 1990 + "  "  # 1994 characters, ~3990 UTF-8 bytes: within Discord's 2000 characters
+    assert run(DiscordPoster(_store()).send({**PAYLOAD, "content": exact})).ok
+    assert json.loads(sent[-1])["content"] == exact
+
+    too_long = "x" * (api.MAX_POST_CONTENT + 1)
+    assert run(DiscordPoster(_store()).send({**PAYLOAD, "content": too_long})).code == "INVALID_PAYLOAD"
+    assert len(sent) == 1
+    with pytest.raises(api.ApiError, match="too long"):
+        api.create_message(FAKE_POSTER, CHANNEL, too_long)
+    assert api.MAX_POST_CONTENT == MAX_DISCORD_CONTENT
