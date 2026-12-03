@@ -58,11 +58,14 @@ stage="$work/stage"
 mkdir -p "$stage"
 
 log "== building release $version"
-locks=() # the per-service runtime locks; the dev lock is resolved for the Mac and never ships
+locks=() # the per-service runtime locks
+# Locks resolved for the Mac never ship: the dev lock, and the Mac voice lock (Python 3.13 on macOS; the Pi's aarch64
+# voice lock comes with the atlas-voice deploy). atlas-release validates the lock of every service in services.conf,
+# enabled or not, and refuses pip-compile's "# via" lines, so shipping the Mac voice lock would abort every release.
+mac_only_locks=" backend/requirements-dev.lock backend/requirements-voice.lock "
 while IFS= read -r lock; do
-  if [ "$lock" != backend/requirements-dev.lock ]; then
-    locks+=("$lock")
-  fi
+  case "$mac_only_locks" in *" $lock "*) continue ;; esac
+  locks+=("$lock")
 done < <(git ls-files 'backend/requirements-*.lock')
 # ${locks[@]+...}: an empty array is "unbound" under set -u in the Mac's bash 3.2
 git archive --format=tar HEAD backend/atlas backend/pyproject.toml contracts deploy/provisioning/services.conf \

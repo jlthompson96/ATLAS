@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
+import tempfile
+from collections.abc import Iterator
 from pathlib import Path
+
+import pytest
 
 from atlas.integrations.market.poller import MarketPoller
 from atlas.integrations.market.portfolio.link import MarketClient
@@ -56,11 +61,21 @@ def test_refresh_now_refuses_when_day_budget_spent() -> None:
     assert provider.calls == []
 
 
-def test_socket_timeout_while_a_round_runs_is_not_unavailable(tmp_path: Path) -> None:
+@pytest.fixture
+def sock_dir() -> Iterator[Path]:
+    """A short directory for Unix sockets: macOS caps the path at 104 bytes, and pytest's tmp_path is longer."""
+    base = Path(tempfile.mkdtemp(prefix="atlas-mr-", dir="/tmp"))
+    try:
+        yield base
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
+def test_socket_timeout_while_a_round_runs_is_not_unavailable(sock_dir: Path) -> None:
     """Owner 2026-12-02: the 120 s wait must not report NOT_AVAILABLE for a round still running."""
 
     async def go() -> None:
-        path = tmp_path / "market.sock"
+        path = sock_dir / "market.sock"
         started = asyncio.Event()
         release = asyncio.Event()
 
@@ -85,12 +100,12 @@ def test_socket_timeout_while_a_round_runs_is_not_unavailable(tmp_path: Path) ->
     asyncio.run(go())
 
 
-def test_socket_reports_a_refusal_and_an_unreachable_service(tmp_path: Path) -> None:
+def test_socket_reports_a_refusal_and_an_unreachable_service(sock_dir: Path) -> None:
     async def go() -> None:
-        missing, _message = await MarketClient(tmp_path / "absent.sock").markets_refresh(timeout_s=0.05)
+        missing, _message = await MarketClient(sock_dir / "absent.sock").markets_refresh(timeout_s=0.05)
         assert missing == "NOT_AVAILABLE"
 
-        path = tmp_path / "market.sock"
+        path = sock_dir / "market.sock"
 
         async def refuse(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
             await reader.readline()
