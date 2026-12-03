@@ -18,6 +18,7 @@ from atlas.integrations.discord.keychain import POSTER_ITEM, SecretStore, StoreE
 
 log = logging.getLogger("atlas.discord.notify")
 
+
 def parse_poster(raw: Mapping[str, Any] | None) -> tuple[str, str, str] | None:
     """``(token, channel_id, label)`` or None if unset/unreadable."""
     if not isinstance(raw, dict):
