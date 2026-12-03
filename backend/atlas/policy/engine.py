@@ -183,6 +183,11 @@ def decide(inp: PolicyInput) -> Decision:
             return _deny("SCHEDULE_TOO_FREQUENT")
         if inp.args.has_refs:
             return _deny("TAINTED_ARG_REFUSED")
+        if inp.influence.tainted:
+            # Same rule as queue_research above: the question must be the user's own. A schedule then runs
+            # unattended every night, so a question shaped by hostile mail must not even reach the HUD
+            # (review 2026-12-03).
+            return _deny("RESEARCH_NEEDS_USER")
 
     warnings: list[ProposalWarning] = []
     if inp.args.has_refs and inp.args.tainted:
