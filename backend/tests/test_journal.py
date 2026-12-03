@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 from pathlib import Path
 
 from atlas.core.control import EventHub
@@ -110,3 +112,37 @@ def test_purge_drops_old_lines(tmp_path: Path) -> None:
     assert removed == 1
     rows = journal.recent()
     assert len(rows) == 1 and rows[0].payload["alert_id"] == "a2"
+
+
+def test_journal_is_owner_only_and_never_stores_action_payloads(tmp_path: Path) -> None:
+    """Review 2026-12-03: the payload of a proposed action (bodies, recipients) never reaches the journal file."""
+    directory = tmp_path / "journal"
+    j = InteractionJournal(directory, clock_ms=lambda: 1_000)
+    j.append(
+        "action.pending",
+        {
+            "action_id": "a" * 32,
+            "kind": "email.send",
+            "summary": "Reply to Dana",
+            "payload_canonical": '{"to":["dana@example.com"],"body":"PRIVATE-BODY"}',
+            "payload_sha256": "0" * 64,
+            "redacted": False,
+        },
+    )
+    raw = j.path.read_text()
+    assert "PRIVATE-BODY" not in raw and "dana@example.com" not in raw and "payload_canonical" not in raw
+    assert '"payload_sha256":"' + "0" * 64 in raw
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+    assert stat.S_IMODE(j.path.stat().st_mode) == 0o600
+    j.purge_expired()
+    assert stat.S_IMODE(j.path.stat().st_mode) == 0o600
+
+
+def test_journal_tightens_an_existing_loose_file(tmp_path: Path) -> None:
+    directory = tmp_path / "journal"
+    directory.mkdir(mode=0o755)
+    (directory / "interactions.jsonl").write_text("")
+    os.chmod(directory / "interactions.jsonl", 0o644)
+    InteractionJournal(directory)
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+    assert stat.S_IMODE((directory / "interactions.jsonl").stat().st_mode) == 0o600

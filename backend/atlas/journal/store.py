@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
@@ -31,6 +32,9 @@ JOURNALED: Final = frozenset(
 DEFAULT_RETENTION_DAYS: Final = 7
 MAX_LINE_BYTES: Final = 32 * 1024
 _FILE_NAME: Final = "interactions.jsonl"
+# Never written: the exact payload of a proposed action (email bodies, recipients, Discord text). The journal
+# keeps kind, summary and ``payload_sha256``; the payload itself lives only in core's pending store.
+_DROPPED: Final = frozenset({"payload_canonical"})
 
 
 @dataclass(frozen=True)
@@ -60,7 +64,11 @@ class InteractionJournal:
         self._lock = threading.Lock()
         # Recent pending cards so action.resolved lines can say Approved/Denied with kind + summary.
         self._pending_meta: dict[str, Json] = {}
-        directory.mkdir(parents=True, exist_ok=True)
+        # Owner-only: the journal holds the owner's own conversations.
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.chmod(directory, 0o700)
+        if self.path.exists():
+            os.chmod(self.path, 0o600)
 
     def subscriber(self) -> Any:
         """Sync ``EventHub`` subscriber: records ``JOURNALED`` types only."""
@@ -91,9 +99,11 @@ class InteractionJournal:
                 {"_truncated": True, "bytes": len(raw), "keys": sorted(payload.keys())[:20]},
             )
             raw = (json.dumps(stub.to_json(), separators=(",", ":")) + "\n").encode("utf-8")
-        with self._lock, self.path.open("a", encoding="utf-8") as fh:
-            fh.write(raw.decode("utf-8"))
-            fh.flush()
+        with self._lock:
+            fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            with os.fdopen(fd, "ab") as fh:
+                fh.write(raw)
+                fh.flush()
 
     def _enrich_action(self, type_: str, payload: Json) -> Json:
         """Attach kind/summary onto resolved rows from the matching pending card (same process)."""
@@ -195,14 +205,16 @@ class InteractionJournal:
                         continue
                     kept.append(raw + "\n")
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text("".join(kept), encoding="utf-8")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write("".join(kept))
             tmp.replace(self.path)
         return removed
 
 
 def _clip_payload(payload: Mapping[str, Any]) -> Json:
-    """Copy payload; trim very long transcript text so one line cannot dominate the file."""
-    out: Json = dict(payload)
+    """Copy payload without ``_DROPPED`` fields; trim very long transcript text so one line cannot dominate the file."""
+    out: Json = {k: v for k, v in payload.items() if k not in _DROPPED}
     text = out.get("text")
     if isinstance(text, str) and len(text) > 4000:
         out["text"] = text[:4000]
