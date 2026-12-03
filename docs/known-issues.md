@@ -29,7 +29,17 @@ The owner merged C's branch at `68d3945` before the second fix round. The review
 | DR-N7 | Low | — | `backend/atlas/integrations/discord/api.py` | A 429's `Retry-After` is ignored; at one request per channel every 30 seconds (≤ 20 channels, so ≤ 0.7 requests a second) that's within Discord's limits. | Honour `Retry-After` if 429s show up in logs. |
 | DR-N10 | Low | — | `backend/atlas/core/control.py` `check_item` | atlas-core doesn't check that a Discord channel ID is allowlisted; only the reader does. Adds nothing while atlas-discord holds both the token and the list. | Check in core if the allowlist moves into core's config on the Pi. |
 
-### Accepted (no fix planned)
+### From the Phase 5/6 security review (2026-12-03, fixes on `fix/phase56-hardening`)
+
+The review found no blockers. Fixed on that branch: F1 journal payloads, file modes and privacy mode; F2 the approval notice; F3 `allowed_mentions`; F4 one token for two bots; F5 the home IPv6 prefix; F6 fetch deadline and kill; F7 summary citations; F8 overnight window end and schedule revocation; F9 tainted `research.schedule`; F10 taint guards; N1 cut Discord posts; N2 durable Mac audit; N3 SearXNG digest; N4 fetch errors; N5 hidden trafilatura text; N6 the `X-Atlas-In-Reply-To` header; N7 the send grant in core. Still open:
+
+| ID | Severity | Blocks | Where | Problem | Agreed fix |
+|---|---|---|---|---|---|
+| PR-F11 | Low | — | `backend/atlas/ui_server/session.py` `_on_stepup_verify` | A step-up token is not bound to one action: events.v1 `StepupVerify` has no `action_id`. The token is single-use, bound to one device, lasts 60 s and the payload hash must still match. | A contract proposal adding an optional `action_id` to `stepup.verify`; the registry already supports binding. |
+| PR-F5b | Low | — | `backend/atlas/egress/gateway.py` live fetch | The dev Mac refuses its own global IPv6 /64, but not the home router's public IPv4 (a hairpin fetch to the router's WAN address). On the Pi the egress proxy takes `ATLAS_EGRESS_LAN_PREFIXES`. | Accept the WAN address in the same site-prefix list when the research gateway moves behind atlas-egress. |
+| PR-N8 | Low | — | `backend/atlas/ui_server/app.py` `_journal`, `backend/atlas/research/page_text.py` | `/api/journal` reads the file, and trafilatura parses a page (≤ 0.6 s at 512 KB), on the event loop. Retention is now daily. | `asyncio.to_thread` for both. |
+
+
 
 | ID | Note |
 |---|---|
