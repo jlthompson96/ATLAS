@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import stat
 from pathlib import Path
 
@@ -142,7 +141,7 @@ def test_journal_tightens_an_existing_loose_file(tmp_path: Path) -> None:
     directory = tmp_path / "journal"
     directory.mkdir(mode=0o755)
     (directory / "interactions.jsonl").write_text("")
-    os.chmod(directory / "interactions.jsonl", 0o644)
+    (directory / "interactions.jsonl").chmod(0o644)
     InteractionJournal(directory)
     assert stat.S_IMODE(directory.stat().st_mode) == 0o700
     assert stat.S_IMODE((directory / "interactions.jsonl").stat().st_mode) == 0o600

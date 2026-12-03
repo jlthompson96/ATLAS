@@ -66,9 +66,9 @@ class InteractionJournal:
         self._pending_meta: dict[str, Json] = {}
         # Owner-only: the journal holds the owner's own conversations.
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        os.chmod(directory, 0o700)
+        directory.chmod(0o700)
         if self.path.exists():
-            os.chmod(self.path, 0o600)
+            self.path.chmod(0o600)
 
     def subscriber(self) -> Any:
         """Sync ``EventHub`` subscriber: records ``JOURNALED`` types only."""
