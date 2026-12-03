@@ -25,7 +25,7 @@ from atlas.egress.research_api import (
     SearchRequest,
 )
 from atlas.llm.interface import LLMBackend
-from atlas.research.citations import Source, collapse_ws, extractive_claims, verify
+from atlas.research.citations import Source, check_summary_citations, collapse_ws, extractive_claims, verify
 from atlas.research.page_text import extract_research_text
 from atlas.research.store import ResearchResult, ResultStore
 from atlas.research.summarize import SUMMARIZE_DEADLINE_S, short_fallback, summarize_findings
@@ -176,6 +176,23 @@ async def run_task(
     if narrative is None:
         summary = short_fallback(spec.question, n_sources=len(sources), flags=flags)
     else:
+        # The model's [src-N] markers must name the evidence it was given, and its statements must be
+        # linked to that stored text (review F7; the extractive check above only proves the quotes exist).
+        cited = check_summary_citations(narrative, {c.source_id for c in report.claims})
+        log.info(
+            "research summary citations: %d/%d statements linked, %d unknown id(s)",
+            cited.linked,
+            cited.statements,
+            len(cited.unknown_ids),
+        )
+        narrative = cited.text
+        if not cited.ok:
+            if "citation_failures" not in flags:
+                flags.append("citation_failures")
+            narrative += (
+                "\n\n(Some statements above aren't linked to a fetched source: they have no [src-N] "
+                "or an [unverified] one. Treat them as the model's own words.)"
+            )
         summary = f"Research finished: {spec.question[:120]}\n\n{narrative}"
 
     result_id = "res-" + secrets.token_hex(6)

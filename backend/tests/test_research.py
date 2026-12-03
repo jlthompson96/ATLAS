@@ -822,3 +822,35 @@ def test_cancelling_a_fetch_closes_its_socket() -> None:
     with _drip_patches(drip):
         run(go())
     assert drip.peer_gone.wait(2.0), "the fetch thread kept reading after the kill"
+
+
+# --- review 2026-12-03 (F7): the summary's own citations are checked -------------------------------------
+
+
+def test_summary_citations_flag_unknown_ids_and_unlinked_statements() -> None:
+    from atlas.research.citations import check_summary_citations
+
+    ids = {"src-1", "src-2"}
+    good = check_summary_citations(
+        "Saturn has at least 146 known moons. Titan is the largest of them [src-1].\n\n"
+        "Its rings are mostly water ice particles [src-2].",
+        ids,
+    )
+    assert good.ok and good.statements == 3 and good.linked == 3
+
+    bad = check_summary_citations(
+        "Saturn has a hexagon-shaped storm at its north pole [src-9].\n\n"
+        "Engineers plan to land a crewed mission there by 2030, the model says.",
+        ids,
+    )
+    assert not bad.ok
+    assert bad.unknown_ids == ("src-9",)
+    assert "[src-9]" not in bad.text and "[unverified]" in bad.text
+    assert bad.linked == 0 and bad.statements == 2
+
+
+def test_evidence_excerpt_never_pads_with_unverified_page_text() -> None:
+    src = Source("src-1", "https://example.com/a", 0, "0" * 64, "OPENING TEXT THE QUOTE IS NOT IN.\n\nUnrelated body.")
+    claim = Claim(text="example.com: missing", source_id="src-1", quote="a quote that is nowhere")
+    pack = format_evidence([claim], [src])
+    assert "OPENING TEXT" not in pack and "a quote that is nowhere" in pack

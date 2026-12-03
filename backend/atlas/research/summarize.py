@@ -19,7 +19,7 @@ from typing import Final
 from urllib.parse import urlparse
 
 from atlas.llm.interface import LLMBackend, LLMError, Message, Role
-from atlas.research.citations import Claim, Source
+from atlas.research.citations import Claim, Source, collapse_ws
 
 log = logging.getLogger("atlas.research")
 
@@ -48,14 +48,13 @@ def format_evidence(claims: Sequence[Claim], sources: Sequence[Source]) -> str:
         url = src.url if src is not None else ""
         host = (urlparse(url).hostname or "source") if url else "source"
         # Prefer the verified passage; pad from the source body when the quote is short.
+        # Only text that starts at the verified quote: never the page's opening as a stand-in (review F7).
         excerpt = claim.quote.strip()
-        if src is not None and len(excerpt) < 400:
-            body = src.text.strip()
-            if excerpt and excerpt in body:
-                at = body.find(excerpt)
+        if src is not None and excerpt and len(excerpt) < 400:
+            body = collapse_ws(src.text)
+            at = body.find(excerpt)
+            if at >= 0:
                 excerpt = body[at : at + 1500].strip()
-            else:
-                excerpt = body[:1500].strip()
         block = f"[{claim.source_id}] {host}\nurl: {url[:200]}\nexcerpt: {excerpt[:1500]}"
         if size + len(block) + 2 > MAX_EVIDENCE_CHARS:
             parts.append("(further evidence truncated for the summary prompt.)")
