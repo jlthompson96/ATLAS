@@ -15,9 +15,10 @@ measured or reported, never assumed:
   ``gpu`` from hostd's NVML report when it has every field.
 - ``voice``: "unavailable": the voice service doesn't exist yet (Phase 3, ADR 0003).
 
-Card writes over 24 h come from ``/proc/diskstats`` like benchmark B10 (MB = 10^6 bytes, 512-byte sectors): since
-boot while the Pi has been up less than a day, else the delta to a sample about 24 h old, else (atlas-core restarted
-within the last day) the average daily rate since boot.
+Card writes over 24 h come from ``/proc/diskstats`` like benchmark B10 (MB = 10^6 bytes, 512-byte sectors), with
+``disk_write_window`` naming the window (events.v1 1.11.0): since boot while the Pi has been up less than a day
+(``since_boot``), else the delta to a sample about 24 h old (``last_24h``), else (atlas-core restarted within the last
+day) the average daily rate since boot (``daily_average``).
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from atlas.llm.interface import Health, LLMBackend
 from atlas.power.hostd import GpuReport, HostdApi, HostdError
@@ -43,6 +44,7 @@ DAY_S = 86_400.0
 SAMPLE_EVERY_S = 600.0  # one disk sample per 10 minutes is enough for a 24 h window (144 kept)
 SECTOR_BYTES = 512  # /proc/diskstats counts 512-byte sectors whatever the device's sector size
 VOICE = {"status": "unavailable", "wake_word": "off"}
+WriteSpan = Literal["since_boot", "last_24h", "daily_average"]  # host.status pi.disk_write_window (events.v1 1.11.0)
 
 
 class HostMetrics(Protocol):
@@ -57,24 +59,24 @@ class WriteWindow:
     """Writes over the last 24 h from a cumulative counter that starts at boot (any unit).
 
     Since boot while the machine has been up less than a day, else the delta to a sample about 24 h old, else
-    (the process restarted within the last day) the average daily rate since boot.
+    (the process restarted within the last day) the average daily rate since boot. :meth:`observe` says which.
     """
 
     def __init__(self) -> None:
         self._samples: deque[tuple[float, int]] = deque()
 
-    def observe(self, total: int, uptime: float, now: float) -> int:
+    def observe(self, total: int, uptime: float, now: float) -> tuple[int, WriteSpan]:
         if not self._samples or now - self._samples[-1][0] >= SAMPLE_EVERY_S:
             self._samples.append((now, total))
         # Keep exactly one sample at least a day old, so the window always has its start.
         while len(self._samples) > 1 and now - self._samples[1][0] >= DAY_S:
             self._samples.popleft()
         if uptime <= DAY_S:
-            return total  # the counters start at boot: this is the whole window
+            return total, "since_boot"  # the counters start at boot: this is the whole window
         start_t, start_total = self._samples[0]
         if now - start_t >= DAY_S:
-            return total - start_total
-        return round(total * DAY_S / uptime)
+            return total - start_total, "last_24h"
+        return round(total * DAY_S / uptime), "daily_average"
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,11 +113,13 @@ class PiMetrics:
         last, self._last_cpu = self._last_cpu, cpu
         busy, total = (cpu.busy - last.busy, cpu.total - last.total) if last else (cpu.busy, cpu.total)
         mem_total, mem_available = self._memory()
+        sectors, window = self._writes.observe(self._sectors(), self._uptime(), self._clock())
         return {
             "cpu_pct": round(100.0 * busy / total, 1) if total > 0 else 0.0,
             "ram_pct": round(100.0 * (mem_total - mem_available) / mem_total, 1),
             "temp_c": round(self._temp(), 1),
-            "disk_write_mb_24h": round(self._writes_24h() * SECTOR_BYTES / 1e6, 1),
+            "disk_write_mb_24h": round(sectors * SECTOR_BYTES / 1e6, 1),
+            "disk_write_window": window,
         }
 
     def _cpu(self) -> _Cpu:
@@ -148,9 +152,6 @@ class PiMetrics:
 
     def _uptime(self) -> float:
         return float((self._proc / "uptime").read_text().split()[0])
-
-    def _writes_24h(self) -> int:
-        return self._writes.observe(self._sectors(), self._uptime(), self._clock())
 
 
 class HostStatusPublisher:

@@ -22,6 +22,23 @@ export function systemLabels(machine: HostMachine): SystemLabels {
   return machine === 'mac' ? { heading: 'This Mac', budgetMb: null } : { heading: 'Pi', budgetMb: PI_WRITE_BUDGET_MB };
 }
 
+const WRITE_WINDOW = ['since_boot', 'last_24h', 'daily_average'] as const;
+
+/**
+ * What the disk-write figure covers (events.v1 1.11.0, `disk_write_window`). Under a day of uptime it is every write
+ * since boot, not a day's. Absent (an older atlas-core) or unknown: the 24 h label, as before.
+ */
+export function writesLabel(pi: HostStatus['pi'] | undefined): string {
+  switch (known(pi?.disk_write_window, WRITE_WINDOW, 'last_24h')) {
+    case 'since_boot':
+      return 'Writes since boot';
+    case 'daily_average':
+      return 'Writes / day (avg)';
+    default:
+      return 'Writes 24 h';
+  }
+}
+
 export function parseHostProfile(value: unknown): HostMachine {
   return typeof value === 'object' && value !== null && (value as { machine?: unknown }).machine === 'mac' ? 'mac' : 'pi';
 }

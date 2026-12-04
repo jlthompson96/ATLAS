@@ -2,7 +2,7 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.10.0" as const;
+export const SCHEMA_REVISION = "1.11.0" as const;
 
 export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","pairing.code","pairing.redeemed","devices.listed"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
@@ -402,8 +402,10 @@ export type HostStatus = {
     cpu_pct: Pct;
     ram_pct: Pct;
     temp_c: number;
-    /** Compared against the 100 MB/day microSD budget (§3.5). */
+    /** Compared against the 100 MB/day microSD budget (§3.5). disk_write_window says what it covers. */
     disk_write_mb_24h: number;
+    /** Since 1.11.0 (proposal 2026-12-04-disk-write-window). What disk_write_mb_24h covers. since_boot: up under a day, so every write since boot. last_24h: the change over the last 24 h. daily_average: atlas-core restarted within the last day on a machine up longer, so the average daily rate since boot. Absent: treat as last_24h. */
+    disk_write_window?: "since_boot" | "last_24h" | "daily_average";
     throttled?: boolean;
   };
   llm: {
