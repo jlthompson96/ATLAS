@@ -66,12 +66,21 @@ async def _selftest(models: Path, voice_id: str) -> int:
     return 0 if overlap >= 0.5 else 1  # Piper varies its delivery on purpose (noise_scale); 0.7 flaked
 
 
-async def _serve(models: Path, socket_path: Path, dev_peers: bool, voice_id: str) -> int:
+async def _serve(models: Path, socket_path: Path | None, dev_peers: bool, voice_id: str) -> int:
+    from atlas.service_runtime import ServiceError, systemd_socket
     from atlas.voice.bank import VoiceBank
     from atlas.voice.moonshine import MoonshineSTT
     from atlas.voice.server import KernelPeer, PeerAuthenticator, SameUserPeer, VoiceServer
 
     log = logging.getLogger("atlas.voice")
+    try:
+        sock = systemd_socket()
+    except ServiceError as exc:
+        print(f"atlas-voice: {exc}", file=sys.stderr)
+        return 2
+    if sock is None and socket_path is None:
+        print("atlas-voice: no socket from systemd and no --socket given", file=sys.stderr)
+        return 2
     voice = resolve_voice(voice_id)
     t0 = time.monotonic()
     stt = MoonshineSTT(models)
@@ -80,7 +89,10 @@ async def _serve(models: Path, socket_path: Path, dev_peers: bool, voice_id: str
     log.info("models loaded in %.1f s (tts voice %s)", time.monotonic() - t0, voice.id)
     peers: PeerAuthenticator = SameUserPeer() if dev_peers else KernelPeer()
     server = VoiceServer(peers=peers, stt=stt, tts=tts)
-    await server.start(socket_path)
+    if sock is not None:
+        await server.start(sock=sock)
+    else:
+        await server.start(socket_path)
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -112,7 +124,7 @@ def main(argv: list[str] | None = None) -> int:
         p = sub.add_parser(name)
         p.add_argument("--models", type=Path, required=True)
         if name == "serve":
-            p.add_argument("--socket", type=Path, required=True)
+            p.add_argument("--socket", type=Path, default=None)
             p.add_argument("--dev-peers", action="store_true")
             _add_voice_arg(p)
         elif name == "selftest":

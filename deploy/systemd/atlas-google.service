@@ -1,7 +1,5 @@
 # atlas-google.service: Gmail and Calendar reader (read grant only).
 # Source of truth: contracts/services.md (user, credentials, sockets, ports, sandbox baseline). Status: Phase 4.
-# TEMPLATE (2026-12-03): atlas.integrations.google exists as a Mac PoC (Keychain; its __main__ is a macOS-only setup
-# CLI; GoogleServer runs inside the dev server). No Pi entrypoint, systemd-creds loading or lock yet. Not enabled.
 #
 # Relaxations of the services.md section 5 baseline (each is also marked RELAXED where it applies):
 #   RestrictAddressFamilies: AF_INET added to reach the atlas-egress proxy on 127.0.0.1:3131
@@ -19,6 +17,9 @@ After=time-sync.target
 # Audit is mandatory: no audit socket, no service (fail closed).
 Requires=atlas-audit.socket
 After=atlas-audit.socket
+# Socket-activated google.sock (atlas-ui reconnects only).
+Requires=atlas-google.socket
+After=atlas-google.socket
 # Survives an atlas-egress restart (the proxy just refuses until it is back).
 Wants=atlas-egress.service
 After=atlas-egress.service
@@ -76,7 +77,7 @@ Environment=PYTHONPATH=/var/lib/atlas/current/backend
 Environment=HTTPS_PROXY=http://127.0.0.1:3131
 
 # --- code runs from the active release through the symlink, never a versioned path (services.md section 6) ---
-ExecStart=/var/lib/atlas/current/venv/atlas-google/bin/python -m atlas.integrations.google
+ExecStart=/var/lib/atlas/current/venv/atlas-google/bin/python -m atlas.integrations.google serve
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=15

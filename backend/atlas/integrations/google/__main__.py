@@ -12,10 +12,14 @@ Nothing secret is printed: not the client secret, the code or any token. ``statu
 from __future__ import annotations
 
 import argparse
+import asyncio
+import contextlib
 import datetime as dt
 import json
+import logging
 import platform
 import secrets
+import signal
 import sys
 import time
 import webbrowser
@@ -30,6 +34,18 @@ from atlas.integrations.google.keychain import (
     SecretStore,
     StoreError,
 )
+from atlas.integrations.google.reader import GoogleReader
+from atlas.integrations.google.reauth import GoogleServer, ReauthFlows
+from atlas.service_runtime import (
+    DEFAULT_CONFIG_DIR,
+    DEFAULT_CORE_SOCKET,
+    CoreBridge,
+    ServiceError,
+    SystemdCredsStore,
+    credentials_dir,
+    systemd_socket,
+)
+from atlas.uipeer import KernelPeer
 
 
 def _now() -> int:
@@ -184,6 +200,49 @@ def _running_on_macos() -> bool:
     return platform.system() == "Darwin"
 
 
+DEFAULT_STATE_DIR = Path("/var/lib/atlas/google")
+DEFAULT_GOOGLE_SOCKET = Path("/run/atlas/google.sock")
+
+
+async def _serve(args: argparse.Namespace) -> int:
+    sock = systemd_socket()
+    creds = credentials_dir(Path(args.credentials_dir) if args.credentials_dir else None)
+    state_dir = Path(args.state_dir)
+    config_dir = Path(args.config_dir)
+    store = SystemdCredsStore(creds, state_dir=state_dir, config_dir=config_dir, error_cls=StoreError)
+
+    bridge = CoreBridge(Path(args.core_socket))
+    await bridge.start()
+    reader = GoogleReader(
+        store,
+        bridge.publish_panel,
+        bridge.publish_items,
+        publish_alert=bridge.publish_alert,
+    )
+    flows = ReauthFlows(store, on_granted=reader.granted, listen=False)
+    server = GoogleServer(flows, KernelPeer())
+    if sock is not None:
+        await server.start(sock=sock)
+    else:
+        await server.start(Path(args.google_socket))
+
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        with contextlib.suppress(NotImplementedError):
+            loop.add_signal_handler(sig, stop.set)
+
+    reader_task = asyncio.create_task(reader.run(), name="google-reader")
+    try:
+        await stop.wait()
+    finally:
+        reader_task.cancel()
+        await asyncio.gather(reader_task, return_exceptions=True)
+        await server.stop()
+        await bridge.stop()
+    return 0
+
+
 def main(argv: list[str] | None = None, store: SecretStore | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m atlas.integrations.google")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -192,7 +251,20 @@ def main(argv: list[str] | None = None, store: SecretStore | None = None) -> int
     sub.add_parser("authorize-send").add_argument("--no-browser", action="store_true", help="print the address instead")
     sub.add_parser("status")
     sub.add_parser("revoke")
+    serve_p = sub.add_parser("serve", help="run atlas-google on the Pi (systemd-creds + core.sock + google.sock)")
+    serve_p.add_argument("--core-socket", default=str(DEFAULT_CORE_SOCKET))
+    serve_p.add_argument("--google-socket", default=str(DEFAULT_GOOGLE_SOCKET))
+    serve_p.add_argument("--credentials-dir", default=None)
+    serve_p.add_argument("--state-dir", default=str(DEFAULT_STATE_DIR))
+    serve_p.add_argument("--config-dir", default=str(DEFAULT_CONFIG_DIR))
     args = ap.parse_args(argv)
+    if args.cmd == "serve":
+        logging.basicConfig(level=logging.INFO, format="%(name)s %(levelname)s %(message)s")
+        try:
+            return asyncio.run(_serve(args))
+        except ServiceError as exc:
+            print(f"atlas-google: {exc}", file=sys.stderr)
+            return 2
     if store is None:
         if not _running_on_macos():
             raise SystemExit(

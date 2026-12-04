@@ -17,6 +17,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import socket
 from pathlib import Path
 from typing import Any, Final
 
@@ -43,9 +44,18 @@ class ExecutorServer:
         self._lock = asyncio.Lock()
         self._server: asyncio.Server | None = None
 
-    async def listen_path(self, path: Path, mode: int = 0o660) -> None:
-        self._server = await asyncio.start_unix_server(self._handle, path=str(path), limit=MAX_ENVELOPE_BYTES)
-        await asyncio.to_thread(path.chmod, mode)
+    async def listen_path(
+        self, path: Path | None = None, mode: int = 0o660, *, sock: socket.socket | None = None
+    ) -> None:
+        if (path is None) == (sock is None):
+            raise ValueError("give exactly one of path and sock")
+        if sock is not None:
+            self._server = await asyncio.start_unix_server(
+                self._handle, sock=sock, limit=MAX_ENVELOPE_BYTES, cleanup_socket=False
+            )
+        elif path is not None:
+            self._server = await asyncio.start_unix_server(self._handle, path=str(path), limit=MAX_ENVELOPE_BYTES)
+            await asyncio.to_thread(path.chmod, mode)
 
     async def close(self) -> None:
         if self._server is not None:

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import logging
 import os
 import signal
@@ -63,11 +64,13 @@ from atlas.llm.interface import (
 )
 from atlas.memory.retention import run_retention
 from atlas.policy.engine import Allowlists
+from atlas.policy.payloads import normalize_address
 
 log = logging.getLogger("atlas.core")
 
 STATE_DIR: Final = Path("/var/lib/atlas/core")  # the unit's StateDirectory=atlas/core
 EXECUTOR_SOCKET: Final = Path("/run/atlas/executor.sock")
+DEFAULT_ALLOWLISTS: Final = Path("/etc/atlas/allowlists.json")
 SIGNING_KEY_CRED: Final = "approval-signing-key"
 SD_LISTEN_FDS_START: Final = 3
 
@@ -164,6 +167,39 @@ class UnlinkedHooks:
 # --- wiring ---------------------------------------------------------------------------------------
 
 
+def load_allowlists(path: Path) -> tuple[Allowlists, dict[str, str]]:
+    """Load optional root-owned policy allowlists (``recipients``, ``self_address``, ``discord_channels``)."""
+    if not path.is_file():
+        return Allowlists(), {}
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ServiceError(f"{path} unreadable: {exc}") from None
+    if not isinstance(doc, dict):
+        raise ServiceError(f"{path} must be a JSON object")
+    raw_recips = doc.get("recipients", [])
+    if not isinstance(raw_recips, list) or not all(isinstance(r, str) for r in raw_recips):
+        raise ServiceError(f"{path} recipients must be a list of strings")
+    recipients = frozenset(normalize_address(r) for r in raw_recips if r.strip())
+    self_addr = doc.get("self_address")
+    if self_addr is not None and (not isinstance(self_addr, str) or not self_addr.strip()):
+        raise ServiceError(f"{path} self_address must be a non-empty string or null")
+    norm_self = normalize_address(self_addr) if self_addr is not None else None
+    raw_channels = doc.get("discord_channels", {})
+    if not isinstance(raw_channels, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in raw_channels.items()
+    ):
+        raise ServiceError(f"{path} discord_channels must map channel_id to label")
+    return (
+        Allowlists(
+            recipients=recipients,
+            discord_channels=frozenset(raw_channels),
+            self_address=norm_self,
+        ),
+        dict(raw_channels),
+    )
+
+
 def load_signer(credentials: Path) -> ApprovalSigner:
     try:
         return ApprovalSigner(load_signing_key(credentials / SIGNING_KEY_CRED))
@@ -178,6 +214,8 @@ def core_runtime(
     state_dir: Path,
     clock_ms: Callable[[], int] = now_ms,
     persona: str = DEFAULT_PERSONA,
+    allowlists: Allowlists | None = None,
+    channel_labels: Mapping[str, str] | None = None,
 ) -> CoreRuntime:
     return build_runtime(
         backend,
@@ -185,7 +223,8 @@ def core_runtime(
         events=hub,
         clock_ms=clock_ms,
         memory_path=state_dir / "memory.sqlite3",
-        allowlists=Allowlists(),
+        allowlists=allowlists if allowlists is not None else Allowlists(),
+        channel_labels=channel_labels,
         persona=persona,
     )
 
@@ -266,7 +305,16 @@ async def run(args: argparse.Namespace) -> int:
     else:
         backend, hooks = UnlinkedBackend(), UnlinkedHooks(hub)
         log.info("no desktop linked: local answers only")
-    runtime = core_runtime(backend, hub, audit, Path(args.state_dir), persona=args.persona)
+    allowlists, channel_labels = load_allowlists(Path(args.allowlists))
+    runtime = core_runtime(
+        backend,
+        hub,
+        audit,
+        Path(args.state_dir),
+        persona=args.persona,
+        allowlists=allowlists,
+        channel_labels=channel_labels,
+    )
     control = build_control(
         runtime=runtime,
         backend=backend,
@@ -309,6 +357,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--credentials-dir", default=None, help="default: $CREDENTIALS_DIRECTORY")
     p.add_argument("--audit-socket", default=str(AUDIT_SOCKET))
     p.add_argument("--executor-socket", default=str(EXECUTOR_SOCKET))
+    p.add_argument("--allowlists", default=str(DEFAULT_ALLOWLISTS))
     p.add_argument("--state-dir", default=str(STATE_DIR))
     return p
 

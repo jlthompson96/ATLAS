@@ -21,6 +21,8 @@ After=time-sync.target
 # Audit is mandatory: no audit socket, no service (fail closed).
 Requires=atlas-audit.socket
 After=atlas-audit.socket
+Requires=atlas-voice.socket
+After=atlas-voice.socket
 
 [Service]
 Type=simple
@@ -70,7 +72,7 @@ Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONPATH=/var/lib/atlas/current/backend
 
 # --- code runs from the active release through the symlink, never a versioned path (services.md section 6) ---
-ExecStart=/var/lib/atlas/current/venv/atlas-voice/bin/python -m atlas.voice
+ExecStart=/var/lib/atlas/current/venv/atlas-voice/bin/python -m atlas.voice serve --models /var/lib/atlas/voice/models
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=15
