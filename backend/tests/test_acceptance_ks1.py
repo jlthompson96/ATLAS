@@ -11,11 +11,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import shutil
 import socket
+import tempfile
 import threading
 import time
 import urllib.parse
 from collections.abc import Iterator
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -143,3 +146,116 @@ def test_ks1_kill_from_the_hud_stops_a_stuck_fetch_within_2_s(frame: str) -> Non
                     await client.wait_for(lambda f: f["type"] == "alert" and f["payload"]["code"] == "KILLSWITCH")
 
     asyncio.run(body())
+
+
+def test_ks1_revoke_over_research_socket_cancels_inflight_fetch_within_2_s() -> None:
+    """KS-1 over /run/atlas/egress-research.sock: revoking a token aborts an in-flight live fetch in <2 s."""
+    from atlas.audit.peercred import SockLike
+    from atlas.egress.research_api import FetchRequest
+    from atlas.egress.research_server import ResearchEgressServer
+    from atlas.research.gateway_client import RemoteResearchGateway
+
+    class _ResearchCreds:
+        def peer_uid(self, sock: SockLike) -> int:
+            return 999
+
+    class _ResearchUsers:
+        def user_name(self, uid: int) -> str | None:
+            return "atlas-research" if uid == 999 else None
+
+    drip = DripServer()
+    sock_dir = Path(tempfile.mkdtemp(prefix="atlas-ks1-", dir="/tmp"))
+    sock_path = sock_dir / "egress-research.sock"
+
+    async def body() -> None:
+        audit = RecordingAuditSink("atlas-egress")
+
+        async def search(query: str) -> list[SearchHit]:
+            return [SearchHit(drip.url, "A slow page", "drips forever")]
+
+        gateway = LocalResearchGateway(audit, search=search, fetch=live_http_fetch_for())
+        srv = ResearchEgressServer(gateway, _ResearchCreds(), _ResearchUsers())
+        await srv.start(sock_path)
+        client = RemoteResearchGateway(sock_path)
+        try:
+            with _route_to(drip):
+                token = await asyncio.to_thread(client.issue, "task-ks1-sock")
+                await asyncio.to_thread(client.allow_url, "task-ks1-sock", drip.url)
+                fetch_task = asyncio.create_task(client.fetch(FetchRequest("task-ks1-sock", drip.url, token)))
+                for _ in range(200):
+                    if drip.connected.is_set():
+                        break
+                    await asyncio.sleep(0.05)
+                assert drip.connected.is_set(), "the socket fetch never reached the drip server"
+                await asyncio.sleep(0.2)
+                pressed = time.monotonic()
+                await asyncio.to_thread(client.revoke, token)
+                with pytest.raises(GatewayError) as exc:
+                    await asyncio.wait_for(fetch_task, KS1_LIMIT_S)
+                elapsed = time.monotonic() - pressed
+                assert exc.value.code == "KILLED"
+                assert exc.value.reason == "kill_switch"
+                assert elapsed < KS1_LIMIT_S
+                remaining = KS1_LIMIT_S - elapsed
+                assert await asyncio.to_thread(drip.peer_gone.wait, max(remaining, 0.0)), "the fetch kept reading"
+                assert drip.gone_at - pressed < KS1_LIMIT_S
+                assert any(r.get("egress", {}).get("block_reason") == "kill_switch" for r in audit.records)
+        finally:
+            await srv.close()
+
+    try:
+        asyncio.run(body())
+    finally:
+        shutil.rmtree(sock_dir, ignore_errors=True)
+
+
+def test_ks1_revoke_over_research_socket_cancels_inflight_search_within_2_s() -> None:
+    """KS-1 over /run/atlas/egress-research.sock: revoking a token cancels an in-flight search in <2 s."""
+    from atlas.audit.peercred import SockLike
+    from atlas.egress.research_api import SearchRequest
+    from atlas.egress.research_server import ResearchEgressServer
+    from atlas.research.gateway_client import RemoteResearchGateway
+
+    class _ResearchCreds:
+        def peer_uid(self, sock: SockLike) -> int:
+            return 999
+
+    class _ResearchUsers:
+        def user_name(self, uid: int) -> str | None:
+            return "atlas-research" if uid == 999 else None
+
+    sock_dir = Path(tempfile.mkdtemp(prefix="atlas-ks1s-", dir="/tmp"))
+    sock_path = sock_dir / "egress-research.sock"
+
+    async def body() -> None:
+        audit = RecordingAuditSink("atlas-egress")
+        started = asyncio.Event()
+
+        async def slow_search(query: str) -> list[SearchHit]:
+            started.set()
+            await asyncio.sleep(10.0)
+            return []
+
+        gateway = LocalResearchGateway(audit, search=slow_search)
+        srv = ResearchEgressServer(gateway, _ResearchCreds(), _ResearchUsers())
+        await srv.start(sock_path)
+        client = RemoteResearchGateway(sock_path)
+        try:
+            token = await asyncio.to_thread(client.issue, "task-ks1-search")
+            search_task = asyncio.create_task(client.search(SearchRequest("task-ks1-search", "slow query", token)))
+            await asyncio.wait_for(started.wait(), 2.0)
+            pressed = time.monotonic()
+            await asyncio.to_thread(client.revoke, token)
+            with pytest.raises(GatewayError) as exc:
+                await asyncio.wait_for(search_task, KS1_LIMIT_S)
+            assert exc.value.code == "KILLED"
+            assert exc.value.reason == "kill_switch"
+            assert time.monotonic() - pressed < KS1_LIMIT_S
+            assert any(r.get("egress", {}).get("block_reason") == "kill_switch" for r in audit.records)
+        finally:
+            await srv.close()
+
+    try:
+        asyncio.run(body())
+    finally:
+        shutil.rmtree(sock_dir, ignore_errors=True)

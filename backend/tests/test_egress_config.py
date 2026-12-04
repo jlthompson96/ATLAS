@@ -45,9 +45,10 @@ def test_allowlist_matches_services_md_exactly() -> None:
     expected = services_md_hosts()
     assert set(config.callers) == set(expected)
     for caller, policy in config.callers.items():
-        # atlas-search's engine hosts are chosen in Phase 5: services.md lists no literal hosts yet, so none are allowed.
         assert policy.hosts == frozenset(expected[caller]), caller
-    assert config.callers["atlas-search"].hosts == frozenset()
+    assert config.callers["atlas-search"].hosts == frozenset(
+        {"cse.google.com", "en.wikipedia.org", "search.brave.com", "www.bing.com", "www.google.com"}
+    )
 
 
 def test_every_caller_is_an_audit_actor_and_a_pi_service() -> None:

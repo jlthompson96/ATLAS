@@ -17,6 +17,9 @@ After=time-sync.target
 # Audit is mandatory: no audit socket, no service (fail closed).
 Requires=atlas-audit.socket
 After=atlas-audit.socket
+# Research API socket is activated alongside atlas-egress when atlas-research is enabled.
+Wants=atlas-egress-research.socket
+After=atlas-egress-research.socket
 StartLimitIntervalSec=60
 StartLimitBurst=5
 
@@ -66,6 +69,8 @@ UMask=0077
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONPATH=/var/lib/atlas/current/backend
+Environment=ATLAS_SEARX_URL=http://127.0.0.1:8888
+Environment=ATLAS_RESEARCH_QUERY_LOG=/var/lib/atlas/egress/research-queries.jsonl
 
 # --- code runs from the active release through the symlink, never a versioned path (services.md section 6) ---
 ExecStart=/var/lib/atlas/current/venv/atlas-egress/bin/python -m atlas.egress

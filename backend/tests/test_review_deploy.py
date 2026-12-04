@@ -316,7 +316,7 @@ def test_memory_deny_write_execute_is_yes_everywhere(name: str) -> None:
     assert unit(name).one("MemoryDenyWriteExecute") == "yes"
 
 
-@pytest.mark.parametrize("name", ["atlas-voice", "atlas-fallback", "atlas-search", "atlas-kiosk"])
+@pytest.mark.parametrize("name", ["atlas-voice", "atlas-fallback", "atlas-kiosk"])
 def test_services_expected_to_need_wx_carry_a_vm_todo_and_are_in_the_checklist(name: str) -> None:
     assert any(
         c.startswith("#") and "TODO(VM): measure" in c and "MemoryDenyWriteExecute" in c for c in unit(name).comments

@@ -12,10 +12,12 @@ import contextlib
 import hashlib
 import json
 import logging
+import os
 import re
 import secrets
 import socket
 import ssl
+import threading
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -53,15 +55,30 @@ SEARCH_TOTAL_S: Final = 25.0
 _DENY_HOST_SUFFIXES: Final = (".onion", ".i2p", ".local")
 
 
+_WIKIPEDIA_SUFFIX: Final = ".wikipedia.org"
+
+
+def _is_wikipedia_host(host: str) -> bool:
+    h = host.lower().rstrip(".")
+    return h == "wikipedia.org" or h.endswith(_WIKIPEDIA_SUFFIX)
+
+
 def integration_hosts(path: Path | None = None) -> frozenset[str]:
     """Every host another service may reach through the CONNECT proxy (``allowlist.json``, = services.md §3).
 
     Research never may (UW-4, PLAN §8.8): ``atlas-research`` has no integration hostnames, so an unattended or
-    injected task cannot reach the Gmail, Discord, Calendar, weather or market APIs through the research gateway.
-    A malformed allowlist raises ``ConfigError``, so the gateway fails closed instead of starting without it.
+    injected task cannot reach the Gmail, Discord, Calendar, weather, market, or search-engine APIs through
+    the research gateway. ``atlas-search``'s Wikipedia host(s) are exempt so Wikipedia articles stay
+    fetchable as research sources (ADR 0005). A malformed allowlist raises ``ConfigError``, so the gateway
+    fails closed instead of starting without it.
     """
     config = load_config(path or DEFAULT_CONFIG)
-    return frozenset(host for caller in config.callers.values() for host in caller.hosts)
+    return frozenset(
+        host
+        for name, caller in config.callers.items()
+        for host in caller.hosts
+        if not (name == "atlas-search" and _is_wikipedia_host(host))
+    )
 
 
 _LOOPBACK_SEARX_HOSTS: Final = frozenset({"127.0.0.1", "::1", "localhost"})
@@ -81,6 +98,7 @@ class _TaskState:
     steps: int = 0
     allowed: set[str] = field(default_factory=set)
     alive: bool = True
+    inflight: set[asyncio.Task[Any]] = field(default_factory=set)
 
 
 # --- fake corpus (tests + Mac without SearXNG) -----------------------------------------------------
@@ -369,6 +387,7 @@ def _live_http_fetch_blocking(
         # Either is one failed page, audited as blocked, not an aborted task (review N4).
         raise GatewayError("FETCH_FAILED", reason="limit") from exc
     finally:
+        box.sock = None
         if conn is not None:
             with contextlib.suppress(OSError):
                 conn.close()
@@ -411,6 +430,7 @@ class LocalResearchGateway(ResearchGateway):
         denylist: Sequence[str] = (),
         monotonic: Callable[[], float] = time.monotonic,
         query_log: list[tuple[str, str]] | None = None,
+        query_log_path: Path | None = None,
     ) -> None:
         self._audit = audit
         self._search = search
@@ -419,6 +439,8 @@ class LocalResearchGateway(ResearchGateway):
         self._denylist = tuple(sorted({h.lower().rstrip(".") for h in denylist} | integration_hosts()))
         self._monotonic = monotonic
         self._query_log = query_log  # (task_id, query) for tests; never audited as text
+        self._query_log_path = query_log_path
+        self._query_log_lock = threading.Lock()
         self._tasks: dict[str, _TaskState] = {}  # token → state
         self._by_task: dict[str, str] = {}  # task_id → token
 
@@ -442,6 +464,8 @@ class LocalResearchGateway(ResearchGateway):
         self._tasks.pop(token, None)
         if self._by_task.get(state.task_id) == token:
             del self._by_task[state.task_id]
+        for task in list(state.inflight):
+            task.cancel()
 
     def allow_url(self, task_id: str, url: str) -> None:
         token = self._by_task.get(task_id)
@@ -459,6 +483,10 @@ class LocalResearchGateway(ResearchGateway):
         if state is None or not state.alive or state.task_id != task_id:
             raise GatewayError("KILLED", reason="kill_switch")
         return state
+
+    @staticmethod
+    def _revoked(state: _TaskState) -> bool:
+        return not state.alive
 
     def _budget(self, state: _TaskState) -> Mapping[str, int]:
         return BUDGET_UNATTENDED if state.unattended else BUDGET_INTERACTIVE
@@ -491,8 +519,22 @@ class LocalResearchGateway(ResearchGateway):
         state.steps += 1
         if self._query_log is not None:
             self._query_log.append((state.task_id, query))
+        if self._query_log_path is not None:
+            await asyncio.to_thread(self._append_query_log, state.task_id, query)
+        if self._revoked(state):
+            await self._audit_search(state, query, decision="blocked", reason="kill_switch", code="KILLED")
+            raise GatewayError("KILLED", reason="kill_switch")
+        search_task: asyncio.Task[list[SearchHit]] = asyncio.ensure_future(
+            asyncio.wait_for(self._search(query), timeout=SEARCH_TIMEOUT_S)
+        )
+        state.inflight.add(search_task)
         try:
-            hits = await asyncio.wait_for(self._search(query), timeout=SEARCH_TIMEOUT_S)
+            hits = await search_task
+        except asyncio.CancelledError:
+            if self._revoked(state):
+                await self._audit_search(state, query, decision="blocked", reason="kill_switch", code="KILLED")
+                raise GatewayError("KILLED", reason="kill_switch") from None
+            raise
         except SearxError as exc:
             log.warning("research search failed: %s", exc.message)
             await self._audit_search(state, query, decision="blocked", reason="limit", code="SEARCH_FAILED")
@@ -505,6 +547,11 @@ class LocalResearchGateway(ResearchGateway):
             log.warning("research search failed: %s", type(exc).__name__)
             await self._audit_search(state, query, decision="blocked", reason="limit", code="SEARCH_FAILED")
             raise GatewayError("SEARCH_FAILED", reason="limit") from exc
+        finally:
+            state.inflight.discard(search_task)
+        if self._revoked(state):
+            await self._audit_search(state, query, decision="blocked", reason="kill_switch", code="KILLED")
+            raise GatewayError("KILLED", reason="kill_switch")
         allowed: list[SearchHit] = []
         for hit in hits[:MAX_SEARCH_HITS]:
             try:
@@ -534,11 +581,25 @@ class LocalResearchGateway(ResearchGateway):
             raise GatewayError("NO_PROVENANCE", reason="provenance")
         # Backends decide how to retrieve bytes. ``live_http_fetch`` resolves, checks public
         # addresses, then GETs the pinned IP; ``fake_fetch`` and test stubs skip the wire.
+        fetch_task: asyncio.Task[tuple[int, bytes]] = asyncio.ensure_future(
+            self._fetch(parsed.url, parsed.host, parsed.port)
+        )
+        state.inflight.add(fetch_task)
         try:
-            status, body = await self._fetch(parsed.url, parsed.host, parsed.port)
+            status, body = await fetch_task
+        except asyncio.CancelledError:
+            if self._revoked(state):
+                await self._audit_fetch(state, parsed.url, decision="blocked", reason="kill_switch", code="KILLED")
+                raise GatewayError("KILLED", reason="kill_switch") from None
+            raise
         except GatewayError as exc:
             await self._audit_fetch(state, parsed.url, decision="blocked", reason=exc.reason, code=exc.code)
             raise
+        finally:
+            state.inflight.discard(fetch_task)
+        if self._revoked(state):
+            await self._audit_fetch(state, parsed.url, decision="blocked", reason="kill_switch", code="KILLED")
+            raise GatewayError("KILLED", reason="kill_switch")
         if len(body) > MAX_BODY_BYTES:
             body = body[:MAX_BODY_BYTES]
         self._check_budget(state, pages=1, bytes_in=len(body))
@@ -562,6 +623,23 @@ class LocalResearchGateway(ResearchGateway):
                 if not self._host_denied(link_parsed.host):
                     state.allowed.add(link_parsed.url)
         return FetchResult(url=parsed.url, status=status, content_sha256=digest, body=body)
+
+    _MAX_QUERY_LOG_BYTES: Final = 16 * 1024 * 1024
+
+    def _append_query_log(self, task_id: str, query: str) -> None:
+        path = self._query_log_path
+        if path is None:
+            return
+        line = json.dumps({"ts_ms": int(time.time() * 1000), "task_id": task_id, "query": query}) + "\n"
+        with self._query_log_lock:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.is_file() and path.stat().st_size >= self._MAX_QUERY_LOG_BYTES:
+                path.replace(path.with_name(path.name + ".1"))
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            try:
+                os.write(fd, line.encode("utf-8"))
+            finally:
+                os.close(fd)
 
     async def _audit_search(
         self,

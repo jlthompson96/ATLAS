@@ -1,7 +1,7 @@
 # atlas-egress-research.socket: /run/atlas/egress-research.sock
 # Client: atlas-research only (research fetch/search API, PLAN 2.13).
 # Mode 0660 and a group that only the permitted clients belong to (contracts/services.md section 2).
-# PHASE 5: the research API is not implemented (backend/atlas/egress/research_api.py is an interface only). Installed but not enabled; atlas-egress must gain socket activation in the same change that implements it.
+# Activated for atlas-egress and enabled by provision-pi.sh when atlas-research is enabled.
 
 [Unit]
 Description=ATLAS egress-research socket

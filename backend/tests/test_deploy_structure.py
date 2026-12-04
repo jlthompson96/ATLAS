@@ -145,6 +145,8 @@ def test_services_conf_lists_exactly_the_pi_services() -> None:
         "atlas-google",
         "atlas-discord",
         "atlas-executor",
+        "atlas-research",
+        "atlas-search",
         "atlas-panels",
         "atlas-market",
     }
@@ -414,8 +416,42 @@ def test_provisioning_installs_backup_pieces_and_gates_the_timer() -> None:
 def test_egress_unit_specifics() -> None:
     u = unit("atlas-egress")
     assert "atlas-audit.socket" in u.words("Requires", "Unit")  # no audit trail, no egress
+    assert "atlas-egress-research.socket" in u.words("Wants", "Unit")
+    assert "atlas-egress-research.socket" in u.words("After", "Unit")
+    assert "ATLAS_SEARX_URL=http://127.0.0.1:8888" in u.values("Environment")
+    assert "ATLAS_RESEARCH_QUERY_LOG=/var/lib/atlas/egress/research-queries.jsonl" in u.values("Environment")
     assert u.one("ExecStart") == "/var/lib/atlas/current/venv/atlas-egress/bin/python -m atlas.egress"
     assert u.words("SupplementaryGroups") == {"atlas-audit-clients"}
+
+
+def test_search_unit_specifics() -> None:
+    u = unit("atlas-search")
+    assert u.one("ExecStart") == "/var/lib/atlas/current/venv/atlas-search/bin/python -m atlas.research.searx_run"
+    assert "SEARXNG_SETTINGS_PATH=/var/lib/atlas/current/deploy/searxng/settings.pi.yml" in u.values("Environment")
+    assert "HTTPS_PROXY=http://127.0.0.1:3136" in u.values("Environment")
+    assert u.one("MemoryDenyWriteExecute") == "yes"
+
+
+def test_searxng_pi_settings_and_pin_match_search_lock() -> None:
+    import yaml
+
+    cfg = yaml.safe_load((DEPLOY / "searxng" / "settings.pi.yml").read_text(encoding="utf-8"))
+    assert cfg["server"]["bind_address"] == "127.0.0.1"
+    assert cfg["server"]["port"] == 8888
+    assert cfg["server"]["limiter"] is False
+    assert cfg["server"]["public_instance"] is False
+    assert cfg["server"]["image_proxy"] is False
+    assert cfg["outgoing"]["proxies"] == {"all://": "http://127.0.0.1:3136"}
+    assert set(cfg["use_default_settings"]["engines"]["keep_only"]) == {"brave", "google cse", "bing", "wikipedia"}
+    assert {"html", "json"} <= set(cfg["search"]["formats"])
+
+    pin = dict(
+        ln.split("=", 1)
+        for ln in (DEPLOY / "searxng" / "PIN").read_text(encoding="utf-8").splitlines()
+        if ln.strip() and not ln.lstrip().startswith("#")
+    )
+    lock = (REPO / "backend" / "requirements-search.lock").read_text(encoding="utf-8")
+    assert f"searxng=={pin['version']} \\\n    --hash=sha256:{pin['sha256']}" in lock
 
 
 # --- socket units --------------------------------------------------------------------------------------
@@ -655,7 +691,10 @@ def test_provision_dry_run_changes_nothing_and_lists_every_service() -> None:
         assert "useradd" in result.stderr and name in result.stderr
     assert "groupadd --system atlas-audit-clients" in result.stderr
     # Only services whose credentials exist are enabled (none exist on this machine); the others are named.
-    assert "systemctl enable atlas-egress.service atlas-panels.service atlas-audit.socket" in result.stderr
+    assert (
+        "systemctl enable atlas-egress.service atlas-research.service atlas-egress-research.socket "
+        "atlas-search.service atlas-panels.service atlas-audit.socket"
+    ) in result.stderr
     for name in (
         "atlas-audit",
         "atlas-core",

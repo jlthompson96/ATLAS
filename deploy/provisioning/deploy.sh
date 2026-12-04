@@ -77,6 +77,7 @@ while IFS= read -r lock; do
 done < <(git ls-files 'backend/requirements-*.lock')
 # ${locks[@]+...}: an empty array is "unbound" under set -u in the Mac's bash 3.2
 git archive --format=tar HEAD backend/atlas backend/pyproject.toml contracts deploy/provisioning/services.conf \
+  deploy/searxng/PIN deploy/searxng/settings.pi.yml \
   ${locks[@]+"${locks[@]}"} | tar -x -C "$stage"
 # Never ship tests or caches (git archive of backend/atlas contains none, but be explicit), nor the dev-only mock event
 # server ("Never deployed", contracts/services.md section 2).
@@ -128,7 +129,31 @@ for lock in "$stage"/backend/requirements-*.lock; do
   if [ "$DRY_RUN" = "1" ]; then
     log "[dry-run] would download aarch64 wheels for $short into the tarball"
   else
+    extra_pip=()
+    if [ "$short" = search ]; then
+      pin_file="$stage/deploy/searxng/PIN"
+      [ -f "$pin_file" ] || die "missing deploy/searxng/PIN for search wheels"
+      pin_wheel="$(sed -n 's/^wheel=//p' "$pin_file")"
+      pin_sha="$(sed -n 's/^sha256=//p' "$pin_file")"
+      if [ -z "$pin_wheel" ] || [ -z "$pin_sha" ]; then
+        die "deploy/searxng/PIN must define wheel= and sha256="
+      fi
+      local_dir=""
+      for d in "${ATLAS_LOCAL_WHEELS:-}" "$repo/deploy/searxng/dist" "$HOME/.cache/atlas/wheels"; do
+        if [ -n "$d" ] && [ -f "$d/$pin_wheel" ]; then
+          local_dir="$d"
+          break
+        fi
+      done
+      if [ -z "$local_dir" ]; then
+        die "missing local SearXNG wheel $pin_wheel (build in Lima VM per deploy/searxng/PIN and copy to ~/.cache/atlas/wheels/)"
+      fi
+      got_sha="$(shasum -a 256 "$local_dir/$pin_wheel" | cut -d' ' -f1)"
+      [ "$got_sha" = "$pin_sha" ] || die "$local_dir/$pin_wheel sha256 mismatch (got $got_sha, expected $pin_sha)"
+      extra_pip=(--find-links "$local_dir")
+    fi
     "$pip" -m pip download --quiet --no-deps --only-binary=:all: --require-hashes \
+      ${extra_pip[@]+"${extra_pip[@]}"} \
       --platform manylinux2014_aarch64 --platform manylinux_2_17_aarch64 --platform manylinux_2_28_aarch64 \
       --python-version 3.13 --implementation cp --abi cp313 --abi abi3 --abi none \
       -r "$lock" -d "$stage/wheels/$short"

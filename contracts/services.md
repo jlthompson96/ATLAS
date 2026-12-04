@@ -1,6 +1,6 @@
 # ATLAS services, v1
 
-**Schema revision:** 1.9.0 · **Sources:** PLAN.md §0.2, §1.2, §2.9–2.16, §5.1–5.3 · Versioning rules: [README.md](README.md)
+**Schema revision:** 1.9.1 · **Sources:** PLAN.md §0.2, §1.2, §2.9–2.16, §5.1–5.3 · Versioning rules: [README.md](README.md)
 
 This file is the single source for service names, Unix users, listeners, secrets and egress allowlists. nftables rules, systemd units, the egress proxy config and the audit `actor` enum are all generated from or checked against it.
 
@@ -97,7 +97,7 @@ Hostnames each caller may reach **through `atlas-egress`**:
 | `atlas-executor` | CONNECT | `gmail.googleapis.com`, `oauth2.googleapis.com`, `discord.com` | Phase 6 |
 | `atlas-panels` | CONNECT | `api.open-meteo.com` | Fixed URL template (§2.15) |
 | `atlas-market` | CONNECT | `api.twelvedata.com` | Provider per D19; switching provider changes this row |
-| `atlas-search` | CONNECT | Enabled SearXNG engine hosts only (3–5 engines + Wikipedia) | Chosen in Phase 5 by measured reliability |
+| `atlas-search` | CONNECT | `cse.google.com`, `en.wikipedia.org`, `search.brave.com`, `www.bing.com`, `www.google.com` | Phase 5 (ADR 0005: `brave`, `google cse`, `bing`, `wikipedia`) |
 | `atlas-research` | research API | Any public host, subject to the denylist, provenance rules, budgets and the private-address block (§2.13) | Phase 5 |
 | all other services | — | **none** | |
 

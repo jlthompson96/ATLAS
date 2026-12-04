@@ -221,7 +221,7 @@ def test_same_host_through_each_callers_own_port(tmp_path: Path) -> None:
         ("atlas-google", "discord.com"),  # allowed for another caller, not this one
         ("atlas-panels", "gmail.googleapis.com"),
         ("atlas-market", "api.open-meteo.com"),
-        ("atlas-search", "gmail.googleapis.com"),  # empty allowlist until Phase 5
+        ("atlas-search", "gmail.googleapis.com"),  # only SearXNG engine hosts are allowlisted
         ("atlas-google", "evil.example.org"),
         ("atlas-google", "gmail.googleapis.com."),  # no trailing-dot normalisation
         ("atlas-google", "sub.gmail.googleapis.com"),  # exact match, no suffix matching
