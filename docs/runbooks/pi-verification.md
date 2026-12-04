@@ -80,11 +80,11 @@ Not done in the VM: segment rotation and sealing (`+i`, needs a day or size roll
 
 VM 2026-11-23: networkd `wg0` from the encrypted credential, the mark, the firewall and NetworkManager coexistence all passed (runbook, "Tested in the ARM64 VM"). On the real hardware:
 
-- [ ] `gen-wg-key.sh` stores the key; `systemd-networkd` brings up `wg0` with `fwmark 0x5182` and `10.77.0.1/32`; `nmcli device` shows `wg0` unmanaged. **Pi 2026-11-25 (window 2026-11-25):** the key is stored (`/etc/credstore.encrypted/network.wireguard.private.wg0`, root 0600); `wg0` waits for the desktop's key.
-- [ ] Boot isn't delayed: `systemd-analyze blame` has no `systemd-networkd-wait-online`.
-- [ ] `atlas-core` pings `10.77.0.2` and gets a handshake; `nobody` can't.
+- [x] `gen-wg-key.sh` stores the key; `systemd-networkd` brings up `wg0` with `fwmark 0x5182` and `10.77.0.1/32`; `nmcli device` shows `wg0` unmanaged. **Pi 2026-12-04:** `wg0` is up with `fwmark 0x5182`, `10.77.0.1/32`, and unmanaged by NetworkManager (`pi-verify.sh` PASS).
+- [x] Boot isn't delayed: `systemd-analyze blame` has no `systemd-networkd-wait-online`. **Pi 2026-12-04:** `systemd-networkd-wait-online` disabled (`pi-verify.sh` PASS).
+- [x] `atlas-core` pings `10.77.0.2` and gets a handshake; `nobody` can't. **Pi 2026-12-04:** handshake active and `atlas-core` reaches `10.77.0.2:8770` (`200 OK`) and `:1234` (`401` / live Gemma 4 E4B).
 - [ ] From the Mac, the desktop's 1234 and 8770 time out (`desktop-firewall.ps1` block rule), even though LM Studio's own allow rule exists.
-- [ ] The tunnel comes back by itself after the desktop sleeps and is woken, and after a Pi reboot with the overlay on.
+- [ ] The tunnel comes back by itself after the desktop sleeps and is woken, and after a Pi reboot with the overlay on. *(Pi reboot with overlay on verified 2026-12-04; desktop sleep/wake still to test.)*
 - [ ] B12: request round trip with and without the tunnel.
 
 ## Backup (ADR 0002, PT-9)
