@@ -149,6 +149,45 @@ def test_f2_service_names_come_from_the_root_owned_conf_and_are_validated(tmp_pa
     assert bash(f'CONF="{tmp_path / "missing"}"; service_names').returncode != 0
 
 
+def test_release_version_counter_starts_at_one_and_never_reuses_a_number(tmp_path: Path) -> None:
+    releases = tmp_path / "releases"
+    releases.mkdir()
+    (releases / "20261101T000000Z-aaaaaaa").mkdir()
+
+    def allocate() -> subprocess.CompletedProcess[str]:
+        return bash(f'sync() {{ :; }}; BASE="{tmp_path}"; cmd_allocate_version')
+
+    first = allocate()
+    assert first.returncode == 0, first.stderr
+    assert first.stdout.strip() == "1"
+    assert (releases / ".sequence").read_text().strip() == "1"
+
+    second = allocate()
+    assert second.returncode == 0, second.stderr
+    assert second.stdout.strip() == "2"
+
+    (releases / "10").mkdir()
+    third = allocate()
+    assert third.returncode == 0, third.stderr
+    assert third.stdout.strip() == "11"
+
+
+def test_release_versions_sort_numeric_releases_before_legacy_ids(tmp_path: Path) -> None:
+    releases = tmp_path / "releases"
+    releases.mkdir()
+    for version in ("2", "11", "20261101T000000Z-aaaaaaa", "20261102T000000Z-bbbbbbb"):
+        (releases / version).mkdir()
+
+    result = bash(f'BASE="{tmp_path}"; release_versions')
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        "11",
+        "2",
+        "20261102T000000Z-bbbbbbb",
+        "20261101T000000Z-aaaaaaa",
+    ]
+
+
 def test_f2_the_script_no_longer_reads_anything_privileged_from_the_tarball() -> None:
     text = RELEASE.read_text()
     assert "partial/deploy/provisioning/services.conf" not in text  # the service list is /etc/atlas/services.conf

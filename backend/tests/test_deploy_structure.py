@@ -678,13 +678,23 @@ def test_deploy_script_refuses_placeholders_and_missing_settings() -> None:
     assert "placeholder" in placeholder.stderr
 
 
+def test_deploy_reserves_its_numeric_version_before_building() -> None:
+    text = (DEPLOY / "provisioning" / "deploy.sh").read_text()
+    reserve = text.index('version="$(remote "${release_cmd[@]}" allocate-version)"')
+    build = text.index('log "== building release $version"')
+    assert reserve < build
+    assert 'version="DRY-RUN"' in text
+
+
 def test_atlas_release_requires_root_and_validates_arguments() -> None:
     if os.getuid() == 0:
         pytest.skip("running as root")
     result = run_script(str(DEPLOY / "provisioning" / "atlas-release.sh"), "activate", "../../etc")
     assert result.returncode != 0
     text = (DEPLOY / "provisioning" / "atlas-release.sh").read_text()
-    assert "VERSION_RE='^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{7,40}$'" in text
+    assert "VERSION_RE='^[1-9][0-9]{0,14}$'" in text
+    assert "LEGACY_VERSION_RE='^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{7,40}$'" in text
+    assert "allocate-version" in text
     assert text.count("valid_version") >= 3  # install, activate, and the rollback target
 
 

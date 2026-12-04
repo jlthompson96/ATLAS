@@ -5,6 +5,7 @@
 #   atlas-release install  <version> <sha256>   verify and unpack /var/lib/atlas/incoming/<version>.tar into releases/
 #   atlas-release activate <version>            switch the `current` symlink, restart enabled units, health-check
 #   atlas-release rollback                      switch back to the previous release
+#   atlas-release allocate-version              reserve the next numeric release version
 #   atlas-release prune                         keep the newest 3 releases (plus current and previous)
 #   atlas-release list
 #   atlas-release locks                         the active release's reusable venvs, as "<service> <lock sha256>"
@@ -39,7 +40,8 @@ BASE=/var/lib/atlas
 KEEP=3
 HEALTH_TIMEOUT=30
 HEALTH_STABLE=10 # seconds every unit must stay up, unrestarted, after becoming active (V5)
-VERSION_RE='^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{7,40}$'
+VERSION_RE='^[1-9][0-9]{0,14}$'
+LEGACY_VERSION_RE='^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{7,40}$'
 SERVICE_RE='^atlas-[a-z]+$'
 CONF=/etc/atlas/services.conf
 ALLOWED_TOP="backend contracts deploy hud wheels" # hud/: the built HUD, static files only (services.md 1.5.0)
@@ -60,7 +62,39 @@ STAGE=""    # root-only hidden directory under releases/: the release being writ
 log() { printf '%s\n' "$*" >&2; }
 die() { log "error: $*"; exit 1; }
 
-valid_version() { [[ "$1" =~ $VERSION_RE ]] || die "bad version string"; }
+valid_version() {
+  [[ "$1" =~ $VERSION_RE || "$1" =~ $LEGACY_VERSION_RE ]] || die "bad version string"
+}
+
+cmd_allocate_version() {
+  local latest=0 path version next counter_file="$BASE/releases/.sequence" tmp
+  local max_version=999999999999999
+  [ -d "$BASE/releases" ] && [ ! -L "$BASE/releases" ] || die "missing or unsafe $BASE/releases"
+  if [ -e "$counter_file" ] || [ -L "$counter_file" ]; then
+    [ -f "$counter_file" ] && [ ! -L "$counter_file" ] || die "unsafe release sequence file"
+    IFS= read -r latest <"$counter_file" || die "cannot read release sequence file"
+    [[ "$latest" =~ ^(0|[1-9][0-9]{0,14})$ ]] || die "invalid release sequence file"
+  fi
+  for path in "$BASE"/releases/*; do
+    version="${path##*/}"
+    if [[ "$version" =~ $VERSION_RE ]] && ((10#$version > 10#$latest)); then
+      latest="$version"
+    fi
+  done
+  ((10#$latest < max_version)) || die "release version counter exhausted"
+  next=$((10#$latest + 1))
+  tmp="$(mktemp "$BASE/releases/.sequence.XXXXXX")" || die "cannot create release sequence file"
+  if ! printf '%s\n' "$next" >"$tmp" ||
+    ! chmod 0644 "$tmp" ||
+    ! sync -f "$tmp" ||
+    ! mv -f "$tmp" "$counter_file" ||
+    ! sync -f "$BASE/releases"; then
+    rm -f "$tmp"
+    die "could not persist release version $next"
+  fi
+  log "allocated release version $next"
+  printf '%s\n' "$next"
+}
 
 # check_tar_entries TARBALL: only regular files and directories, only allowlisted top-level names, no traversal.
 check_tar_entries() {
@@ -142,13 +176,19 @@ enabled_units() {
   done <"$CONF"
 }
 
-# release_versions: names in releases/ that are valid version strings, newest first (they sort chronologically: UTC
-# timestamp first). A glob, not `ls | grep`, so an odd file name (spaces, newlines, leading dashes) is never misread.
+# release_versions: numeric versions newest first, followed by legacy timestamp IDs. A glob, not `ls | grep`, so odd
+# file names (spaces, newlines, leading dashes) are never misread as releases.
 release_versions() {
   local path v
   for path in "$BASE"/releases/*; do
     v="${path##*/}"
     if [[ "$v" =~ $VERSION_RE ]]; then
+      printf '%s\n' "$v"
+    fi
+  done | sort -rn
+  for path in "$BASE"/releases/*; do
+    v="${path##*/}"
+    if [[ "$v" =~ $LEGACY_VERSION_RE ]]; then
       printf '%s\n' "$v"
     fi
   done | sort -r
@@ -251,7 +291,9 @@ active_release() {
   local cur
   [ -L "$BASE/current" ] || return 0
   cur="$(readlink -f "$BASE/current")"
-  if [ "$cur" = "$(readlink -f "$BASE/releases")/${cur##*/}" ] && [[ "${cur##*/}" =~ $VERSION_RE ]] && [ -d "$cur" ]; then
+  if [ "$cur" = "$(readlink -f "$BASE/releases")/${cur##*/}" ] &&
+    { [[ "${cur##*/}" =~ $VERSION_RE ]] || [[ "${cur##*/}" =~ $LEGACY_VERSION_RE ]]; } &&
+    [ -d "$cur" ]; then
     printf '%s\n' "$cur"
   fi
 }
@@ -467,12 +509,13 @@ one_at_a_time() {
 main() {
   [ "$(id -u)" -eq 0 ] || die "must run as root"
   case "${1:-}" in
-    install | activate | rollback | prune) one_at_a_time ;;
+    install | activate | rollback | allocate-version | prune) one_at_a_time ;;
   esac
   case "${1:-}" in
     install) shift; cmd_install "$@" ;;
     activate) shift; cmd_activate "$@" ;;
     rollback) cmd_rollback ;;
+    allocate-version) cmd_allocate_version ;;
     prune) cmd_prune ;;
     list) cmd_list ;;
     locks) cmd_locks ;;

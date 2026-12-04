@@ -9,7 +9,8 @@
 # What ships is `git archive HEAD` of backend/atlas, contracts, the per-service locks and services.conf (never
 # uncommitted files, tests, virtualenvs or secrets), the HUD built from `git archive HEAD` of frontend/hud (hud/; no
 # Node on the Pi), plus the hash-verified aarch64 wheels for each lock so the Pi installs offline. A new release directory is unpacked beside the others, then the `current` symlink is switched
-# and the enabled units restarted by `atlas-release` on the Pi. The last 3 releases are kept. A failed health check
+# and the enabled units restarted by `atlas-release` on the Pi. Numeric versions start at 1 and increment per build.
+# The last 3 releases are kept. A failed health check
 # switches back automatically. A deploy that changes no dependency writes about 10 MiB to the microSD; venvs whose lock
 # changed are rebuilt (known issue R1, PLAN 3.5).
 #
@@ -50,8 +51,13 @@ esac
 
 cd "$repo"
 git diff --quiet HEAD -- backend contracts deploy frontend/hud 2>/dev/null || log "warning: uncommitted changes are NOT deployed (git archive HEAD)"
-commit="$(git rev-parse --short=12 HEAD)"
-version="$(date -u +%Y%m%dT%H%M%SZ)-$commit"
+if [ "$DRY_RUN" = "1" ]; then
+  version="DRY-RUN"
+  log "[dry-run] would reserve the next numeric release version from the Pi"
+else
+  version="$(remote "${release_cmd[@]}" allocate-version)"
+  [[ "$version" =~ ^[1-9][0-9]{0,14}$ ]] || die "Pi returned an invalid release version"
+fi
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 stage="$work/stage"
@@ -133,8 +139,12 @@ COPYFILE_DISABLE=1 tar ${tar_opts[@]+"${tar_opts[@]}"} -cf "$tarball" -C "$stage
 sha="$(shasum -a 256 "$tarball" | cut -d' ' -f1)"
 log "release $version: $(du -h "$tarball" | cut -f1), sha256 $sha"
 
-log "== uploading and activating on $PI_HOST"
-run scp "${ssh_opts[@]}" "$tarball" "$PI_USER@$PI_HOST:/var/lib/atlas/incoming/$version.tar"
-remote "${release_cmd[@]}" install "$version" "$sha"
-remote "${release_cmd[@]}" activate "$version"
-log "deployed $version. Roll back with: PI_HOST=$PI_HOST PI_USER=$PI_USER $0 rollback"
+if [ "$DRY_RUN" = "1" ]; then
+  log "[dry-run] would upload the archive to $PI_HOST, install it, and activate the next numeric version"
+else
+  log "== uploading and activating on $PI_HOST"
+  run scp "${ssh_opts[@]}" "$tarball" "$PI_USER@$PI_HOST:/var/lib/atlas/incoming/$version.tar"
+  remote "${release_cmd[@]}" install "$version" "$sha"
+  remote "${release_cmd[@]}" activate "$version"
+  log "deployed $version. Roll back with: PI_HOST=$PI_HOST PI_USER=$PI_USER $0 rollback"
+fi
