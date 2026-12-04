@@ -26,6 +26,8 @@ export const REQUEST_RESULT_MESSAGES: Readonly<Record<string, string>> = {
   UNKNOWN_FLOW: 'That reconnect has ended. Start again.',
   GOOGLE_REFUSED: 'Google refused the sign-in. Start again.',
   ACCOUNT_CHANGED: "That's a different Google account. Switching accounts is done in a terminal.",
+  UNKNOWN_DEVICE: "That device isn't paired any more.",
+  DEVICE_LIMIT: 'Too many devices are paired. Revoke one first.',
   MOCK_SCENARIO_PLAYING: 'A mock scenario is playing. Run the mock with --scenario interactive to try this.'
 };
 

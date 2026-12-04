@@ -71,6 +71,22 @@ class Backend(Protocol):
         """One google.sock call (services.md 1.8.0): (code, message, reply); code None on success."""
         ...
 
+    def pairing_create(self, role: str, name: str, by: str) -> tuple[str | None, str | None, Json | None]:
+        """A pairing code for a new device, made by device ``by``: (code, message, events.v1 PairingCode)."""
+        ...
+
+    def pairing_cancel(self, code_id: str, by: str) -> bool:
+        """Stop a code ``by`` made. False if it's gone (used, expired, cancelled) or another device's."""
+        ...
+
+    def device_list(self, asker: str) -> list[Json]:
+        """Every paired device as events.v1 DeviceEntry, ``this_device`` set for ``asker``."""
+        ...
+
+    async def device_revoke(self, device_id: str) -> bool:
+        """Unpair a device and close its connections. False if it isn't paired."""
+        ...
+
     def device_can_talk(self, device_id: str) -> bool:
         """The device's current voice permission (read live, so ``voice DEVICE off`` applies at once)."""
         ...
@@ -421,6 +437,68 @@ class Session:
             return
         code, message = await self._backend.markets_refresh()
         await self._result(seq, code is None, code, message)
+
+    # --- devices from the HUD (events.v1 1.10.0; contracts/README.md "Devices from the HUD") -------------------
+
+    async def _on_pairing_create(self, seq: int, p: Json) -> None:
+        if not self.device.can_approve:
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't pair other devices")
+            return
+        if self.privacy["on"]:  # someone else may be looking at this screen
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_PAIRING)
+            return
+        token = p.get("step_up_token")
+        if not self._step_up_ok(token):
+            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to pair a device")
+            return
+        await self._spend(str(token))  # single use, here and in atlas-core
+        code, message, ticket = self._backend.pairing_create(
+            p["role"], str(p.get("device_name", "")), self.device.device_id
+        )
+        if code is not None or ticket is None:
+            await self._result(seq, False, code or "NOT_AVAILABLE", message)
+            return
+        await self._result(seq, True)
+        await self.emit("pairing.code", ticket)  # this device only; withheld in privacy mode
+
+    async def _on_pairing_cancel(self, seq: int, p: Json) -> None:
+        if not self.device.can_approve:
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't pair other devices")
+            return
+        # Allowed in privacy mode: it only takes access away. One answer for used, expired, cancelled or another
+        # device's code, so a device can't probe for codes it didn't make.
+        if self._backend.pairing_cancel(p["code_id"], self.device.device_id):
+            await self._result(seq, True)
+        else:
+            await self._result(seq, False, "EXPIRED", "That code has already ended")
+
+    async def _on_device_list(self, seq: int, p: Json) -> None:
+        if not self.device.can_approve:
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't manage devices")
+            return
+        if self.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_DEVICES)
+            return
+        await self._result(seq, True)
+        await self.emit("devices.listed", {"devices": self._backend.device_list(self.device.device_id)[:32]})
+
+    async def _on_device_revoke(self, seq: int, p: Json) -> None:
+        if not self.device.can_approve:
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't manage devices")
+            return
+        if p["device_id"] == self.device.device_id:  # the easy way to lock yourself out
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "Revoke this device from another device or the Pi")
+            return
+        token = p.get("step_up_token")
+        if not self._step_up_ok(token):
+            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to revoke a device")
+            return
+        await self._spend(str(token))
+        if not await self._backend.device_revoke(p["device_id"]):
+            await self._result(seq, False, "UNKNOWN_DEVICE", "That device isn't paired")
+            return
+        await self._result(seq, True)
+        await self.emit("devices.listed", {"devices": self._backend.device_list(self.device.device_id)[:32]})
 
     # --- Google reconnect (events.v1 1.8.0; contracts/README.md "Google sign-in from the HUD") -----------------
 

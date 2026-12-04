@@ -5,10 +5,13 @@ import type {
   ClientPayloads,
   ClientType,
   Device,
+  DeviceEntry,
+  DeviceRole,
   GoogleReauthState,
   HostStatus,
   LayoutProfile,
   LayoutSlots,
+  PairingCode,
   PanelUpdate,
   PortfolioAlertRule,
   PortfolioData,
@@ -68,6 +71,9 @@ export const CONSENT_URL_RE = /^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/
 /** What the browser lands on after consent: a loopback redirect carrying state and code. */
 const REDIRECT_RE = /^http:\/\/127\.0\.0\.1:\d{1,5}\/?\?\S*\bstate=\S*$/;
 const RULE_VALUE_RE = /^(0|[1-9][0-9]{0,11})(\.[0-9]{1,8})?$/;
+
+/** events.v1 DeviceName: 1–40 characters. */
+export const MAX_DEVICE_NAME = 40;
 
 /** Recordings end on their own just before the server's 30 s limit. */
 export const MAX_TALK_MS = 29_000;
@@ -131,6 +137,15 @@ export class HudStore {
   importPreview = $state<PortfolioPreview | null>(null);
   /** The Google reconnect flow this device started (events.v1 1.8.0): this device only, gone on reconnect. */
   reauth = $state<GoogleReauthState | null>(null);
+  /**
+   * The pairing code this device just made (events.v1 1.10.0): shown once, in memory only, never logged or
+   * persisted. Gone when it's used, cancelled or privacy mode turns on.
+   */
+  pairing = $state<PairingCode | null>(null);
+  /** The device that used this device's last code ("Paired ✓"). */
+  paired = $state<DeviceEntry | null>(null);
+  /** Paired devices, from the last `device.list` (null: not asked yet, or privacy mode). */
+  devices = $state<DeviceEntry[] | null>(null);
   pttActive = $state(false);
   /** Frame counters for diagnostics (no content). */
   unknownEnumSeen = $state(0);
@@ -186,6 +201,10 @@ export class HudStore {
   }
   get activeAlerts(): Alert[] {
     return this.alerts.filter((a) => !this.dismissedAlerts[a.alert_id]);
+  }
+  /** Pair and manage devices (events.v1 1.10.0): a device that can approve, i.e. remote. */
+  get canManageDevices(): boolean {
+    return this.canApprove;
   }
   get stepUpValid(): boolean {
     return this.stepUp !== null && this.stepUp.expiresAt > this.clientNow();
@@ -266,7 +285,11 @@ export class HudStore {
         break;
       case 'privacy.mode':
         this.privacy = msg.payload;
-        if (msg.payload.on) this.importPreview = null;
+        if (msg.payload.on) {
+          this.importPreview = null;
+          this.devices = null;
+          void this.cancelPairing(); // someone else may be looking: the code goes, and stops working
+        }
         this.announce(msg.payload.on ? 'Privacy mode on' : 'Privacy mode off');
         break;
       case 'clock.pong':
@@ -286,6 +309,23 @@ export class HudStore {
       case 'google.reauth.state':
         // Only Google's own consent page is ever offered as a link (it is built by atlas-google, never from mail).
         if (msg.payload.state !== 'consent' || CONSENT_URL_RE.test(msg.payload.consent_url)) this.reauth = msg.payload;
+        break;
+      case 'pairing.code':
+        if (!this.privacy.on) {
+          this.pairing = msg.payload;
+          this.paired = null;
+        }
+        break;
+      case 'pairing.redeemed':
+        if (this.pairing?.code_id === msg.payload.code_id) {
+          this.pairing = null;
+          this.paired = msg.payload.device;
+        }
+        if (this.devices) this.devices = upsert(this.devices, msg.payload.device, (d) => d.device_id);
+        this.announce(`Paired ${deviceLabel(msg.payload.device)}`);
+        break;
+      case 'devices.listed':
+        if (!this.privacy.on) this.devices = msg.payload.devices;
         break;
       case 'tts.audio':
         if (!this.privacy.on) this.voiceIO?.play(msg.payload);
@@ -384,6 +424,11 @@ export class HudStore {
     this.onPortfolioAlerts(this.panels.portfolio, false); // what was already there on (re)connect doesn't chime
     this.importPreview = null; // never part of a snapshot: a reconnect (or a privacy change) closes it
     this.reauth = null; // likewise; the flow runs out on its own after 10 minutes
+    if (s.privacy.on) {
+      // A pairing code survives a resync (the server still tells this device when it's used), but not privacy mode.
+      this.pairing = null;
+      this.devices = null;
+    }
     this.actions = [...s.actions];
     const live = s.actions.map((a) => a.action_id);
     this.approved = Object.fromEntries(Object.entries(this.approved).filter(([id]) => live.includes(id)));
@@ -637,6 +682,48 @@ export class HudStore {
     if (flow && flow.state === 'consent') await this.ask('google.reauth', { step: 'cancel', flow_id: flow.flow_id }, { silent: true });
   }
 
+  // --- devices (events.v1 1.10.0) -------------------------------------------------------------------
+
+  /** Make a one-time code for a new device. Needs the PIN (the token is consumed: one code per PIN entry). */
+  async createPairing(role: DeviceRole, name: string): Promise<Outcome> {
+    const deviceName = name.trim().slice(0, MAX_DEVICE_NAME);
+    if (!this.stepUp || !this.stepUpValid) return fail('STEP_UP_REQUIRED', REQUEST_RESULT_MESSAGES.STEP_UP_REQUIRED ?? 'Enter your PIN.');
+    const token = this.stepUp.token;
+    this.stepUp = null;
+    this.pairing = null;
+    this.paired = null;
+    const payload = deviceName ? { role, device_name: deviceName, step_up_token: token } : { role, step_up_token: token };
+    return this.ask('pairing.create', payload, { silent: true });
+  }
+
+  /** Stop the shown code from working (Cancel, closing the dialog, privacy mode). Quiet if it already ended. */
+  async cancelPairing(): Promise<void> {
+    const code = this.pairing;
+    this.pairing = null;
+    if (code) await this.ask('pairing.cancel', { code_id: code.code_id }, { silent: true });
+  }
+
+  /** Forget a used or expired code's dialog state. */
+  dismissPairing(): void {
+    this.paired = null;
+    if (this.pairing && this.pairing.expires_at <= this.serverNow()) this.pairing = null;
+  }
+
+  async listDevices(): Promise<Outcome> {
+    return this.ask('device.list', {}, { silent: true });
+  }
+
+  /** Unpair a device (not this one). Needs the PIN; its connections close at once. */
+  async revokeDevice(deviceId: string): Promise<Outcome> {
+    if (deviceId === this.device?.device_id) return fail('FORBIDDEN_DEVICE', "You can't revoke the device you're using.");
+    if (!this.stepUp || !this.stepUpValid) return fail('STEP_UP_REQUIRED', REQUEST_RESULT_MESSAGES.STEP_UP_REQUIRED ?? 'Enter your PIN.');
+    const token = this.stepUp.token;
+    this.stepUp = null;
+    const r = await this.ask('device.revoke', { device_id: deviceId, step_up_token: token }, { silent: true });
+    if (r.ok && this.devices) this.devices = this.devices.filter((d) => d.device_id !== deviceId);
+    return r;
+  }
+
   /** Verify the step-up PIN. On success `stepUp` holds the token (valid 60 s). */
   async verifyPin(pin: string): Promise<Outcome> {
     const r = await this.ask('stepup.verify', { pin }, { silent: true, until: (m) => m.type === 'stepup.granted' });
@@ -670,6 +757,11 @@ export class HudStore {
   requestSync(): void {
     this.transport?.send('sync.request', {});
   }
+}
+
+/** A device's name for people: the name it was given, else its role. Plain text (events.v1 DeviceName). */
+export function deviceLabel(d: Pick<DeviceEntry, 'device_name' | 'role'>): string {
+  return d.device_name ? safeText(d.device_name, MAX_DEVICE_NAME) : d.role === 'kiosk' ? 'Kiosk display' : 'Unnamed device';
 }
 
 function fail(code: string, message: string): Outcome {

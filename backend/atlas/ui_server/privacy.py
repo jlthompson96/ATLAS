@@ -18,11 +18,16 @@ LEAVE_PRIVACY_PIN: Final = "Enter your PIN to leave privacy mode, sir."
 PRIVACY_IMPORT: Final = "Privacy mode is on, sir. I can't import until you leave it."
 PRIVACY_ALERTS: Final = "Privacy mode is on, sir. I won't change alerts until you leave it."
 PRIVACY_REFRESH: Final = "Privacy mode is on, sir. I won't refresh prices until you leave it."
+PRIVACY_PAIRING: Final = "Privacy mode is on, sir. I won't show a pairing code until you leave it."
+PRIVACY_DEVICES: Final = "Privacy mode is on, sir. I won't list devices until you leave it."
 
 #: Server frame types withheld entirely while privacy mode is on.
 WITHHELD_TYPES = frozenset(
-    {"transcript.partial", "transcript.final", "assistant.delta", "tts.audio", "portfolio.preview"}
-)
+    {
+        "transcript.partial", "transcript.final", "assistant.delta", "tts.audio", "portfolio.preview",
+        "pairing.code", "pairing.redeemed", "devices.listed",  # events.v1 1.10.0: devices from the HUD
+    }
+)  # fmt: skip
 
 
 #: Portfolio fields a kiosk never receives.

@@ -68,7 +68,7 @@ class Contract:
             "server": Draft202012Validator({**base, "$ref": "#/$defs/ServerMessage"}),
             "client": Draft202012Validator({**base, "$ref": "#/$defs/ClientMessage"}),
         }
-        self.sensitive_keys: frozenset[str] = frozenset(_sensitive_keys(schema))
+        self.sensitive_keys: frozenset[str] = frozenset(_sensitive_keys(schema, defs=defs))
         self.client_types: frozenset[str] = frozenset(
             t
             for part in defs["ClientMessage"]["allOf"]
@@ -105,19 +105,25 @@ class Contract:
             raise ContractViolation(f"{direction} frame {kind!r} invalid: " + "; ".join(errs[:5]), safe)
 
 
-def _sensitive_keys(node: Any, parent_key: str | None = None) -> Iterator[str]:
+def _sensitive_keys(node: Any, parent_key: str | None = None, *, defs: Mapping[str, Any]) -> Iterator[str]:
+    """Every property name whose schema is ``x-atlas-sensitive``, directly or through a ``$ref`` to a sensitive
+    definition (so a shared definition like ``DeviceName`` can't be marked sensitive and still get logged)."""
     if isinstance(node, dict):
-        if node.get("x-atlas-sensitive") and parent_key:
+        target = node
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#/$defs/"):
+            target = defs.get(ref.removeprefix("#/$defs/"), node)
+        if parent_key and (node.get("x-atlas-sensitive") or target.get("x-atlas-sensitive")):
             yield parent_key
         for key, value in node.items():
             if key == "properties" and isinstance(value, dict):
                 for prop, sub in value.items():
-                    yield from _sensitive_keys(sub, prop)
+                    yield from _sensitive_keys(sub, prop, defs=defs)
             else:
-                yield from _sensitive_keys(value, None)
+                yield from _sensitive_keys(value, None, defs=defs)
     elif isinstance(node, list):
         for item in node:
-            yield from _sensitive_keys(item, None)
+            yield from _sensitive_keys(item, None, defs=defs)
 
 
 def redact_for_log(frame: Any, sensitive: frozenset[str] | None = None) -> Any:

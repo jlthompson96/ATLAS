@@ -29,7 +29,17 @@ describe('generated event types', () => {
   });
 
   it('list the sensitive fields from the schema (never logged)', () => {
-    expect([...SENSITIVE_KEYS].sort()).toEqual(['csv', 'passphrase', 'pcm', 'pin', 'redirect_url', 'step_up_token', 'text', 'token']);
+    expect([...SENSITIVE_KEYS].sort()).toEqual([
+      'csv', 'device_name', 'pairing_code', 'passphrase', 'pcm', 'pin', 'redirect_url', 'step_up_token', 'text', 'token'
+    ]);
+  });
+
+  it('keeps a pairing code and a device name out of the console log (events.v1 1.10.0)', () => {
+    const frame = { v: 1, type: 'pairing.code', seq: 4, ts: 1, payload: { code_id: 'pc-1', pairing_code: 'K7QM-4XTR', device_name: 'iPad' } };
+    const out = JSON.stringify(redactForLog(frame));
+    expect(out).not.toContain('K7QM');
+    expect(out).not.toContain('iPad');
+    expect(out).toContain('pc-1');
   });
 
   it('keeps an imported CSV out of the console log (events.v1 1.4.0)', () => {

@@ -28,6 +28,10 @@ MOCK_PIN: Final = "0000"
 MOCK_PASSPHRASE: Final = "atlas-mock"  # noqa: S105 - documented mock-only credential
 MAX_FAILURES: Final = 5
 STEP_UP_TTL_MS: Final = 60_000
+PAIR_CODE_TTL_MS: Final = 600_000
+PAIR_REDEEM_AFTER_MS: Final = 8_000  # the canned "new device typed the code" (so the HUD shows Paired ✓)
+PAIR_CREATES: Final = 3  # per 10 minutes (events.v1 1.10.0)
+PAIR_ALPHABET: Final = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 RESTING: Final = frozenset({"idle", "llm_unreachable"})
 _DROP_ON: Final = frozenset({"denied", "expired", "executed", "failed", "withdrawn"})
 
@@ -133,6 +137,17 @@ class Session:
         self._tokens: dict[str, int] = {}  # step-up token -> expires_at
         self._import_id: str | None = None  # the pending portfolio.import (canned)
         self._reauth: tuple[str, str, int] | None = None  # (flow_id, state, port) of the canned Google reconnect
+        t0 = self.clock.now()
+        self._devices: list[Json] = [  # canned paired devices (events.v1 1.10.0 DeviceEntry, minus this_device)
+            {"device_id": "dev-0a1b2c3d4e5f", "role": "kiosk", "device_name": "Kitchen display",
+             "paired_at": t0 - 20 * 86_400_000, "online": False},
+            {"device_id": self.device["device_id"], "role": device_role, "paired_at": t0 - 9 * 86_400_000,
+             "online": True},
+            {"device_id": "dev-6a7b8c9d0e1f", "role": "remote", "device_name": "Laptop",
+             "paired_at": t0 - 2 * 86_400_000, "online": True},
+        ]  # fmt: skip
+        self._codes: dict[str, Json] = {}  # code_id -> the pairing.code payload, while it waits
+        self._pair_creates: list[int] = []
         self._failures = {"pin": 0, "passphrase": 0}
         self._client_seq = -1
         self.last_activity_ms: int | None = None
@@ -412,6 +427,91 @@ class Session:
             await self.emit("panel.update", unlocked)
         self._import_id = None
         await self._result(seq, True)
+
+    # --- devices from the HUD (events.v1 1.10.0): canned list, a code that "gets used" after 8 s ------------
+
+    def _device_entries(self) -> list[Json]:
+        return [{**d, "this_device": d["device_id"] == self.device["device_id"]} for d in self._devices]
+
+    async def _on_pairing_create(self, seq: int, p: Json) -> None:
+        now = self.clock.now()
+        self._codes = {k: c for k, c in self._codes.items() if c["expires_at"] > now}
+        self._pair_creates = [t for t in self._pair_creates if now - t < 600_000]
+        if not self.device["can_approve"]:
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't pair other devices")
+        elif self.model.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_PAIRING)
+        elif not self._step_up_ok(p.get("step_up_token")):
+            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to pair a device")
+        elif len(self._pair_creates) >= PAIR_CREATES or len(self._codes) >= 8:
+            self._tokens.pop(str(p["step_up_token"]), None)
+            await self._result(seq, False, "RATE_LIMITED", "Too many pairing codes; try again in a few minutes")
+        else:
+            self._tokens.pop(str(p["step_up_token"]), None)
+            self._pair_creates.append(now)
+            raw = "".join(secrets.choice(PAIR_ALPHABET) for _ in range(8))
+            ticket: Json = {
+                "code_id": f"pc-{secrets.token_hex(8)}",
+                "pairing_code": f"{raw[:4]}-{raw[4:]}",
+                "role": p["role"],
+                "expires_at": now + PAIR_CODE_TTL_MS,
+            }
+            if p.get("device_name"):
+                ticket["device_name"] = p["device_name"]
+            self._codes[ticket["code_id"]] = ticket
+            await self._result(seq, True)
+            await self.emit("pairing.code", ticket)
+            self._spawn(self._redeem_later(ticket["code_id"]))
+
+    async def _redeem_later(self, code_id: str) -> None:
+        await self.clock.sleep_ms(PAIR_REDEEM_AFTER_MS)
+        ticket = self._codes.pop(code_id, None)
+        if ticket is None:  # cancelled meanwhile
+            return
+        device: Json = {
+            "device_id": f"dev-{secrets.token_hex(6)}",
+            "role": ticket["role"],
+            "paired_at": self.clock.now(),
+            "online": True,
+        }
+        if "device_name" in ticket:
+            device["device_name"] = ticket["device_name"]
+        self._devices.append(device)
+        await self.emit("pairing.redeemed", {"code_id": code_id, "device": {**device, "this_device": False}})
+
+    async def _on_pairing_cancel(self, seq: int, p: Json) -> None:
+        if not self.device["can_approve"]:
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't pair other devices")
+        elif self._codes.pop(p["code_id"], None) is None:
+            await self._result(seq, False, "EXPIRED", "That code has already ended")
+        else:
+            await self._result(seq, True)
+
+    async def _on_device_list(self, seq: int, p: Json) -> None:
+        if not self.device["can_approve"]:
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't manage devices")
+        elif self.model.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_DEVICES)
+        else:
+            await self._result(seq, True)
+            await self.emit("devices.listed", {"devices": self._device_entries()})
+
+    async def _on_device_revoke(self, seq: int, p: Json) -> None:
+        if not self.device["can_approve"]:
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't manage devices")
+        elif p["device_id"] == self.device["device_id"]:
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "Revoke this device from another device or the Pi")
+        elif not self._step_up_ok(p.get("step_up_token")):
+            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to revoke a device")
+        else:
+            self._tokens.pop(str(p["step_up_token"]), None)
+            before = len(self._devices)
+            self._devices = [d for d in self._devices if d["device_id"] != p["device_id"]]
+            if len(self._devices) == before:
+                await self._result(seq, False, "UNKNOWN_DEVICE", "That device isn't paired")
+                return
+            await self._result(seq, True)
+            await self.emit("devices.listed", {"devices": self._device_entries()})
 
     async def _on_google_reauth(self, seq: int, p: Json) -> None:
         """Canned Google reconnect (events.v1 1.8.0): any http://127.0.0.1:<port>/?state=<state>&code=... with this
