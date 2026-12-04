@@ -137,12 +137,16 @@ def test_services_conf_lists_exactly_the_pi_services() -> None:
         if ln.strip() and not ln.startswith("#")
     ]
     assert sorted(name for name, _ in lines) == PI_SERVICES
-    # Phase 0-1, plus atlas-core and atlas-ui for the HUD on the Pi (Phase 2)
     assert {name for name, enable in lines if enable == "yes"} == {
         "atlas-audit",
         "atlas-egress",
         "atlas-core",
         "atlas-ui",
+        "atlas-google",
+        "atlas-discord",
+        "atlas-executor",
+        "atlas-panels",
+        "atlas-market",
     }
 
 
@@ -641,8 +645,16 @@ def test_provision_dry_run_changes_nothing_and_lists_every_service() -> None:
         assert "useradd" in result.stderr and name in result.stderr
     assert "groupadd --system atlas-audit-clients" in result.stderr
     # Only services whose credentials exist are enabled (none exist on this machine); the others are named.
-    assert "systemctl enable atlas-egress.service atlas-audit.socket" in result.stderr
-    for name in ("atlas-audit", "atlas-core", "atlas-ui"):
+    assert "systemctl enable atlas-egress.service atlas-panels.service atlas-audit.socket" in result.stderr
+    for name in (
+        "atlas-audit",
+        "atlas-core",
+        "atlas-ui",
+        "atlas-google",
+        "atlas-discord",
+        "atlas-executor",
+        "atlas-market",
+    ):
         assert f"note    {name}.service not enabled yet; missing: " in result.stderr
     assert "lmstudio-api-token" not in result.stderr  # optional: an empty default until the desktop is linked
     assert "PI_LAN_IP in " in result.stderr

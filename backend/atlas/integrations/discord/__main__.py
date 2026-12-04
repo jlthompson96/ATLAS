@@ -13,7 +13,10 @@ file (never argv); delete the file after setup.
 from __future__ import annotations
 
 import argparse
+import asyncio
+import contextlib
 import hmac
+import logging
 import platform
 import sys
 from pathlib import Path
@@ -31,9 +34,18 @@ from atlas.integrations.discord.notify import parse_poster
 from atlas.integrations.discord.reader import (
     MAX_CHANNELS,
     AllowedChannel,
+    DiscordReader,
     channels_payload,
     parse_channels,
     parse_token,
+)
+from atlas.service_runtime import (
+    DEFAULT_CONFIG_DIR,
+    DEFAULT_CORE_SOCKET,
+    CoreBridge,
+    ServiceError,
+    SystemdCredsStore,
+    credentials_dir,
 )
 
 MAX_TOKEN_FILE = 4096
@@ -196,6 +208,39 @@ def revoke(store: SecretStore) -> int:
     return 0
 
 
+DEFAULT_STATE_DIR = Path("/var/lib/atlas/discord")
+
+
+async def _serve(args: argparse.Namespace) -> int:
+    import signal
+
+    creds = credentials_dir(Path(args.credentials_dir) if args.credentials_dir else None)
+    store = SystemdCredsStore(
+        creds,
+        state_dir=Path(args.state_dir),
+        config_dir=Path(args.config_dir),
+        error_cls=StoreError,
+    )
+    bridge = CoreBridge(Path(args.core_socket))
+    await bridge.start()
+    reader = DiscordReader(store, bridge.publish_panel, bridge.publish_items)
+
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        with contextlib.suppress(NotImplementedError):
+            loop.add_signal_handler(sig, stop.set)
+
+    reader_task = asyncio.create_task(reader.run(), name="discord-reader")
+    try:
+        await stop.wait()
+    finally:
+        reader_task.cancel()
+        await asyncio.gather(reader_task, return_exceptions=True)
+        await bridge.stop()
+    return 0
+
+
 def main(argv: list[str] | None = None, store: SecretStore | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m atlas.integrations.discord")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -231,7 +276,19 @@ def main(argv: list[str] | None = None, store: SecretStore | None = None) -> int
     )
     sub.add_parser("status")
     sub.add_parser("revoke")
+    serve_p = sub.add_parser("serve", help="run atlas-discord on the Pi (systemd-creds + core.sock)")
+    serve_p.add_argument("--core-socket", default=str(DEFAULT_CORE_SOCKET))
+    serve_p.add_argument("--credentials-dir", default=None)
+    serve_p.add_argument("--state-dir", default=str(DEFAULT_STATE_DIR))
+    serve_p.add_argument("--config-dir", default=str(DEFAULT_CONFIG_DIR))
     args = ap.parse_args(argv)
+    if args.cmd == "serve":
+        logging.basicConfig(level=logging.INFO, format="%(name)s %(levelname)s %(message)s")
+        try:
+            return asyncio.run(_serve(args))
+        except ServiceError as exc:
+            print(f"atlas-discord: {exc}", file=sys.stderr)
+            return 2
     if store is None:
         # platform.system(), not sys.platform: mypy treats sys.platform as a constant.
         if platform.system() != "Darwin":

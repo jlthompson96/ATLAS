@@ -43,9 +43,9 @@ async def _serve(args: argparse.Namespace) -> int:
             state_dir=Path(args.state_dir) if args.state_dir else None,
             static_dir=Path(args.static_dir) if args.static_dir else None,
             core_socket=Path(args.core_socket) if args.core_socket else None,
-            voice_socket=Path(args.voice_socket) if args.voice_socket else None,
-            market_socket=Path(args.market_socket) if args.market_socket else None,
-            google_socket=Path(args.google_socket) if args.google_socket else None,
+            voice_socket=(Path(v) if (v := args.voice_socket or os.environ.get("ATLAS_UI_VOICE_SOCKET")) else None),
+            market_socket=(Path(v) if (v := args.market_socket or os.environ.get("ATLAS_UI_MARKET_SOCKET")) else None),
+            google_socket=(Path(v) if (v := args.google_socket or os.environ.get("ATLAS_UI_GOOGLE_SOCKET")) else None),
             hosts=tuple(args.host or ["127.0.0.1"]),
             extra_origins=tuple(args.origin or []),
         )

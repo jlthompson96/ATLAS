@@ -248,5 +248,25 @@ def load_verify_key(text: str) -> Ed25519PublicKey:
         raise ApprovalKeyError("approval public key is malformed") from exc
 
 
+def load_public_key(path: Path) -> Ed25519PublicKey:
+    """Load an Ed25519 public key from PEM (``gen-core-keys.sh``) or raw base64url."""
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise ApprovalKeyError(f"approval public key unreadable ({exc.strerror or type(exc).__name__})") from None
+    if b"-----BEGIN" in raw:
+        try:
+            key = serialization.load_pem_public_key(raw)
+        except (ValueError, TypeError) as exc:
+            raise ApprovalKeyError("approval public key is not a valid PEM public key") from exc
+        if not isinstance(key, Ed25519PublicKey):
+            raise ApprovalKeyError("approval public key is not an Ed25519 key")
+        return key
+    try:
+        return load_verify_key(raw.decode("utf-8"))
+    except UnicodeDecodeError as exc:
+        raise ApprovalKeyError("approval public key is malformed") from exc
+
+
 def public_key_text(key: Ed25519PrivateKey | Ed25519PublicKey) -> str:
     return b64url(public_key_raw(key))

@@ -1,7 +1,5 @@
 # atlas-panels.service: Weather panel (Open-Meteo).
 # Source of truth: contracts/services.md (user, credentials, sockets, ports, sandbox baseline). Status: Phase 4.
-# TEMPLATE (2026-12-03): the weather poller exists but runs only inside the Mac dev server;
-# atlas.integrations.panels has no __main__ yet. Not enabled.
 #
 # Relaxations of the services.md section 5 baseline (each is also marked RELAXED where it applies):
 #   RestrictAddressFamilies: AF_INET added to reach the atlas-egress proxy on 127.0.0.1:3134

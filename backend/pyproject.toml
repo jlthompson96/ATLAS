@@ -22,6 +22,11 @@ core = [
 executor = [
     "cryptography>=46,<48",
 ]
+# atlas-market: AES-256-GCM portfolio encryption + Argon2id passphrase derivation (same pins as core/ui).
+market = [
+    "cryptography>=46,<48",
+    "argon2-cffi>=23.1",
+]
 # atlas-ui: TLS static server and /ws/events (websockets), events.v1 validation (jsonschema), Argon2id
 # verification of the step-up PIN hash (argon2-cffi; hashlib has no Argon2).
 ui = [

@@ -25,6 +25,9 @@ After=time-sync.target
 # Audit is mandatory: no audit socket, no service (fail closed).
 Requires=atlas-audit.socket
 After=atlas-audit.socket
+# Integration sockets (soft wants: atlas-ui returns NOT_AVAILABLE if a service is not enabled yet).
+Wants=atlas-google.socket atlas-market.socket atlas-voice.socket
+After=atlas-google.socket atlas-market.socket atlas-voice.socket
 
 [Service]
 Type=simple
@@ -78,6 +81,9 @@ LoadCredentialEncrypted=stepup-pin-hash:/var/lib/atlas/credentials/atlas-ui/step
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONPATH=/var/lib/atlas/current/backend
+Environment=ATLAS_UI_GOOGLE_SOCKET=/run/atlas/google.sock
+Environment=ATLAS_UI_MARKET_SOCKET=/run/atlas/market.sock
+Environment=ATLAS_UI_VOICE_SOCKET=/run/atlas/voice.sock
 
 # --- code runs from the active release through the symlink, never a versioned path (services.md section 6) ---
 ExecStart=/var/lib/atlas/current/venv/atlas-ui/bin/python -m atlas.ui_server serve --tls-cert /etc/atlas/tls/atlas-ui.crt \

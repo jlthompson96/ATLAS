@@ -177,6 +177,9 @@ for name in $(enabled_services "$SERVICES_CONF"); do
     log "note    $name.service not enabled yet; missing: ${missing% }"
   else
     enable_args+=("$name.service")
+    if [ -f "$deploy_dir/systemd/$name.socket" ]; then
+      enable_args+=("$name.socket")
+    fi
   fi
 done
 enable_args+=(atlas-audit.socket)
