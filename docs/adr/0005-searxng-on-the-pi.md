@@ -1,6 +1,6 @@
 # ADR 0005: SearXNG on the Pi is a native, hash-locked venv built from a pinned commit
 
-- **Status:** Proposed 2026-12-04. Needs the owner's approval before anything is built or shipped.
+- **Status:** Accepted 2026-12-04 (owner approved).
 - **Date:** 2026-12-04
 - **Decision record:** fills in "SearXNG self-hosted" (PLAN §2.13, option B, already chosen) for the Pi. It does not reopen that choice.
 - **Contract change:** one, through a proposal. The engine hosts row of `contracts/services.md` §3 must list the hosts as literals.

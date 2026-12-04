@@ -1,12 +1,12 @@
 # atlas-search.service: Private SearXNG instance.
 # Source of truth: contracts/services.md (user, credentials, sockets, ports, sandbox baseline). Status: Phase 5.
-# TEMPLATE: the executable below is a placeholder until this service exists; provision-pi.sh installs but does not enable it.
 #
 # Relaxations of the services.md section 5 baseline (each is also marked RELAXED where it applies):
 #   RestrictAddressFamilies: AF_INET added to reach the atlas-egress proxy on 127.0.0.1:3136
 #     (the baseline's AF_UNIX-only cannot work for an HTTPS_PROXY client). IPAddressAllow=localhost keeps it
 #     loopback-only; nftables lets only this user connect to its own proxy port.
-#   TODO(VM): measure whether MemoryDenyWriteExecute=yes works here (JIT or W+X mappings); relax only if measured necessary.
+#   MemoryDenyWriteExecute=yes kept (measured in ARM64 VM 2026-12-04: curl_cffi, lxml and searx.webapp run cleanly;
+#     ~93 MiB RSS after 32 queries).
 
 [Unit]
 Description=ATLAS search: Private SearXNG instance
@@ -70,11 +70,11 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONPATH=/var/lib/atlas/current/backend
 Environment=HTTPS_PROXY=http://127.0.0.1:3136
-# SearXNG sends its engine traffic through the proxy (PLAN 2.13): outgoing.proxies in its settings.yml.
+Environment=SEARXNG_SETTINGS_PATH=/var/lib/atlas/current/deploy/searxng/settings.pi.yml
+# SearXNG sends its engine traffic through the proxy (PLAN 2.13): outgoing.proxies in its settings.pi.yml.
 
 # --- code runs from the active release through the symlink, never a versioned path (services.md section 6) ---
-# PLACEHOLDER: SearXNG's own entry point, installed into the release in Phase 5; bound to 127.0.0.1:8888.
-ExecStart=/var/lib/atlas/current/searxng/bin/searxng-run
+ExecStart=/var/lib/atlas/current/venv/atlas-search/bin/python -m atlas.research.searx_run
 Restart=on-failure
 RestartSec=2
 TimeoutStopSec=15

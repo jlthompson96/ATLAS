@@ -1,0 +1,12 @@
+# Pinned upstream SearXNG build for the Pi (ADR 0005).
+# Built in the ARM64 Lima VM (`deploy/vm/start.sh`) with `python -m searx.version freeze`
+# and `SOURCE_DATE_EPOCH=1796389243 pip wheel --no-deps --no-build-isolation .`, rebuilt
+# twice to verify identical SHA-256. Upgrade by updating this pin, rebuilding in the VM,
+# regenerating backend/requirements-search.lock, and re-running the bake-off.
+repo=https://github.com/searxng/searxng.git
+commit=e734a72f5e87de5ab424006fb40b745c93dc9bbe
+version=2026.12.4+e734a72
+source_date_epoch=1796389243
+wheel=searxng-2026.12.4+e734a72-py3-none-any.whl
+sha256=37d200eff948d2e5e03fda6547bd4d2d3fea1daaf20a190eda046116abf4e5f4
+license=AGPL-3.0-or-later

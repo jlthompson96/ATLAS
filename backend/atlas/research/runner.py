@@ -194,7 +194,7 @@ async def run_task(
             await emit("running", step=step)
             continue
         used["bytes"] = min(emit_budget["bytes"], used["bytes"] + len(page.body))
-        extracted = extract_research_text(page.body, status=page.status)
+        extracted = await asyncio.to_thread(extract_research_text, page.body, status=page.status)
         if extracted is None:
             log.info("research fetch skipped %s: non_content", hit.url.split("?", 1)[0][:60])
             skipped["refused" if 400 <= page.status < 500 else "unreadable"] += 1

@@ -1,0 +1,55 @@
+# Private SearXNG configuration for the Raspberry Pi (atlas-search.service, ADR 0005).
+# Bound to loopback only; atlas-egress is the sole caller (enforced by nftables skuid).
+# Engine traffic goes exclusively through atlas-egress CONNECT on 127.0.0.1:3136.
+
+use_default_settings:
+  engines:
+    keep_only:
+      - brave
+      - google cse
+      - bing
+      - wikipedia
+
+engines:
+  - name: brave
+    disabled: false
+  - name: bing
+    disabled: false
+
+general:
+  instance_name: "ATLAS private SearXNG"
+  # Required for Wikipedia User-Agent policy (see deploy/searxng/settings.yml).
+  contact_url: "mailto:atlas-searxng-dev@localhost"
+  donation_url: false
+  enable_metrics: false
+
+search:
+  safe_search: 0
+  autocomplete: ""
+  default_lang: "en"
+  formats:
+    - html
+    - json
+  ban_time_on_fail: 5
+  max_ban_time_on_fail: 600
+  suspended_times:
+    SearxEngineCaptcha: 900
+    SearxEngineTooManyRequests: 180
+    SearxEngineAccessDenied: 180
+
+valkey:
+  url: false
+
+server:
+  bind_address: "127.0.0.1"
+  port: 8888
+  # Overridden at startup by SEARXNG_SECRET (generated in StateDirectory by atlas-search.service).
+  secret_key: "ultrasecretkey"
+  limiter: false
+  public_instance: false
+  image_proxy: false
+
+outgoing:
+  request_timeout: 10.0
+  proxies:
+    all://: "http://127.0.0.1:3136"

@@ -180,6 +180,9 @@ for name in $(enabled_services "$SERVICES_CONF"); do
     if [ -f "$deploy_dir/systemd/$name.socket" ]; then
       enable_args+=("$name.socket")
     fi
+    if [ "$name" = atlas-research ] && [ -f "$deploy_dir/systemd/atlas-egress-research.socket" ]; then
+      enable_args+=(atlas-egress-research.socket)
+    fi
   fi
 done
 enable_args+=(atlas-audit.socket)

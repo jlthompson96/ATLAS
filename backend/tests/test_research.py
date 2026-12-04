@@ -877,8 +877,16 @@ def test_trafilatura_text_keeps_only_what_a_reader_sees() -> None:
 
 def _all_integration_hosts() -> list[str]:
     from atlas.egress.config import load_config
+    from atlas.egress.gateway import _is_wikipedia_host
 
-    return sorted({h for c in load_config().callers.values() for h in c.hosts})
+    return sorted(
+        {
+            h
+            for name, c in load_config().callers.items()
+            for h in c.hosts
+            if not (name == "atlas-search" and _is_wikipedia_host(h))
+        }
+    )
 
 
 def test_uw4_integration_hosts_come_from_the_egress_allowlist() -> None:
@@ -886,8 +894,67 @@ def test_uw4_integration_hosts_come_from_the_egress_allowlist() -> None:
 
     hosts = integration_hosts()
     assert hosts == frozenset(_all_integration_hosts())
-    # The ones that can send or read private data must be there (services.md §3).
-    assert {"gmail.googleapis.com", "oauth2.googleapis.com", "www.googleapis.com", "discord.com"} <= hosts
+    # The ones that can send or read private data must be there (services.md §3), plus search engines (FI-11).
+    assert {
+        "gmail.googleapis.com",
+        "oauth2.googleapis.com",
+        "www.googleapis.com",
+        "discord.com",
+        "search.brave.com",
+        "www.bing.com",
+        "www.google.com",
+        "cse.google.com",
+    } <= hosts
+    assert "en.wikipedia.org" not in hosts
+
+
+def test_uw4_wikipedia_is_fetchable_while_search_engines_are_denied() -> None:
+    """ADR 0005 / FI-11: Wikipedia stays fetchable as a research source; search engines remain denied."""
+    audit = RecordingAuditSink("atlas-egress")
+
+    async def spy_fetch(url: str, host: str, port: int) -> tuple[int, bytes]:
+        return 200, b"<html><body><p>Wikipedia article body.</p></body></html>"
+
+    g = LocalResearchGateway(audit, search=fake_search, fetch=spy_fetch)
+    token = g.issue("task-wiki")
+    g.allow_url("task-wiki", "https://en.wikipedia.org/wiki/Saturn")
+    res = run(g.fetch(FetchRequest("task-wiki", "https://en.wikipedia.org/wiki/Saturn", token)))
+    assert res.status == 200
+
+    for engine_host in ("search.brave.com", "www.bing.com", "www.google.com", "cse.google.com"):
+        url = f"https://{engine_host}/search?q=saturn"
+        g.allow_url("task-wiki", url)
+        with pytest.raises(GatewayError) as exc:
+            run(g.fetch(FetchRequest("task-wiki", url, token)))
+        assert exc.value.code == "DENYLIST"
+
+
+def test_uw4_wikipedia_exemption_edge_cases(tmp_path: Path) -> None:
+    import json as _json
+
+    from atlas.egress.gateway import _is_wikipedia_host, integration_hosts
+
+    assert _is_wikipedia_host("en.wikipedia.org")
+    assert _is_wikipedia_host("EN.WIKIPEDIA.ORG.")
+    assert not _is_wikipedia_host("wikipedia.org.evil.com")
+    assert not _is_wikipedia_host("evilwikipedia.org")
+
+    cfg = tmp_path / "allowlist.json"
+    cfg.write_text(
+        _json.dumps(
+            {
+                "version": 1,
+                "listen_host": "127.0.0.1",
+                "callers": {
+                    "atlas-google": {"port": 3131, "hosts": ["en.wikipedia.org", "gmail.googleapis.com"]},
+                    "atlas-search": {"port": 3136, "hosts": ["en.wikipedia.org", "search.brave.com"]},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    # Only atlas-search's Wikipedia host is exempt; another caller's listing stays denied.
+    assert integration_hosts(cfg) == frozenset({"en.wikipedia.org", "gmail.googleapis.com", "search.brave.com"})
 
 
 @pytest.mark.parametrize("unattended", [False, True])

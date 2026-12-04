@@ -69,10 +69,12 @@ async def _run(config_path: Path, audit_socket: Path, research_socket: Path | No
             search_fn = searx_search(searx_base)
         else:
             search_fn = _no_search
+        raw_qlog = os.environ.get("ATLAS_RESEARCH_QUERY_LOG", "").strip()
         gateway = LocalResearchGateway(
             audit,
             search=search_fn,
             fetch=live_http_fetch_for(lan_prefixes),
+            query_log_path=Path(raw_qlog) if raw_qlog else None,
         )
         research_srv = ResearchEgressServer(gateway, KernelPeerCredentials(), PasswdDirectory())
         if sock is not None:

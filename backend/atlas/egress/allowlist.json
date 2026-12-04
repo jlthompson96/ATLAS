@@ -24,7 +24,13 @@
     },
     "atlas-search": {
       "port": 3136,
-      "hosts": []
+      "hosts": [
+        "cse.google.com",
+        "en.wikipedia.org",
+        "search.brave.com",
+        "www.bing.com",
+        "www.google.com"
+      ]
     }
   }
 }
