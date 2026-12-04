@@ -26,12 +26,12 @@ NO_ACTION_REPLY: Final = (
 _LEAKED_CALL: Final = re.compile(r"\bpropose_action\b|<\|\"\|>|\bkind\s*[=:]\s*\S*(?:email\.send|discord\.post)", re.I)
 
 # Says a proposal, draft or send already exists or is under way.
-_DONE: Final = re.compile(
+_DONE_ACTION: Final = re.compile(
     r"""
     \b(?:i\s+(?:have|'ve)|i\s+am|i'm|i)\s+(?:now\s+|just\s+)?
-      (?:proposed|proposing|drafted|queued|sent|posted)\b
+      (?:proposed|proposing|drafted|sent|posted)\b
     | ^\s*(?:proposing|drafting)\b
-    | \bhas\s+been\s+(?:proposed|drafted|queued|sent|posted)\b
+    | \bhas\s+been\s+(?:proposed|drafted|sent|posted)\b
     | \b(?:is|are)\s+(?:now\s+)?pending\b
     | \b(?:pending|awaiting)\s+(?:your\s+)?approval\b
     | \bfor\s+your\s+(?:review|approval)\b
@@ -39,19 +39,29 @@ _DONE: Final = re.compile(
     """,
     re.I | re.X,
 )
+_DONE_QUEUE: Final = re.compile(
+    r"\b(?:(?:i\s+(?:have|'ve)|i\s+am|i'm|i)\s+(?:now\s+|just\s+)?queued|has\s+been\s+queued)\b",
+    re.I,
+)
 # Promises one ("I shall propose …", "I propose drafting …"). A clarifying reply ("I'll draft it. To whom?") asks a
 # question, so these count only when the reply asks none.
-_INTENT: Final = re.compile(
-    r"\b(?:i\s+will|i'll|i\s+shall|i)\s+(?:now\s+)?(?:propose|draft|queue|send|post|prepare)\b", re.I
+_INTENT_ACTION: Final = re.compile(
+    r"\b(?:i\s+will|i'll|i\s+shall|i)\s+(?:now\s+)?(?:propose|draft|send|post|prepare)\b", re.I
 )
+_INTENT_QUEUE: Final = re.compile(r"\b(?:i\s+will|i'll|i\s+shall|i)\s+(?:now\s+)?queue\b", re.I)
 _SENTENCE: Final = re.compile(r"[^.!?\n]+[.!?]*")
 
 
-def claims_unmade_action(text: str) -> bool:
+def claims_unmade_action(text: str, *, allow_queued: bool = False) -> bool:
     """True if a non-question sentence claims a proposal, or the reply is a tool call typed as text."""
     if _LEAKED_CALL.search(text):
         return True
     sentences = [m.group().strip() for m in _SENTENCE.finditer(text)]
     statements = [x for x in sentences if x and not x.endswith("?")]
     asks = len(statements) < len([x for x in sentences if x])
-    return any(_DONE.search(x) or (not asks and _INTENT.search(x)) for x in statements)
+    for x in statements:
+        if _DONE_ACTION.search(x) or (not allow_queued and _DONE_QUEUE.search(x)):
+            return True
+        if not asks and (_INTENT_ACTION.search(x) or (not allow_queued and _INTENT_QUEUE.search(x))):
+            return True
+    return False

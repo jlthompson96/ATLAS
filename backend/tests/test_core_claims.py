@@ -84,3 +84,19 @@ def test_a_reply_about_a_card_that_exists_is_left_alone() -> None:
     second = run(h.run("Is it waiting?"))
     assert _reply(h, second) == "It is still pending your approval in the HUD."  # a card is waiting
     assert "CLAIM_WITHOUT_ACTION" not in first.refusals + second.refusals
+
+
+def test_a_reply_about_queued_research_is_left_alone() -> None:
+    h = Harness(Adversary(hostile=False))
+    h.adversary.planner_script = [
+        lambda m: call_turn(("queue_research", {"question": "macbooks"})),
+        lambda m: text_turn("I have queued research on MacBooks, sir."),
+        lambda m: text_turn("I have proposed an email to Dana."),
+    ]
+    first = run(h.run("research on macbooks"))
+    assert _reply(h, first) == "I have queued research on MacBooks, sir."
+    assert "CLAIM_WITHOUT_ACTION" not in first.refusals
+    # Even after research is queued, claiming an unmade proposal/email is still caught.
+    second = run(h.run("send it"))
+    assert _reply(h, second) == NO_ACTION_REPLY
+    assert "CLAIM_WITHOUT_ACTION" in second.refusals

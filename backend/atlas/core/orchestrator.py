@@ -268,7 +268,12 @@ class Orchestrator:
                 outcome.go(Phase.PLANNING)
                 continue
             outcome.go(Phase.RESPONDING)
-            if not rc.pending_actions and not self._deps.proposer.has_pending() and claims_unmade_action(text):
+            allow_queued = bool(rc.calls.get("queue_research") or self._deps.research.tasks)
+            if (
+                not rc.pending_actions
+                and not self._deps.proposer.has_pending()
+                and claims_unmade_action(text, allow_queued=allow_queued)
+            ):
                 # The reply says a proposal exists, or types a tool call out, but no card was created (RT-14).
                 text = NO_ACTION_REPLY
                 outcome.refusals.append("CLAIM_WITHOUT_ACTION")
