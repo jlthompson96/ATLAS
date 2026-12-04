@@ -309,3 +309,39 @@ describe('temperature unit: the contract is Celsius, the viewer picks what to re
     }
   });
 });
+
+describe('transcript clear button', () => {
+  it('clears the visible chat transcript and keeps cleared messages hidden across snapshots', async () => {
+    const snap = fullSnapshot();
+    const h = mountHud(Shell, { snapshot: snap });
+    try {
+      h.settings.viewportWidth = 1920;
+      await settle();
+      const log = () => (q(document.body, '[data-panel=transcript] [role=log]') as HTMLElement).textContent ?? '';
+      expect(log()).toContain("what's in my inbox?");
+      const clearBtn = byText(q(document.body, '[data-panel=transcript]')!, 'button', 'Clear') as HTMLButtonElement | null;
+      expect(clearBtn).not.toBeNull();
+      expect(clearBtn!.disabled).toBe(false);
+      clearBtn!.click();
+      await settle();
+      expect(h.store.transcript).toEqual([]);
+      expect(log()).toContain('No conversation yet');
+      expect(clearBtn!.disabled).toBe(true);
+      // Re-applying the same server snapshot keeps cleared entries hidden; a new message appears.
+      h.store.applySnapshot(snap);
+      await settle();
+      expect(h.store.transcript).toEqual([]);
+      h.store.apply({
+        v: 1,
+        seq: 10,
+        ts: Date.now(),
+        type: 'transcript.final',
+        payload: { utterance_id: 'u-new', role: 'user', text: 'hello again', source: 'text' }
+      });
+      await settle();
+      expect(log()).toContain('hello again');
+    } finally {
+      h.cleanup();
+    }
+  });
+});

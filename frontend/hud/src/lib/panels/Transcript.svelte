@@ -15,6 +15,7 @@
   // The whole kept history (the store keeps the last 50), scrollable; the dock just starts out shorter.
   const entries = $derived(store.transcript);
   const hidden = $derived(store.privacy.on);
+  const hasChat = $derived(entries.length > 0 || store.streaming !== null || store.partial !== null);
   const live = $derived(store.connection === 'open');
   const listening = $derived(store.pttActive);
   // atlas-ui says per device whether it may talk (and whether voice runs at all); host status is the fallback.
@@ -86,6 +87,9 @@
     <button class="btn" type="button" aria-pressed={listening} disabled={!live || voiceDown} onclick={() => store.togglePtt()} title={voiceDown ? 'Voice is unavailable; type instead' : 'Talk: tap and speak; it sends when you stop (or hold Space; Esc cancels)'}>
       <span aria-hidden="true">{listening ? '◉' : '🎙'}</span>
       {listening ? 'Stop' : 'Talk'}
+    </button>
+    <button class="btn" type="button" disabled={hidden || !hasChat} onclick={() => store.clearTranscript()} title="Clear the visible conversation transcript" aria-label="Clear chat">
+      Clear
     </button>
   </form>
 {/snippet}

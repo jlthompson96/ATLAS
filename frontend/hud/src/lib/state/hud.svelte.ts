@@ -138,6 +138,7 @@ export class HudStore {
   readonly audio = { tts: new EnvelopeBuffer(), mic: new EnvelopeBuffer(60, 160) };
 
   private silent = new SvelteSet<number>();
+  private hiddenTranscript = new SvelteSet<string>();
   private lastOrbAnnouncement = '';
   private noticeSeq = 0;
   private transport: Transport | null = null;
@@ -306,11 +307,25 @@ export class HudStore {
     this.announceOrb(p);
   }
 
+  private transcriptFingerprint(t: Transcript): string {
+    return `${t.utterance_id}:${t.role}:${t.text}`;
+  }
+
   private addTranscript(t: Transcript): void {
+    this.hiddenTranscript.delete(this.transcriptFingerprint(t));
     const next = this.transcript.filter((x) => !(x.utterance_id === t.utterance_id && x.role === t.role));
     this.transcript = [...next, t].slice(-MAX_TRANSCRIPT);
     if (this.streaming?.utterance_id === t.utterance_id && t.role === 'assistant') this.streaming = null;
     if (this.partial?.utterance_id === t.utterance_id) this.partial = null;
+  }
+
+  clearTranscript(): void {
+    for (const t of this.transcript) {
+      this.hiddenTranscript.add(this.transcriptFingerprint(t));
+    }
+    this.transcript = [];
+    this.partial = null;
+    this.streaming = null;
   }
 
   private onResolved(p: { action_id: string; outcome: string; code?: string }): void {
@@ -374,7 +389,7 @@ export class HudStore {
     this.approved = Object.fromEntries(Object.entries(this.approved).filter(([id]) => live.includes(id)));
     this.tasks = [...s.tasks];
     this.alerts = [...s.alerts];
-    this.transcript = [...s.transcript];
+    this.transcript = s.transcript.filter((t) => !this.hiddenTranscript.has(this.transcriptFingerprint(t)));
     this.layouts = { ...s.layouts };
     this.partial = null;
     this.streaming = null;
