@@ -467,6 +467,19 @@ limactl shell atlas           # a shell inside
 
 The 2026-11-20 run provisioned a disposable copy of the VM like the Pi and deployed a real release to it. PT-1 and the systemd and audit checks pass there, and the audit log survived three hard power cuts. The run found six problems (V1–V6); all are fixed, and the fixes were checked again in the VM. Results and what is still to check on the Pi are in [docs/runbooks/pi-verification.md](docs/runbooks/pi-verification.md).
 
+### Deploying to the Pi
+
+From the Mac, on a clean, pushed `main`. The script checks the commit, runs the CI checks, checks the Pi without changing it, and asks before deploying. It then confirms that every enabled service is running. The Pi's address goes in `deploy/provisioning/pi-target.conf.local` (gitignored). See [docs/runbooks/deploy-mac-to-pi.md](docs/runbooks/deploy-mac-to-pi.md).
+
+```sh
+deploy/provisioning/ship-to-pi.sh --dry-run   # everything except changing the Pi
+deploy/provisioning/ship-to-pi.sh             # deploy a new numbered release
+deploy/provisioning/ship-to-pi.sh status      # releases, failed units, recent ships
+deploy/provisioning/ship-to-pi.sh rollback
+```
+
+Numbered releases need the refreshed `atlas-release` helper on the Pi (runbook section 1).
+
 ## Contracts
 
 Five interfaces are fixed and versioned. Feature branches never edit them; a change is a
