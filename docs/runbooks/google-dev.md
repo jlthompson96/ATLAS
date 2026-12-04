@@ -39,7 +39,7 @@ rm ~/Downloads/client_secret_*.json                                             
 .venv/bin/python -m atlas.integrations.google status                                   # counts and expiry only
 ```
 
-`authorize` opens Google's consent page in your browser. Expect **"Google hasn't verified this app"**: that's your own Testing app; choose *Continue*. Check that it asks only to **read** your email and **see** your calendars, then allow. The browser returns to `http://127.0.0.1:<port>/` on this Mac, ATLAS exchanges the code (PKCE, state checked) and stores the refresh token in the Keychain. Nothing is printed except "Authorized until <date>".
+`authorize` opens Google's consent page in your browser. Expect **"Google hasn't verified this app"**: that's your own Testing app; choose *Continue*. Check that it asks only to **read** your email and **see** your calendars, then allow. The browser returns to `http://127.0.0.1:<port>/` on this Mac, ATLAS exchanges the code (PKCE, state checked) and stores the refresh token in the Keychain. Nothing is printed except "Authorized (read) until about <date> (Google's 7-day Testing limit)." and a line about the running dev server.
 
 `authorize-send` is a **second** consent for `gmail.send` only (stored as `atlas.google.send`). Same Google account as the read grant. Start the server with `--google-send` to use it ([phase6-dev.md](phase6-dev.md)).
 
@@ -54,7 +54,7 @@ rm ~/Downloads/client_secret_*.json                                             
 - **Email panel:** unread count and the latest messages (sender, subject, time), refreshed every 2 minutes. Privacy mode: the count only.
 - **Calendar panel:** the next 7 days, refreshed every 5 minutes. Privacy mode: the next event's time only.
 - **Ask:** "any unread email?", "what's on my calendar tomorrow?", then "summarize it". With `--google` the sample "Dana" message is left out. A subject or sender the model mentions is shown in quotes and flagged untrusted; a whole message is read only by the isolated reader. The next turn sees that conversation (the references, not the quoted text). Nothing is sent.
-- **Weekly: Reconnect in the HUD** (events.v1 1.8.0). From 24 h before the token expires the Email and Calendar panels say *expiring* (after, *expired*), ATLAS raises a "Google sign-in due" alert, and the panels show **Reconnect** on any device that may approve actions (not the kiosk).
+- **Weekly: Reconnect in the HUD** (events.v1 1.8.0). From 24 h before the token expires the Email and Calendar panels say *expiring* (after, *expired*), ATLAS raises a `GOOGLE_REAUTH_DUE` alert ("Google sign-in ends within 24 h", then "has ended"), and the panels show **Reconnect** on any device that may approve actions (not the kiosk).
   1. Press **Reconnect**, then **Open Google sign-in**. Check it asks only to **read** email and **see** calendars; allow.
   2. **On this Mac:** the tab says "Google is reconnected" and the HUD shows *Google is reconnected … until …*. Done.
   3. **On a phone or another computer:** the tab ends on a page that won't load (`http://127.0.0.1:…`). Copy that tab's whole address, paste it into the HUD, press **Finish** and enter your PIN.

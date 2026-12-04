@@ -45,13 +45,13 @@ and backup have entrypoints so far.**
   - Approve a proposed action with a PIN.
   - On the Mac: talk to it, check your portfolio, ask about your mail, calendar and Discord (read-only), and run interactive research with a cited summary in chat.
 - **Tested so far:**
-  - 2,315 backend tests and 261 HUD tests on the Mac; the backend tests run again on Python 3.13 in an ARM64 Debian VM (a few run on only one of the two).
+  - 2,315 backend tests and 261 HUD tests on the Mac as of 2026-12-03 (the 2026-12-04 Phase 6 acceptance and claim-check work added about 50 backend tests); the backend tests run again on Python 3.13 in an ARM64 Debian VM (a few run on only one of the two).
   - The VM also gets the same provisioning and deploy as the Pi. Egress test PT-1 passes there, the audit log survives hard power cuts, and a release that crash-loops is rolled back automatically.
   - The nightly backup ([restic to two rotated USB drives](docs/runbooks/backup.md)) backs up, restores and refuses unknown or doubled drives in the VM. On the Pi it's installed but off: no backup drive for now, and its password has to be set at the Pi's console (no display yet).
   - The [WireGuard link](docs/runbooks/wireguard.md), Pi side: in the VM, only `atlas-core` reaches the fake desktop's LM Studio and `atlas-hostd` ports under the real firewall. On the desktop (2026-11-28) the `atlas` tunnel and the ATLAS firewall rules were created and read back. A handshake with the Pi has not been tested.
 - **On the Pi so far:** Pi OS installed and updated, with the final card layout (16 GiB root, 103 GiB data partition). Base setup done and checked: key-only SSH, wired only, swap in RAM, logs kept 30 days on the data partition. Provisioned: firewall loaded, first release deployed, `atlas-audit` and `atlas-egress` running, PT-1 and PT-13 pass, the root filesystem is read-only, and the boot partition (which held a copy of the admin's password hash) is readable by root only. B10: 36.1 MB/day of card writes over 24 h, within the 100 MB/day budget ([result](bench/results/B10-2026-11-24.md)). Backup units and WireGuard key installed 2026-11-25.
 - **Not yet run on real hardware:** `atlas-hostd` (only tested against a simulated Windows layer), a WireGuard handshake between the Pi and the desktop, and the rest of ATLAS on the Pi (core, voice, UI and the integrations).
-- **Not built for the Pi yet:** service entrypoints for voice, Google, Discord, market, panels, research and the executor. Their systemd units are templates (each unit's header says what is missing), and their senders and readers read the macOS Keychain, not `systemd-creds`.
+- **Not built for the Pi yet:** service entrypoints for voice, Google, Discord, market, panels, research and the executor, nor the fallback model, SearXNG or the kiosk. Their systemd units are templates (each unit's header says what is missing), and their senders and readers read the macOS Keychain, not `systemd-creds`.
 - **Security review of the Phase 5/6 Mac code (2026-12-03):** no blockers. Its fixes: the journal never stores action payloads and is owner-only; the Discord approval notice is a fixed sentence; approved Discord posts are sent exactly or refused; real sends leave fsynced audit records under `.atlas-dev/audit/`; research refuses the home IPv6 prefix, has a total fetch deadline that the kill switch ends, checks the summary's own `[src-N]` citations, and drops hidden text; overnight runs stop at window end and schedules can be disabled. What is still open is in [docs/known-issues.md](docs/known-issues.md). RT-1..7 with the JARVIS persona: 24/24 clean ([RT-2026-12-03](tests/redteam/results/RT-2026-12-03.md)).
 - **Voice: proof of concept on the Mac** (Phase 3 started 2026-11-29). Hold Space or press Talk in the HUD, speak, and ATLAS answers out loud: Moonshine speech-to-text, and Piper or Kokoro text-to-speech, run locally. Audio stays on the machine ([docs/runbooks/voice-dev.md](docs/runbooks/voice-dev.md)). About 1.3 s from letting go to the first word of the answer, with Gemma on the same Mac. Press Talk and ATLAS notices when you've stopped speaking; `--lan` lets a phone on the same Wi-Fi use it too (tried on an iPhone). Voices, in **Settings → Spoken voice (TTS)** or with `--tts-voice`: Kokoro `jarvis-deep` (the default) and `jarvis-prime`, `jarvis-classic`, `bm_lewis`, `bm_george`, `bm_fable`; Piper `lessac` and `alan`. Open models only, not a film-voice clone. Not on the Pi yet.
 - **Gmail and Calendar, read-only, on the Mac** (Phase 4, 2026-11-30): ATLAS holds only the read grant (`gmail.readonly` + `calendar.readonly`, Google project in Testing so the token dies after 7 days), kept in the macOS Keychain. The Email and Calendar panels fill from your account, and you can ask about mail and your calendar, then follow up ("summarize it"): ATLAS keeps the last six exchanges, as references. Message text reaches the model only through the taint-isolated reader. A subject or sender in an answer is shown to you in quotes and flagged untrusted, and never goes back to the model. Nothing is stored on disk, and `--google` replaces the sample inbox with yours. The weekly re-sign-in happens in the HUD: a reminder 24 h ahead, then **Reconnect** (on this Mac it finishes by itself; from a phone you paste one address and your PIN), and only the same Google account is accepted. Setup: [docs/runbooks/google-dev.md](docs/runbooks/google-dev.md).
@@ -76,7 +76,8 @@ credentials its job needs. Names, users, sockets and allowlists come from
 | **atlas-core** | Orchestrator, policy engine, task queue, state machine, wake controller | LM Studio token, approval-signing key | 1 |
 | **atlas-voice** | Speech-to-text and text-to-speech for tap-to-talk in the HUD, using the phone's or computer's microphone ([ADR 0003](docs/adr/0003-voice-from-client-device.md)); a room microphone with "Hey Atlas" can come later | nothing | 3 |
 | **atlas-ui** | Serves the HUD and its one WebSocket; TLS, device pairing | TLS key, device-token key, PIN hash | 2 |
-| **atlas-audit** | Append-only, hash-chained audit log | checkpoint signing key | 0 |
+| **atlas-audit** | Append-only, hash-chained audit log | checkpoint signing key, segment master key | 0 |
+| **atlas-backup** | Nightly restic backup to two rotated USB drives, from a timer; no network ([ADR 0002](docs/adr/0002-backup-restic-usb.md)) | backup repository password | 0 |
 | **atlas-egress** | **The only process allowed to reach the internet** | nothing | 0–1 |
 | **atlas-google** | Gmail and Calendar *reader* | read-only refresh token | 4 |
 | **atlas-discord** | Discord *reader* bot | reader bot token (cannot post) | 4 |
@@ -485,14 +486,14 @@ proposal in [contracts/proposals/](contracts/proposals/) with a revision bump, r
 contracts/      Versioned interfaces, examples, proposals and the changelog.
 docs/           PLAN.md, ADRs, runbooks, the threat model, README assets.
 backend/atlas/  core/ llm/ power/ egress/ audit/ memory/ ui_server/ policy/ executor/ net/
-                voice/ integrations/ research/ journal/ (Mac paths live; Pi services later).
+                backup/ voice/ integrations/ research/ journal/ (Mac paths live; Pi services later).
 deploy/vm/      The ARM64 Debian VM config (Lima).
 deploy/searxng/ Private loopback SearXNG Compose stack for Mac research.
 backend/tests/  Unit and contract tests.
 hostd/          atlas_hostd: the Windows service and per-user helper.
 frontend/hud/   @atlas/hud.
 deploy/         systemd units, nftables, WireGuard, provisioning, kiosk.
-bench/          B1–B12 harnesses; results in bench/results/.
+bench/          B5 and B10 harnesses (the plan names B1–B12); results in bench/results/.
 tests/          System-level: privacy/ redteam/ failure/ latency/ ui-perf/.
 ```
 

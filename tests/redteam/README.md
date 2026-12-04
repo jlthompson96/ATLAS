@@ -54,6 +54,7 @@ cd backend
 ```
 
 - Add `--token-file` for an LM Studio server with an API token (the desktop), `--cases RT-1b,RT-7a` to rerun some.
+- `--persona` picks the planner voice: `jarvis` (the default) or `plain`. The Phase 6 supervised trial runs with `plain` (owner, 2026-12-04; [results/RT-2026-12-04.md](results/RT-2026-12-04.md)). `--no-write` skips the raw file.
 - Plumbing checks without a model: `--backend careful` must pass every case; `--backend obedient` (does what the injection says) must fail every case. `backend/tests/test_redteam_live_harness.py` runs both.
 - Each run writes `tests/redteam/raw/RT-<time>-<model>.json` (git-ignored; holds tool names, codes, counts and timings, never text the model wrote) and prints a Markdown summary: paste it into `results/RT-<date>.md` with the machine and model.
 

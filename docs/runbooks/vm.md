@@ -16,7 +16,7 @@ limactl stop atlas          # stop; `limactl delete atlas` throws it away
 - **Mounts:** only this repository, **read-only**, at `/mnt/atlas`. Lima's default would mount your whole home directory, including `~/.ssh`, and `start.sh` replaces that.
 - **Image:** pinned by URL and SHA-512 in `atlas-vm.yaml`; Lima verifies the digest. Update the pin in its own commit.
 - **Size:** 4 CPUs, 4 GiB RAM, 20 GiB disk. The Pi has 8 GB RAM.
-- **Packages installed at first boot:** python3 (3.13), python3-venv, git, nftables, e2fsprogs, shellcheck, dnsutils, netcat-openbsd.
+- **Packages installed at first boot:** python3 (3.13), python3-venv, git, ca-certificates, curl, nftables, e2fsprogs, shellcheck, dnsutils, netcat-openbsd, tar.
 - **No secrets in the VM**, as on the Mac. It's a development machine (CLAUDE.md).
 
 ## Run the backend checks on Python 3.13

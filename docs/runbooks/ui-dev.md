@@ -16,7 +16,7 @@ cd ../../backend && .venv/bin/pip install --require-hashes -r requirements-dev.l
 2. You land on the pairing page. Enter the printed code (`XXXX-XXXX`, valid 10 minutes, single use). This registers the browser as a **remote** device and sets a `__Host-atlas-device` cookie (HttpOnly, Secure, SameSite=Strict).
 3. The HUD opens on live state. Try these in the text box:
    - `what time is it`, `check my email`: the real orchestrator runs the scripted model and its tools; the orb goes thinking, then idle.
-   - `send an email to Dana`: a pending action appears (exact payload, SHA-256, provenance). Press Approve, enter the PIN **`0000`**, confirm. Core checks the device, step-up token, hash and expiry, signs the approval, and the dev executor "sends" it after a second (it only logs the action ID).
+   - `send an email to Dana`: a pending action appears (exact payload, SHA-256, provenance). Press Approve, enter the PIN **`0000`**, confirm. Core checks the device, step-up token, hash and expiry, signs the approval, and the in-process `Executor` verifies it and writes the email as a local draft (JSON under `backend/.atlas-dev/drafts/`; nothing leaves the Mac; [phase6-dev.md](phase6-dev.md)).
    - `research solar panels`: queues a (stand-in) research task.
 4. Options: `--port N`, `--kiosk-code` (also prints a code for a **kiosk** device: view-only, no approvals, no PIN; pair a second browser or a private window with it to see AP-4 in the UI), `--dir`, `--static-dir`.
 5. `Ctrl-C` stops everything. Restarting keeps your paired browsers (`backend/.atlas-dev/state/devices.json`) but needs a new pairing code only for new browsers.
@@ -107,13 +107,13 @@ Each run fails on a CSP violation, an off-origin request, a console error, an un
 
 - **Peer check.** On the Pi, `core.sock` accepts only the service users in contracts/services.md (`KernelPeers`, via the `atlas-core-clients` group). A Mac has no `atlas-ui` user, so the dev runner uses `SameUserPeers`: same uid as core, attributed to `atlas-ui`, socket mode 0660 inside a `0700` temp directory under `/tmp` (AF_UNIX paths are short).
 - **Credentials.** On the Pi `tls-key`, `device-token-key` and `stepup-pin-hash` come from systemd credentials (`python -m atlas.ui_server serve --tls-cert ... --credentials-dir "$CREDENTIALS_DIRECTORY"`). The dev runner writes the same three as plain files under `backend/.atlas-dev/` with PIN `0000`. Make a real PIN hash with `python -m atlas.ui_server.pin` (reads the PIN from the terminal, never from argv).
-- **Pi aarch64 lock.** The `ui` extra (`websockets`, `jsonschema`, `argon2-cffi`) is locked for this Mac only. The Linux aarch64 / Python 3.13 runtime lock for atlas-ui is generated in the ARM64 Debian VM later (CLAUDE.md, Dependencies). No `deploy/` unit for atlas-ui exists yet.
-- **Executor and model.** The dev executor only logs; the model is `ScriptedBackend`. The LM Studio backend, hostd and wake flow are separate work.
+- **Pi aarch64 lock.** The `ui` extra (`websockets`, `jsonschema`, `argon2-cffi`) is in the Mac dev lock and in the Pi runtime lock `backend/requirements-ui.lock` (Linux aarch64, Python 3.13, from `scripts/relock-pi.sh`). The unit is `deploy/systemd/atlas-ui.service` ([ui-on-pi.md](ui-on-pi.md)).
+- **Executor and model.** The dev runner uses a real in-process `Executor` (no `executor.sock`) with local-draft senders unless `--google-send` or `--discord-post` is given ([phase6-dev.md](phase6-dev.md)). The model is `ScriptedBackend` unless `--backend lmstudio` (above).
 
 ## Known limits (by design, for now)
 
 - **PIN verification is in atlas-ui** (current contract). Core trusts the step-up tokens atlas-ui registers, so a compromised atlas-ui could register a token for a device it controls. The pending proposal 2026-11-18-security-core-followups F3 moves the PIN check into core; not implemented here.
 - Core learns a device's role from atlas-ui's `device.announce`. Core still refuses approvals from kiosks and unknown devices itself (AP-4), but it does not have an independent device list yet.
 - **Pairing is a `GET /api/pair`** with the code in a header, because the websockets HTTP parser reads GET requests only. A custom header cannot be sent cross-site without a CORS preflight, which atlas-ui never answers, and the Origin must match as well.
-- Voice only with `--voice` ([voice-dev.md](voice-dev.md): tap-to-talk with Moonshine and Piper on this Mac); without it `ptt.start` answers `VOICE_UNAVAILABLE`. The portfolio unlocks once you've imported one ([portfolio-dev.md](portfolio-dev.md)); until then `portfolio.unlock` answers `NOT_AVAILABLE`.
-- UI-SEC-3/4 in a real browser are not in pytest: `npm run acceptance` (below) runs them in headless Chrome.
+- Voice only with `--voice` ([voice-dev.md](voice-dev.md): tap-to-talk with Moonshine and Piper or Kokoro on this Mac); without it `ptt.start` answers `VOICE_UNAVAILABLE`. The portfolio unlocks once you've imported one ([portfolio-dev.md](portfolio-dev.md)); until then `portfolio.unlock` answers `NOT_AVAILABLE`.
+- UI-SEC-3/4 in a real browser are not in pytest: `npm run acceptance` (above) runs them in headless Chrome.

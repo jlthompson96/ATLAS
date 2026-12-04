@@ -14,7 +14,7 @@ Goal: a first end-to-end test of `python -m atlas.core.cli --backend lmstudio` a
 
 ## 1. On the desktop
 
-1. LM Studio 0.4 or later. Load the model you want to try (see PLAN.md §2.8, B5 for candidates). Note its identifier (the `--model` value), e.g. as shown in the Developer tab.
+1. LM Studio 0.4 or later. Load the model: Gemma 4 E4B (`google/gemma-4-e4b`, Q4_K_M, context 16384; ADR 0004). Another model is only for B5-style comparisons. Note its identifier (the `--model` value), e.g. as shown in the Developer tab.
 2. Developer tab: start the server, enable **Serve on Local Network**, enable **Require Authentication**, create the token and copy it.
 3. Note the desktop's LAN IP (`ipconfig`) and, for Wake-on-LAN later, the wired NIC's MAC address.
 4. Windows Firewall: allow inbound TCP 1234 from the Mac's IP only.
@@ -39,17 +39,17 @@ You should see a JSON list of models. A `401` means the token is wrong; no answe
 
 ## 3. Chat
 
-Without `atlas-hostd` (the normal case for this first test, since hostd doesn't exist yet):
+Without `atlas-hostd` (the normal case for this first test; hostd is in `hostd/` but listens on `10.77.0.2` unless configured otherwise):
 
 ```sh
 cd backend
 .venv/bin/python -m atlas.core.cli --backend lmstudio \
   --base-url http://<desktop-lan-ip>:1234 \
   --token-file ~/.atlas-dev/lmstudio-token \
-  --model <model-id> --no-hostd
+  --model <model-id> --reasoning-effort none --no-hostd
 ```
 
-`--model` can be left out if exactly the model you want is loaded. What to try:
+`--model` can be left out if exactly the model you want is loaded. `--reasoning-effort none` is how ADR 0004 runs Gemma (reasoning off); without it, LM Studio's default lets the model reason first and steps are much slower. What to try:
 
 | You type | What it shows |
 |---|---|
@@ -65,10 +65,10 @@ With `atlas-hostd` and Wake-on-LAN (once hostd runs on the desktop):
 .venv/bin/python -m atlas.core.cli --backend lmstudio \
   --base-url http://<desktop-ip>:1234 --token-file ~/.atlas-dev/lmstudio-token \
   --hostd-url http://<desktop-ip>:8770 --mac aa:bb:cc:dd:ee:ff \
-  --model <model-id> --model-vram-mb 7200
+  --model <model-id> --reasoning-effort none --model-vram-mb 7200
 ```
 
-Put the desktop to sleep, then type a question. You should see `One moment, waking my core.`, `[waking host: stage ...]` lines, and the answer once the 1-token warm-up passes (60 s limit; on failure `My core didn't wake. I've saved your request...`, and `/retry` re-sends it once the core is back). Commands: `wake the desktop`, `put the desktop to sleep`, `is the desktop awake`. Add `--idle-sleep` to let ATLAS sleep the desktop after 20 idle minutes (hostd decides; it refuses if you are using the machine). Wake-on-LAN broadcast defaults to `255.255.255.255:9`; use `--wol-broadcast <x.x.x.255>` if your OS needs the subnet broadcast. Note hostd listens only on `10.77.0.2` in production, so over the LAN this needs a dev hostd config.
+Put the desktop to sleep, then type a question. You should see `One moment, sir. Waking the core.`, `[waking host: stage ...]` lines, and the answer once the 1-token warm-up passes (60 s limit; on failure `The core didn't wake, sir. I've saved your request and will retry...`, and `/retry` re-sends it once the core is back). Commands: `wake the desktop`, `put the desktop to sleep`, `is the desktop awake`. Add `--idle-sleep` to let ATLAS sleep the desktop after 20 idle minutes (hostd decides; it refuses if you are using the machine). Wake-on-LAN broadcast defaults to `255.255.255.255:9`; use `--wol-broadcast <x.x.x.255>` if your OS needs the subnet broadcast. Note hostd listens only on `10.77.0.2` in production, so over the LAN this needs a dev hostd config.
 
 ## 4. What the messages mean
 

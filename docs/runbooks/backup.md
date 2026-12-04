@@ -80,7 +80,7 @@ Unplug the drive that's in, plug in the other, and put the first one somewhere e
 
 ## Is it working?
 
-- `sudo base-os.sh check` fails if the last run failed or is more than 36 h old.
+- `sudo ~/atlas-deploy/provisioning/base-os.sh check` fails if the last run failed or is more than 36 h old.
 - `systemctl --failed` shows `atlas-backup.service` or `atlas-backup-mount.service` after a failed night.
 - `journalctl -u atlas-backup-mount -u atlas-backup` has one summary line per run. It holds no file names.
 

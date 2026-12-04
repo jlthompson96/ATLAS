@@ -2,7 +2,7 @@
 
 ## Automatic (preferred)
 
-Weekdays at **18:00 America/New_York**, ATLAS formats holdings from `portfolio.figures` into a short post and **proposes** `discord.post`. Nothing sends until you Approve + PIN.
+Weekdays at **18:00 America/New_York**, ATLAS formats holdings from `portfolio.figures` into a short post and **proposes** `discord.post`. Nothing sends until you Approve + PIN. A locked portfolio skips that day's slot. `--portfolio-digest` without `--discord-post` refuses to start. Code: `atlas/integrations/market/portfolio/digest_schedule.py`.
 
 ```sh
 .venv/bin/python -m atlas.ui_server.dev \
