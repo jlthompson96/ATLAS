@@ -2,7 +2,7 @@
 
 Scope: `deploy/provisioning/deploy.sh` (on the Mac) and `atlas-release` (on the Pi). Layout and rules: contracts/services.md section 6. The Pi's root can stay read-only: releases live on the data partition.
 
-For the full operator walkthrough, including pre-deploy checks and verification, see [deploy-mac-to-pi.md](deploy-mac-to-pi.md).
+For the full operator walkthrough, including pre-deploy checks and verification, see [deploy-mac-to-pi.md](deploy-mac-to-pi.md). For routine releases, `deploy/provisioning/ship-to-pi.sh` runs that walkthrough in one command: it gates on a clean, pushed `main`, runs the CI checks, checks the Pi read-only, asks for confirmation, runs `deploy.sh`, and then verifies the services.
 
 ## Deploy
 

@@ -11,6 +11,61 @@ the ATLAS repository. The Mac is the build machine and part of the trust
 boundary; do not build a release on the Pi or transfer secrets into the
 repository.
 
+## The one-command path
+
+`deploy/provisioning/ship-to-pi.sh` runs sections 2 to 8 below in order and
+stops at the first problem. Use it for routine releases. The manual sections
+remain the reference for what each step does and for recovery.
+
+Once per Mac, write the target to a local file. `*.conf.local` is gitignored,
+and the script parses the file without sourcing it. An `~/.ssh/config` `Host`
+alias works as `PI_HOST`:
+
+```sh
+printf 'PI_HOST=%s\nPI_USER=%s\n' 'your-pi-alias-or-lan-ip' 'admin' \
+  > deploy/provisioning/pi-target.conf.local
+```
+
+`PI_HOST` and `PI_USER` in the environment override the file. Then, from the
+repository root on `main`:
+
+```sh
+git switch main && git pull --ff-only
+deploy/provisioning/ship-to-pi.sh --dry-run   # everything except reserving, uploading and activating
+deploy/provisioning/ship-to-pi.sh             # gate, checks, confirm, deploy, verify
+deploy/provisioning/ship-to-pi.sh status      # releases, failed units, recent ships from this Mac
+deploy/provisioning/ship-to-pi.sh rollback    # previous release, then verify
+```
+
+What it does, in order:
+
+1. **Gate (section 2).** Refuses tracked changes anywhere, untracked files in
+   `backend`, `contracts`, `deploy` or `frontend/hud`, and a `HEAD` that is not
+   `origin/main` after a fetch. `--allow-branch` ships another commit (for
+   example a release candidate tested in the ARM64 VM).
+2. **Checks (section 3).** The CI commands: ruff, ruff format, mypy and pytest
+   in `backend/`, then `npm ci`, test, lint and check in `frontend/hud/`.
+   `deploy.sh` builds the HUD itself. `--skip-checks` is only for re-shipping a
+   commit that already passed them.
+3. **Pi preflight (section 4, read-only).** SSH in batch mode with strict
+   host-key checking. `sudo -n atlas-release` must be allowed and must know
+   `allocate-version`; an older helper is refused here with a pointer to
+   section 1, before anything is built. Then it prints the current release
+   list.
+4. **Confirm, then deploy (section 6).** It asks `Ship <commit> to <host>?`
+   (`--yes` skips the prompt) and runs `deploy.sh` unchanged.
+5. **Verify (section 7).** Every service marked `yes` in `services.conf` must be
+   `active`, and no `atlas-*` unit may be failed. If either check fails, it
+   prints the last 15 minutes of warnings from the `atlas-*` journal and exits
+   non-zero. It does not roll back on its own: `atlas-release` already rolls
+   back a release that fails its activation health check. A failure found after
+   that window needs a person to read the logs first.
+6. **Record.** Each run's output goes to
+   `~/.local/state/atlas/deploys/<time>-<action>.log`. One line per deploy or
+   rollback goes to `history.tsv` in the same folder: time, action, release
+   number, commit, host and result. The Pi does not record which commit a
+   release came from, so this file is the mapping.
+
 ## What this process does
 
 `deploy/provisioning/deploy.sh` builds a versioned release from `git archive
@@ -138,7 +193,9 @@ This command only queries the Pi; it does not build or change a release.
 deploy/provisioning/deploy.sh --dry-run
 ```
 
-Review the selected files, included locks and warnings. The dry run uses the
+Review the planned steps, the locks whose wheels would be sent, and any
+warnings. It does not list individual files: for that, run `git archive HEAD
+backend/atlas | tar -t`. The dry run uses the
 label `DRY-RUN` and does not reserve a number. It builds a local archive from
 committed files and reports its size, but this is not the final release size:
 it deliberately skips the HUD build and wheel downloads as well as the upload
@@ -176,8 +233,9 @@ The script performs the following steps:
 7. Runs `sudo atlas-release activate`. The helper atomically switches
    `current`, restarts enabled services, and checks that they remain active
    without restarting. If the check fails, it switches back to the prior
-   release and exits non-zero. On success it prunes old releases while keeping
-   the current and previous releases.
+   release and exits non-zero. On success it prunes old releases: it keeps the
+   newest 3 (numbered releases sort before legacy timestamp IDs) and always
+   keeps the current and previous ones.
 
 Keep the terminal output, especially the release version and any error. Do not
 manually change `current` or delete release directories to recover from a
@@ -193,8 +251,11 @@ check the release list and failed units:
 ```sh
 deploy/provisioning/deploy.sh list
 ssh -o BatchMode=yes -o StrictHostKeyChecking=yes \
-  "$PI_USER@$PI_HOST" 'systemctl --failed --no-pager'
+  "$PI_USER@$PI_HOST" "systemctl list-units --state=failed --no-pager 'atlas-*'"
 ```
+
+With a pattern, `systemctl` needs the `list-units` verb. `systemctl --failed
+'atlas-*'` is an error ("Unknown command verb").
 
 `atlas-release activate` already checks all enabled ATLAS services. If any unit
 is failed or the release command reports an error, inspect recent service logs
@@ -202,11 +263,12 @@ from the Pi:
 
 ```sh
 ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$PI_USER@$PI_HOST" \
-  'journalctl -u atlas-audit -u atlas-egress -u atlas-core -u atlas-ui --since "15 minutes ago" --no-pager'
+  "journalctl -u 'atlas-*' --since '15 minutes ago' --no-pager"
 ```
 
-Add the relevant `atlas-<service>` units for components changed in this
-release. Then exercise the user-visible path affected by the change (for
+The pattern covers every enabled service: `atlas-audit`, `atlas-egress`,
+`atlas-core`, `atlas-ui`, `atlas-google`, `atlas-discord`, `atlas-executor`,
+`atlas-panels` and `atlas-market` (`services.conf`). Then exercise the user-visible path affected by the change (for
 example, connect to the HUD and verify the updated behavior). For changes to
 Pi hardening, firewall, systemd or storage behavior, also run the checks in
 [pi-verification.md](pi-verification.md); a successful release health check
@@ -244,6 +306,10 @@ details.
 - **`PI_HOST` or `PI_USER` is missing:** export both values in this terminal.
 - **SSH host-key/authentication error:** confirm the Pi host key out of band,
   `known_hosts`, the admin key, and LAN reachability. Keep strict checking on.
+- **"could not reserve a release version" or "predates numbered releases":**
+  the Pi still runs the `atlas-release` from before numbered releases. Refresh
+  it as described in section 1. Releases with timestamp IDs stay valid rollback
+  targets.
 - **`sudo atlas-release` is denied or missing:** the Pi has not completed
   provisioning or its admin release permission is not installed; follow
   [provisioning.md](provisioning.md).
