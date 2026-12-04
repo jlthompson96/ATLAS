@@ -46,7 +46,7 @@ research). See [HANDOFF.md](HANDOFF.md) for current pickup state.**
   - **On the Pi + Windows Desktop:** Chat with Gemma 4 E4B over WireGuard through the paired HTTPS HUD, approve proposed actions with a PIN, and run `atlas-panels`, `atlas-google` (read + HUD reconnect), `atlas-discord` (read), `atlas-market` (quotes + encrypted portfolio), and `atlas-executor` (`email.send`, `discord.post`).
   - **On the Mac dev server:** Everything above plus tap-to-talk voice (`--voice`) and interactive/overnight research (`--research`, `--searx-url`).
 - **Tested so far:**
-  - Full backend `pytest` suite (including `test_deploy_structure.py`, `test_stage2_services.py`, and `test_phase5_dispatch.py`), `ruff`, and `mypy --platform linux` pass (CI 2026-12-04); 261 HUD tests on Node 22; `hostd` 236 passed, 2 skipped on Windows 11.
+  - Full backend `pytest` suite (including `test_deploy_structure.py`, `test_stage2_services.py`, and `test_phase5_dispatch.py`), `ruff`, and `mypy --platform linux` pass (CI 2026-12-04); 283 HUD tests; `hostd` 236 passed, 2 skipped on Windows 11.
   - The ARM64 VM gets the same provisioning and deploy as the Pi. Egress test PT-1 passes there, the audit log survives hard power cuts, and a release that crash-loops is rolled back automatically.
   - The nightly backup ([restic to two rotated USB drives](docs/runbooks/backup.md)) backs up, restores and refuses unknown or doubled drives in the VM. On the Pi it's installed but off: no backup drive for now, and its password has to be set at the Pi's console (no display yet).
   - The [WireGuard link](docs/runbooks/wireguard.md): live handshake established between the Pi (`wg0`, `10.77.0.1`) and Windows Desktop (`atlas`, `10.77.0.2`) on 2026-12-04; `atlas-core` reaches LM Studio (`:1234`, `401` without token / live chat with token) and `atlas-hostd` (`:8770`, `200 OK`) under the real firewalls.
@@ -259,7 +259,7 @@ rehearsed).
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/phases-light.svg">
-    <img src="docs/assets/phases.svg" alt="Build status: C0, hostd, the HUD and the Pi foundations merged; Phase 0 in progress; Phases 1 and 2 software built; Phases 3 to 6 started, on the Mac dev server only. The table below has the detail." width="100%">
+    <img src="docs/assets/phases.svg" alt="Build status: C0, hostd, the HUD and the Pi foundations merged; Phase 0 in progress; Phases 1, 2, 4 and 6 live on the Pi and the desktop, with the B6 wake matrix, the kiosk and the two-week write trial left; Phase 3 voice on the Mac only; Phase 5 research on the Mac, its Pi wiring built. The table below has the detail." width="100%">
   </picture>
 </p>
 
