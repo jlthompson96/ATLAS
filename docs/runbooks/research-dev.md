@@ -15,13 +15,15 @@ Source: PLAN §2.13 / §5.5, Phase 5. Interactive research is on the Mac; overni
 
 ```sh
 cd backend
-# Fake corpus (no network): good for day-to-day.
-.venv/bin/python -m atlas.ui_server.dev --research --voice --lan --google --discord \
+# Fake corpus (no network): demos and tests only. It knows four topics; anything else finds nothing.
+.venv/bin/python -m atlas.ui_server.dev --research-fake --voice --lan --google --discord \
   --backend lmstudio --base-url http://127.0.0.1:1234 \
   --model google/gemma-4-e4b --reasoning-effort none --no-hostd
 ```
 
-Without `--research` (and without `--searx-url`), `queue_research` still only emits `queued` (planner plumbing), matching earlier tests.
+`--research` alone means real search on SearXNG at `http://127.0.0.1:8888` (next section). If SearXNG isn't answering, the dev server refuses to start and says how to fix it. It no longer falls back to the fake corpus without saying so: that fallback caused the "no usable sources" replies on 2026-12-01.
+
+Without any research flag, `queue_research` fails at once with "Web research is off on this dev server…", and the model hears `NOT_AVAILABLE`, so it can't claim the task was queued.
 
 ## Run with a private SearXNG (copy-paste)
 
@@ -105,6 +107,15 @@ PLAN §2.13 asks for a small set (3–5 general engines + Wikipedia) chosen by r
 python3 deploy/searxng/bakeoff.py
 docker compose -f deploy/searxng/docker-compose.yml up -d --force-recreate
 ```
+
+## Writing from research (essays and reports)
+
+Ask for a piece of writing ("write a 500 word essay about technology and communication", "draft a report on heat pumps"). The model calls `queue_research` with `form` (`essay` or `report`), `words` (150–1000, default 500) and `tone` (`neutral`, `academic` or `casual`). It shouldn't ask about length or tone first; the JARVIS voice tells it so.
+
+- Research gathers up to 6 usable pages instead of 4, then a separate model call writes the piece from the verified evidence only, citing `[src-N]` (`atlas/research/summarize.py`, `WriteStyle`). The call has no tools and no private data, as for summaries.
+- The citation check is the same as for summaries: unknown ids become `[unverified]`, and a piece with too few linked statements gets the note and the `citation_failures` flag.
+- It appears in the chat when done. A transcript entry holds at most 4,000 characters (events.v1), so longer writing arrives as several messages, split at paragraphs, with Sources in the last one. It is shown, not spoken.
+- On the Pi, atlas-core writes the piece when atlas-research asks for the summary (`research.summarize` names the task) and keeps the full text. `research.complete` carries only 4,000 characters. atlas-research there still gathers 4 pages, because `research.enqueue` carries no form.
 
 ## Page extraction
 

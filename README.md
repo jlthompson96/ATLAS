@@ -442,7 +442,7 @@ With the scripted model the panels and system status are samples (the weather sa
 
 **Your portfolio:** `python -m atlas.integrations.market.portfolio init`, then `import` a Fidelity Positions CSV, in your own terminal ([docs/runbooks/portfolio-dev.md](docs/runbooks/portfolio-dev.md)); unlock it in the HUD's Portfolio panel.
 
-**Research:** add `--research` for the fake corpus, or `--searx-url http://127.0.0.1:8888` after `docker compose -f deploy/searxng/docker-compose.yml up -d` for real search + live fetch ([research-dev.md](docs/runbooks/research-dev.md)). Past turns and research show up under **Settings → Activity** ([journal-dev.md](docs/runbooks/journal-dev.md)).
+**Research:** run `docker compose -f deploy/searxng/docker-compose.yml up -d`, then add `--research` for real search on SearXNG at `127.0.0.1:8888` plus live fetch (`--searx-url` for another instance). `--research-fake` uses the four-topic demo corpus ([research-dev.md](docs/runbooks/research-dev.md)). Past turns and research show up under **Settings → Activity** ([journal-dev.md](docs/runbooks/journal-dev.md)).
 
 Real sources on the dev server (both settings are saved in the gitignored `--dir`, so later runs don't need the flags again):
 

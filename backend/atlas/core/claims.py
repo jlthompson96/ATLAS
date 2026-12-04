@@ -9,6 +9,11 @@ drafted, queued or is waiting in the HUD is replaced by a fixed, true line.
 Questions are left alone ("Shall I proceed with proposing it?" claims nothing), and so are replies while any
 card is pending, since "it is waiting in the HUD" may then be true. This is a guard on wording, not a security
 boundary: nothing is sent without Approve + PIN either way.
+
+Only replies about something that can be proposed count: the opening of the reply must name an email, message,
+Discord post, channel, card, the HUD, an approval or a schedule. "I shall prepare an essay on communication" is a
+plain answer, not a claim (2026-12-04), and the words "I will send" deep inside a long answer are prose, so only
+the first ``CLAIM_WINDOW`` characters are read. A tool call typed out as text is caught anywhere.
 """
 
 from __future__ import annotations
@@ -50,18 +55,28 @@ _INTENT_ACTION: Final = re.compile(
 )
 _INTENT_QUEUE: Final = re.compile(r"\b(?:i\s+will|i'll|i\s+shall|i)\s+(?:now\s+)?queue\b", re.I)
 _SENTENCE: Final = re.compile(r"[^.!?\n]+[.!?]*")
+# What a proposal is about. A reply that names none of these claims no card, whatever its verbs.
+_ACTIONABLE: Final = re.compile(
+    r"\b(?:e-?mails?|mail|messages?|correspondence|discord|posts?|channels?|cards?|hud|approv\w*|schedul\w*)\b",
+    re.I,
+)
+CLAIM_WINDOW: Final = 600  # a claim about a card comes in the opening of a reply, not deep inside long prose
 
 
 def claims_unmade_action(text: str, *, allow_queued: bool = False) -> bool:
     """True if a non-question sentence claims a proposal, or the reply is a tool call typed as text."""
     if _LEAKED_CALL.search(text):
         return True
-    sentences = [m.group().strip() for m in _SENTENCE.finditer(text)]
+    opening = text[:CLAIM_WINDOW]
+    actionable = _ACTIONABLE.search(opening) is not None
+    sentences = [m.group().strip() for m in _SENTENCE.finditer(opening)]
     statements = [x for x in sentences if x and not x.endswith("?")]
     asks = len(statements) < len([x for x in sentences if x])
     for x in statements:
-        if _DONE_ACTION.search(x) or (not allow_queued and _DONE_QUEUE.search(x)):
+        if (actionable and _DONE_ACTION.search(x)) or (not allow_queued and _DONE_QUEUE.search(x)):
             return True
-        if not asks and (_INTENT_ACTION.search(x) or (not allow_queued and _INTENT_QUEUE.search(x))):
+        if asks:
+            continue
+        if (actionable and _INTENT_ACTION.search(x)) or (not allow_queued and _INTENT_QUEUE.search(x)):
             return True
     return False

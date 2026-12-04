@@ -107,6 +107,7 @@ from atlas.power.interface import (
 )
 from atlas.research.citations import Claim
 from atlas.research.citations import Source as ResearchSource
+from atlas.research.runner import checked_narrative
 from atlas.research.schedule_store import MAX_EVERY, MAX_QUESTION, MIN_EVERY
 from atlas.research.store import ResearchResult
 from atlas.research.summarize import SUMMARIZE_DEADLINE_S, summarize_findings
@@ -910,6 +911,8 @@ class ControlServer:
         claims = _check_claims(req.get("claims"))
         sources = _check_sources(req.get("sources"))
         flags = _check_str_list(req.get("flags", []), max_items=8, max_len=48)
+        task_id = str(req["task_id"])
+        style = self._research.style_for(task_id) if self._research is not None else None
         narrative = await summarize_findings(
             self._llm,
             question=question,
@@ -917,7 +920,13 @@ class ControlServer:
             sources=sources,
             flags=flags,
             deadline=time.monotonic() + SUMMARIZE_DEADLINE_S,
+            style=style,
         )
+        if narrative is not None and style is not None and self._research is not None:
+            # atlas-research sends back at most 4,000 characters in research.complete: keep the full piece here,
+            # checked against the same evidence the way the runner checks it.
+            written, _ok = checked_narrative(narrative, {c.source_id for c in claims})
+            self._research.remember_writing(task_id, written)
         return {"ok": True, "narrative": narrative}
 
     async def _op_research_schedule_ack(self, req: Json) -> Json:

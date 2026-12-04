@@ -268,7 +268,8 @@ class Orchestrator:
                 outcome.go(Phase.PLANNING)
                 continue
             outcome.go(Phase.RESPONDING)
-            allow_queued = bool(rc.calls.get("queue_research") or self._deps.research.tasks)
+            # Only a task something will run: a queue_research call that came back NOT_AVAILABLE does not count.
+            allow_queued = bool(self._deps.research.tasks)
             if (
                 not rc.pending_actions
                 and not self._deps.proposer.has_pending()

@@ -56,6 +56,7 @@ def build_runtime(
     reader_backend: LLMBackend | None = None,
     research_gateway: ResearchGateway | None = None,
     research_store: ResultStore | None = None,
+    research_unavailable: str | None = None,
     persona: str = DEFAULT_PERSONA,
 ) -> CoreRuntime:
     store = VariableStore(clock_ms)
@@ -69,6 +70,7 @@ def build_runtime(
         core_audit=audit,
         clock_ms=clock_ms,
         llm=backend if research_gateway is not None else None,
+        unavailable=research_unavailable,
     )
     proposer = ActionProposer(pending, audit, events, clock_ms)
     # Same model, separate context (§2.8 two-model policy): the reader gets its own backend handle.
