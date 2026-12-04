@@ -16,7 +16,7 @@ The owner's Pi has no display and no microphone, and the HUD already runs in bro
 **The primary voice path is the HUD in a browser.** The owner taps and holds the orb (or a key on a computer), speaks, and lets go.
 
 - The browser records with `getUserMedia` (allowed because the HUD is served over HTTPS with the ATLAS CA) and streams the audio to `atlas-ui` over the existing authenticated WebSocket.
-- `atlas-voice` **on the Pi** still does VAD, speech-to-text and text-to-speech. The reply's audio goes back over the same connection and plays on the device that asked.
+- `atlas-voice` **on the Pi** still does speech-to-text and text-to-speech. As built there is no VAD step: the recording ends when Talk or Space is released. The reply's audio goes back over the same connection and plays on the device that asked.
 - Audio never leaves the LAN and never reaches a cloud service. The privacy model is unchanged.
 - The browser's built-in echo cancellation (`echoCancellation: true`) replaces the hardware AEC the speakerphone was chosen for.
 - `atlas-voice` takes its audio from a source interface, so a room microphone on the Pi with "Hey Atlas" can be added later as a second source without redesign.

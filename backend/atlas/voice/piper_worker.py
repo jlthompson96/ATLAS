@@ -1,4 +1,4 @@
-"""Piper TTS in its own process (PLAN §2.6 R-TTS: Piper is GPL-3.0 and runs as a separate process).
+"""Piper TTS in its own process (PLAN §2.5 R-TTS: Piper is GPL-3.0 and runs as a separate process).
 
     python -m atlas.voice.piper_worker --model DIR/en_US-lessac-medium.onnx
 

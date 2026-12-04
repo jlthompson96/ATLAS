@@ -5,7 +5,7 @@
     { "type": "host.status", "payload": {
       "pi": { "cpu_pct": 22, "ram_pct": 45, "temp_c": 61.0, "disk_write_mb_24h": 38.0 },
       "llm": { "power": "up", "link": "up", "service": "ready", "model_loaded": "qwen3.5-9b-q4_k_m" },
-      "voice": { "status": "ok", "wake_word": "active" } } }
+      "voice": { "status": "ok", "wake_word": "off" } } }
   ],
   "steps": [
     { "at": 500, "emit": { "type": "state.changed", "payload": { "state": "listening" } } },

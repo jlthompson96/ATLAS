@@ -5,7 +5,7 @@
     { "type": "host.status", "payload": {
       "pi": { "cpu_pct": 10, "ram_pct": 40, "temp_c": 57.9, "disk_write_mb_24h": 37.0 },
       "llm": { "power": "up", "link": "up", "service": "ready", "model_loaded": "qwen3.5-9b-q4_k_m" },
-      "voice": { "status": "ok", "wake_word": "active" } } }
+      "voice": { "status": "ok", "wake_word": "off" } } }
   ],
   "steps": [
     { "at": 1000, "emit": { "type": "transcript.final", "payload": { "utterance_id": "u1", "role": "user", "text": "Plan my week", "source": "text" } } },

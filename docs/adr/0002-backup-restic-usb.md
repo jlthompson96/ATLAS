@@ -1,6 +1,6 @@
 # ADR 0002: Nightly backup with restic to USB
 
-- **Status:** Accepted 2026-11-23 (owner: restic, USB, yes to the three open questions). Implemented and tested end to end in the ARM64 VM; not yet installed on the Pi.
+- **Status:** Accepted 2026-11-23 (owner: restic, USB, yes to the three open questions). Implemented and tested end to end in the ARM64 VM. Installed on the Pi 2026-11-25 (restic, the backup user, units and timer); not yet running there, because the key is entered at the console and real USB drives are still untested (pi-verification.md, "Backup").
 - **Date:** 2026-11-23
 - **Decision record:** R-BAK (PLAN §2.7, "Backups"), threat T10, acceptance test PT-9.
 - **Contract change:** [contracts/proposals/2026-11-23-atlas-backup.md](../../contracts/proposals/2026-11-23-atlas-backup.md) (services.md 1.4.0).

@@ -5,12 +5,13 @@
 #
 # Relaxations of the services.md section 5 baseline (each is also marked RELAXED where it applies):
 #   PrivateDevices=no: audio devices (PipeWire/ALSA).
-#   MemoryMax=1300M: sum of the PLAN 3.1 budgets for wake word + VAD (150 MB), STT (800 MB), TTS (300 MB).
+#   MemoryMax=1300M: sum of the PLAN 3.1 budgets for wake word + VAD (150 MB), STT (800 MB), TTS (300 MB); kept as the
+#     ceiling although tap-to-talk has no wake word or VAD (ADR 0003). Re-measure once the Pi runs it.
 #   TODO(VM): measure whether MemoryDenyWriteExecute=yes works here (JIT or W+X mappings); relax only if measured necessary.
 #   RestrictRealtime=no: real-time audio scheduling.
 
 [Unit]
-Description=ATLAS voice: Wake word, VAD, STT, TTS, AEC routing
+Description=ATLAS voice: tap-to-talk STT and TTS for the HUD
 Requires=nftables.service
 After=nftables.service
 # Known issue P2: start only once the clock is right (audit timestamps, TLS). provision-pi.sh caps the wait

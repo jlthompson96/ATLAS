@@ -3,7 +3,8 @@
 #
 # Relaxations of the services.md section 5 baseline (each is also marked RELAXED where it applies):
 #   CapabilityBoundingSet/AmbientCapabilities=CAP_LINUX_IMMUTABLE: chattr +a on the active segment and
-#     chattr +i on sealed ones (PLAN 2.12). The only service with a capability besides atlas-ui.
+#     chattr +i on sealed ones (PLAN 2.12). atlas-ui (CAP_NET_BIND_SERVICE) and atlas-backup (CAP_DAC_READ_SEARCH) are the only other
+#     services with a capability.
 
 [Unit]
 Description=ATLAS audit: Append-only hash-chained audit log

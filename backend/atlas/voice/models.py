@@ -30,7 +30,7 @@ class ModelFile:
     size: int
 
 
-#: Moonshine base, English, float ONNX (MIT). PLAN §2.6 R-STT; the streaming variant is a later B1 question.
+#: Moonshine base, English, float ONNX (MIT). PLAN §2.4 R-STT; the streaming variant is a later B1 question.
 MOONSHINE_BASE: Final = (
     ModelFile(
         "moonshine-base-encoder.onnx",
@@ -53,7 +53,7 @@ MOONSHINE_BASE: Final = (
 )
 
 #: Piper voice en_US-lessac-medium, 22.05 kHz (model MIT; training data: Blizzard 2013 Lessac, non-commercial,
-#: which PLAN A10 covers: personal use only). PLAN §2.6 R-TTS.
+#: which PLAN A10 covers: personal use only). PLAN §2.5 R-TTS.
 PIPER_LESSAC: Final = (
     ModelFile(
         "en_US-lessac-medium.onnx",

@@ -1,11 +1,11 @@
 {
   "name": "conversation",
-  "description": "Warm path: wake word, listening (mic level), thinking, speaking (TTS envelope), idle.",
+  "description": "Warm path: Talk pressed, listening (mic level), thinking, speaking (TTS envelope), idle.",
   "setup": [
     { "type": "host.status", "payload": {
       "pi": { "cpu_pct": 18, "ram_pct": 44, "temp_c": 60.1, "disk_write_mb_24h": 37.9 },
       "llm": { "power": "up", "link": "up", "service": "ready", "gpu": { "util_pct": 3, "vram_used_mb": 6420, "vram_total_mb": 8192, "temp_c": 46 }, "model_loaded": "qwen3.5-9b-q4_k_m" },
-      "voice": { "status": "ok", "wake_word": "active" } } }
+      "voice": { "status": "ok", "wake_word": "off" } } }
   ],
   "steps": [
     { "at": 1000, "emit": { "type": "state.changed", "payload": { "state": "listening" } } },

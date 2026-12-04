@@ -1,6 +1,6 @@
 # ADR 0001: Privilege model, taint enforcement and the approval record
 
-- **Status:** Proposed (security core, Phase 1). Reviewed 2026-11-18 at `3b8e151` (verdict: merge after fixes); this revision includes the fixes.
+- **Status:** Accepted (security core, Phase 1): implemented and merged after the review of 2026-11-18 at `3b8e151` (verdict: merge after fixes); this revision includes the fixes. Amended 2026-12-02 with the research exception below.
 - **Date:** 2026-11-18
 - **Decision record:** R-AGT (thin custom orchestrator), PLAN.md §2.9 privilege model.
 - **Code:** `backend/atlas/core/`, `backend/atlas/policy/`, `backend/atlas/memory/`, `backend/atlas/executor/`.
@@ -72,8 +72,8 @@ There are three independent layers:
 ### 4. Context-bound registries and the policy engine
 
 - Registries per audit context:
-  - `interactive`: get_time, read_index, search_memory, ask_reader, queue_research, propose_action;
-  - `unattended`: the same, minus `queue_research`;
+  - `interactive`: get_time, get_portfolio, read_index, search_memory, ask_reader, queue_research, propose_action;
+  - `unattended`: the same, minus `get_portfolio` and `queue_research`;
   - `quarantined` and `system`: none.
 - `ToolRegistry` refuses any tool whose tag is outside its context's tags, and `write` is in no context's tags.
 - Write tools (`Sender`) exist only in `atlas.executor.senders`, which no planner-side module imports. A fresh interpreter importing all of `atlas.core`, `atlas.policy` and `atlas.memory` loads no executor module except `approval_record`. This is UW-1.
