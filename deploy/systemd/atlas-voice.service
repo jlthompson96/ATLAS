@@ -23,6 +23,12 @@ Requires=atlas-audit.socket
 After=atlas-audit.socket
 Requires=atlas-voice.socket
 After=atlas-voice.socket
+# Give up after 5 failed starts in 60 s (with RestartSec=2 the default limit, 5 in 10 s, is never reached). A start-limit
+# hit also fails atlas-voice.socket, so nothing re-triggers it; until the next boot the HUD shows voice unavailable.
+# On 2026-12-04 the Pi had no models and looped 1,650+ times in an hour, each failure logged to the card's journal.
+# Retry by hand: sudo systemctl reset-failed atlas-voice.service atlas-voice.socket && sudo systemctl start atlas-voice.socket
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple
