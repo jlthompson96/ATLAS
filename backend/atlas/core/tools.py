@@ -28,7 +28,15 @@ from typing import Any, ClassVar, Final
 
 from atlas.core.auditing import AuditSink, DataRef, tool_call_record
 from atlas.core.index import ItemIndex
-from atlas.core.pending import PROPOSE_ARGS, ActionProposer, Draft, DraftError, EventSink, draft_payload
+from atlas.core.pending import (
+    PROPOSE_ARGS,
+    ActionProposer,
+    Draft,
+    DraftError,
+    EventSink,
+    default_summary,
+    draft_payload,
+)
 from atlas.core.portfolio_figures import PortfolioFigures, wants_amounts
 from atlas.core.prompt import AtlasText, PromptPart, TrustedText, gen, t
 from atlas.core.reader import QuarantinedReader, ReaderRefused, ReaderTask
@@ -674,7 +682,8 @@ class ProposeAction(Tool):
     tag = ToolTag.PROPOSE
     description = (
         "Propose an email, Discord post or research schedule. Nothing is sent: the user reviews the exact "
-        "payload in the HUD and approves it with a PIN. Give kind, summary and exactly the fields of that kind:\n"
+        "payload in the HUD and approves it with a PIN. Give kind and exactly the fields of that kind; summary "
+        "(one line for the card) is optional:\n"
         "- email.send: to, body; optional subject, cc, in_reply_to (the $EMAIL_n being answered). "
         'For the account owner use to: ["myself"] (or me/self) — a real address is fine too.\n'
         "- discord.post: content; optional channel_id when exactly one channel is allowlisted (omit it then).\n"
@@ -726,7 +735,11 @@ class ProposeAction(Tool):
     async def run(self, args: Mapping[str, Any], prepared: Prepared, decision: Decision, rc: RequestCtx) -> ToolOutput:
         assert prepared.draft is not None  # noqa: S101 - set by prepare()
         action = await self._proposer.propose(
-            prepared.draft, decision, args["summary"], context=rc.context, correlation_id=rc.correlation_id
+            prepared.draft,
+            decision,
+            args.get("summary") or default_summary(prepared.draft, args),
+            context=rc.context,
+            correlation_id=rc.correlation_id,
         )
         rc.pending_actions.append(action.action_id)
         warnings = ", ".join(w.value for w in action.warnings) or "none"

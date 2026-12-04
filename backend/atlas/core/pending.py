@@ -77,7 +77,12 @@ _EMAIL_TEXT = PlainText(
 PROPOSE_ARGS: Final = Obj(
     {
         "kind": Enum(tuple(sorted(k.value for k in PROPOSABLE_KINDS)), description="What to do."),
-        "summary": PlainText(200, min_len=1, single_line=True, description="One line for the approval card."),
+        "summary": PlainText(
+            200,
+            min_len=1,
+            single_line=True,
+            description="Optional one line for the approval card; ATLAS writes one from the payload if left out.",
+        ),
         "to": Array(
             RefOr(_EMAIL_TEXT),
             max_items=10,
@@ -112,7 +117,7 @@ PROPOSE_ARGS: Final = Obj(
         ),
         "every_minutes": Int(1, 10080, description="research.schedule (required): minutes between runs, 60 or more."),
     },
-    required=frozenset({"kind", "summary"}),
+    required=frozenset({"kind"}),
 )
 
 _KIND_FIELDS: Final[dict[str, tuple[frozenset[str], frozenset[str]]]] = {
@@ -256,6 +261,26 @@ def draft_payload(
         action = ProposedAction(kind, every_minutes=args["every_minutes"])
     provenance = EMPTY_PROVENANCE.union(*used)
     return Draft(kind, payload, ArgTaint(has_refs=has_refs, provenance=provenance), action)
+
+
+def default_summary(draft: Draft, args: Mapping[str, Any]) -> str:
+    """The card line when the planner gives none, built only from checked payload fields (never a $VAR's text).
+
+    Recipients are validated addresses and the channel label is owner config; the subject is used only when the
+    planner wrote it literally, and a research question is always literal (§2.13).
+    """
+    payload = draft.payload
+    if draft.kind == "email.send":
+        to = list(payload["to"]) + list(payload["cc"])
+        line = "Email to " + to[0] + (f" and {len(to) - 1} more" if len(to) > 1 else "")
+        subject = args.get("subject", "")
+        if subject and VAR_NAME_RE.fullmatch(subject) is None and payload["subject"]:
+            line += ": " + payload["subject"]
+        return clean_summary(line)
+    if draft.kind == "discord.post":
+        return clean_summary("Discord post to " + payload["channel_label"])
+    minutes = payload["every_minutes"]
+    return clean_summary(f"Research every {minutes} min: {payload['question']}")
 
 
 def clean_summary(text: str) -> str:
