@@ -242,6 +242,12 @@ class UiServer:
 
         if not device.can_approve:
             return _text(HTTPStatus.FORBIDDEN, "Remote device required")
+        if any(
+            slot.session.device.device_id == device.device_id and slot.session.privacy.get("on")
+            for slot in self._slots.values()
+        ):
+            # The HUD hides the Activity tab in privacy mode; the server refuses too (review F1).
+            return _text(HTTPStatus.FORBIDDEN, "Privacy mode is on")
         if self.journal is None:
             return _text(HTTPStatus.NOT_FOUND, "Journal not available")
         qs = parse_qs(urlsplit(request.path).query)

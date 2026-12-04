@@ -128,6 +128,7 @@ class Stack:
                 peers=peers or SameUserPeers(),
                 nonce_path=self.dir / "executor-nonces.sqlite3",
                 drafts_dir=self.dir / "drafts",
+                audit_dir=self.dir / "audit",
             )
         else:
             self.executor = InstantExecutor()

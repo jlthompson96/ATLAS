@@ -34,6 +34,7 @@ from atlas.research.window import DEFAULT_RESEARCH_WINDOW, in_research_window, n
 log = logging.getLogger("atlas.research.overnight")
 
 WAKE_RETRY_OFFSETS_MIN: Final = (10, 20)  # after the first failure inside the window
+MAX_RUN_S: Final = 3_600  # one unattended run, past its own 1,800 s budget, is killed after an hour
 
 
 class _Clock(Protocol):
@@ -276,14 +277,20 @@ class OvernightResearchWorker:
         await self._emit_digest(payload)
 
     async def _wait_until_inactive(self, task_id: str) -> str:
-        """Poll ResearchQueue active map until the worker finishes (Mac gateway path)."""
-        for _ in range(3_600):  # ~1 h at 1 s
+        """Poll ResearchQueue's active map until the worker finishes (Mac gateway path).
+
+        The window is a hard end, not only a start gate: at its close (or after ``MAX_RUN_S``) the task is
+        killed, its gateway token revoked, and the run recorded as ``killed`` (review F8)."""
+        started = self._clock.now()
+        while True:
             if task_id not in getattr(self._queue, "_active", {}):
-                # Infer status from store result if present.
                 result = self._queue.store.for_task(task_id)
                 return "done" if result is not None else "failed"
+            overdue = (self._clock.now() - started).total_seconds() >= MAX_RUN_S
+            if overdue or not in_research_window(self._clock.now(), self._window):
+                await self._queue.kill(task_id)
+                return "killed"
             await self._clock.sleep(1.0)
-        return "failed"
 
 
 def install_schedule_from_approval(

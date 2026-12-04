@@ -19,14 +19,14 @@ import ssl
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from http.client import HTTPConnection, HTTPSConnection
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from typing import Any, Final
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote_plus, urlparse
 from urllib.request import Request, urlopen
 
 from atlas.core.auditing import AuditSink
-from atlas.egress.addresses import is_public_address, normalize
+from atlas.egress.addresses import IPNetwork, is_public_address, normalize
 from atlas.egress.proxy import audit_host
 from atlas.egress.research_api import (
     BUDGET_INTERACTIVE,
@@ -45,7 +45,9 @@ log = logging.getLogger("atlas.egress.gateway")
 MAX_SEARCH_HITS: Final = 8
 MAX_BODY_BYTES: Final = 512 * 1024
 SEARCH_TIMEOUT_S: Final = 20.0
-FETCH_TIMEOUT_S: Final = 15.0
+FETCH_TIMEOUT_S: Final = 15.0  # per socket operation
+FETCH_TOTAL_S: Final = 30.0  # the whole request, connect to last byte (a slow drip can't hold a fetch longer)
+SEARCH_TOTAL_S: Final = 25.0
 _DENY_HOST_SUFFIXES: Final = (".onion", ".i2p", ".local")
 _LOOPBACK_SEARX_HOSTS: Final = frozenset({"127.0.0.1", "::1", "localhost"})
 
@@ -216,7 +218,10 @@ def searx_search(base_url: str) -> SearchFn:
                 raise SearxError("SearXNG returned non-JSON (add json under search.formats in settings.yml)")
             return raw
 
-        raw = await asyncio.to_thread(_get)
+        try:
+            raw = await asyncio.wait_for(asyncio.ensure_future(asyncio.to_thread(_get)), SEARCH_TOTAL_S)
+        except TimeoutError as exc:
+            raise SearxError("SearXNG timed out") from exc
         try:
             data = json.loads(raw.decode("utf-8", errors="replace"))
         except json.JSONDecodeError as exc:
@@ -245,12 +250,48 @@ def searx_search(base_url: str) -> SearchFn:
 # --- live page fetch (Mac --searx-url) -------------------------------------------------------------
 
 
-async def live_http_fetch(url: str, host: str, port: int) -> tuple[int, bytes]:
-    """``FetchFn``: DNS once → public unicast only → GET the pinned IP (no redirects; RT-9)."""
-    return await asyncio.to_thread(_live_http_fetch_blocking, url, host, port)
+class _Abortable:
+    """Lets the event loop end a blocking fetch thread: closing the socket wakes its recv at once."""
+
+    def __init__(self) -> None:
+        self.aborted = False
+        self.sock: socket.socket | None = None
+
+    def abort(self) -> None:
+        self.aborted = True
+        sock = self.sock
+        if sock is not None:
+            with contextlib.suppress(OSError):
+                socket.socket.shutdown(sock, socket.SHUT_RDWR)
 
 
-def _live_http_fetch_blocking(url: str, host: str, port: int) -> tuple[int, bytes]:
+def live_http_fetch_for(site_prefixes: tuple[IPNetwork, ...] = ()) -> FetchFn:
+    """``FetchFn``: DNS once → public unicast only (and not the site's own prefixes) → GET the pinned IP
+    (no redirects; RT-9). The whole request is bounded by ``FETCH_TOTAL_S``, and cancelling it (the kill
+    switch) closes the socket, so the thread does not outlive the task (KS-1)."""
+
+    async def fetch(url: str, host: str, port: int) -> tuple[int, bytes]:
+        box = _Abortable()
+        work = asyncio.ensure_future(asyncio.to_thread(_live_http_fetch_blocking, url, host, port, site_prefixes, box))
+        try:
+            return await asyncio.wait_for(work, FETCH_TOTAL_S)
+        except TimeoutError as exc:
+            box.abort()
+            raise GatewayError("FETCH_FAILED", reason="limit") from exc
+        except asyncio.CancelledError:
+            box.abort()
+            raise
+
+    return fetch
+
+
+live_http_fetch: Final = live_http_fetch_for()
+
+
+def _live_http_fetch_blocking(
+    url: str, host: str, port: int, site_prefixes: tuple[IPNetwork, ...] = (), box: _Abortable | None = None
+) -> tuple[int, bytes]:
+    box = box or _Abortable()
     try:
         parsed = parse_http_url(url)
     except UrlPolicyError as exc:
@@ -266,7 +307,7 @@ def _live_http_fetch_blocking(url: str, host: str, port: int) -> tuple[int, byte
     pinned: str | None = None
     for _family, _type, _proto, _canon, sockaddr in infos:
         ip = normalize(str(sockaddr[0]))
-        if ip is None or not is_public_address(ip):
+        if ip is None or not is_public_address(ip, site_prefixes):
             continue
         pinned = str(ip)
         break
@@ -293,6 +334,12 @@ def _live_http_fetch_blocking(url: str, host: str, port: int) -> tuple[int, byte
         else:
             conn = HTTPConnection(pinned, port=port, timeout=FETCH_TIMEOUT_S)
             headers["Host"] = host if port == 80 else f"{host}:{port}"
+        if box.aborted:
+            raise GatewayError("FETCH_FAILED", reason="limit")
+        conn.connect()
+        box.sock = conn.sock
+        if box.aborted:
+            raise GatewayError("FETCH_FAILED", reason="limit")
         conn.request("GET", path, headers=headers)
         resp = conn.getresponse()
         # Do not follow redirects: a 3xx Location could point at a private host (SSRF).
@@ -302,7 +349,9 @@ def _live_http_fetch_blocking(url: str, host: str, port: int) -> tuple[int, byte
         status = int(resp.status)
     except GatewayError:
         raise
-    except (OSError, ssl.SSLError, TimeoutError) as exc:
+    except (OSError, ssl.SSLError, TimeoutError, HTTPException, UnicodeError) as exc:
+        # HTTPException: a hostile server's IncompleteRead / LineTooLong; UnicodeError: a non-ASCII path.
+        # Either is one failed page, audited as blocked, not an aborted task (review N4).
         raise GatewayError("FETCH_FAILED", reason="limit") from exc
     finally:
         if conn is not None:

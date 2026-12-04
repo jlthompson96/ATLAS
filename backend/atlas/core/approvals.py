@@ -6,7 +6,9 @@
 ``StepUpRegistry.register``. Core then enforces, itself and not just in the UI:
 
 * the decision came from the HUD channel (voice can never approve, RT-13/AP-2);
-* the device is known to core's own device policy and may approve (kiosk cannot by default, AP-4);
+* the device is one atlas-ui announced with a role that may approve (kiosk cannot by default, AP-4). The role
+  comes from atlas-ui, the device authenticator; a compromised atlas-ui is out of this check's reach, as it
+  already holds the PIN hash and grants step-up tokens (review 2026-12-03, F12);
 * the step-up token was granted to *that* device and is unexpired (60 s);
 * the action is still pending (a second decision is a replay and is refused) and unexpired (AP-3);
 * the hash the HUD computed equals the stored ``payload_sha256`` (AP-1).

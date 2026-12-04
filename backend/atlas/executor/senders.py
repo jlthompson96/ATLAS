@@ -198,6 +198,8 @@ class DiscordPoster(Sender):
         if channel_id != allowed_cid:
             log.warning("discord post refused: channel not in poster allowlist")
             return SendOutcome(False, "CHANNEL_NOT_ALLOWLISTED")
+        if len(content) > api.MAX_POST_CONTENT:
+            return SendOutcome(False, "INVALID_PAYLOAD")  # never cut: the approval covers this exact text
         try:
             remote_id = await asyncio.to_thread(api.create_message, token, channel_id, content)
         except api.AccessExpired:

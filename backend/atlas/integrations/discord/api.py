@@ -24,7 +24,7 @@ HTTP_TIMEOUT_S: Final = 20.0
 MAX_RESPONSE: Final = 2 * 1024 * 1024
 MAX_BODY: Final = 64 * 1024  # what reaches the reader, per message
 MAX_TEXT: Final = 500  # events.v1 UntrustedText
-MAX_POST_CONTENT: Final = 1800  # under Discord's 2000 limit; room for formatting
+MAX_POST_CONTENT: Final = 2000  # Discord's limit, the same as policy.payloads.MAX_DISCORD_CONTENT
 MESSAGES_MAX: Final = 50
 #: Message types with text worth reading: DEFAULT and REPLY (what people write), CHAT_INPUT_COMMAND and
 #: CONTEXT_MENU_COMMAND (another bot's answer to a slash or right-click command). Everything else is a Discord
@@ -180,10 +180,15 @@ def create_message(token: str, channel_id: str, content: str) -> str:
     """``POST /channels/{id}/messages``. Returns the new message id. Poster bot only."""
     if not SNOWFLAKE.fullmatch(channel_id):
         raise ApiError("bad channel id")
-    text = fit(content.strip(), MAX_POST_CONTENT)
-    if not text:
+    # Sent exactly as given: an approved post must be the text the owner approved (its hash), never a cut or
+    # trimmed copy, so too long is refused, not shortened (review N1).
+    text = content
+    if not text.strip():
         raise ApiError("empty message")
-    body = json.dumps({"content": text}, separators=(",", ":")).encode("utf-8")
+    if len(text) > MAX_POST_CONTENT:
+        raise ApiError("message too long")
+    # No mentions ever resolve: approved text or a notice must not ping @everyone, @here, roles or users.
+    body = json.dumps({"content": text, "allowed_mentions": {"parse": []}}, separators=(",", ":")).encode("utf-8")
     doc = _request(f"{API}/channels/{channel_id}/messages", token, data=body)
     if not isinstance(doc, dict):
         raise ApiError("create message isn't an object")

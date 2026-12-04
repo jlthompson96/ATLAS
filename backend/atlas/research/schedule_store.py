@@ -18,6 +18,7 @@ DigestKind = Literal["research", "wake_failure", "market", "alert", "reauth", "a
 MAX_QUESTION: Final = 300
 MIN_EVERY: Final = 60
 MAX_EVERY: Final = 10_080
+MAX_ENABLED: Final = 10  # a bound on unattended work; disable one to add another
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +98,9 @@ class ScheduleStore:
         if not isinstance(every, int) or isinstance(every, bool) or not MIN_EVERY <= every <= MAX_EVERY:
             raise ValueError("invalid every_minutes")
         sid = schedule_id or f"sched-{now_ms:x}"
+        others = [s for s in self.list_enabled() if s.schedule_id != sid]
+        if len(others) >= MAX_ENABLED:
+            raise ValueError("too many schedules")
         # First run: next window opportunity (scheduler decides when); store "due now".
         row = Schedule(
             schedule_id=sid,
@@ -125,6 +129,24 @@ class ScheduleStore:
         )
         self._db.commit()
         return row
+
+    def list_all(self) -> list[Schedule]:
+        cur = self._db.execute(
+            "SELECT schedule_id, question, every_minutes, next_run_at_ms, enabled, created_at_ms, "
+            "last_run_at_ms, last_status, last_task_id FROM schedules ORDER BY created_at_ms ASC, schedule_id ASC"
+        )
+        return [self._row(r) for r in cur.fetchall()]
+
+    def disable(self, schedule_id: str) -> bool:
+        """Stop a schedule from running (no PIN: this only reduces what runs unattended)."""
+        cur = self._db.execute("UPDATE schedules SET enabled=0 WHERE schedule_id=?", (schedule_id,))
+        self._db.commit()
+        return cur.rowcount > 0
+
+    def delete(self, schedule_id: str) -> bool:
+        cur = self._db.execute("DELETE FROM schedules WHERE schedule_id=?", (schedule_id,))
+        self._db.commit()
+        return cur.rowcount > 0
 
     def list_enabled(self) -> list[Schedule]:
         cur = self._db.execute(
@@ -219,3 +241,39 @@ class ScheduleStore:
 
 def local_date(now: datetime) -> str:
     return now.date().isoformat()
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``python -m atlas.research.schedule_store --db PATH list|disable ID|delete ID``.
+
+    Revoking an approved schedule needs no PIN: it only takes away unattended work.
+    """
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="python -m atlas.research.schedule_store")
+    parser.add_argument("--db", type=Path, required=True, help="research-schedules.sqlite3 (in the dev --dir)")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("list")
+    for name in ("disable", "delete"):
+        sub.add_parser(name).add_argument("schedule_id")
+    args = parser.parse_args(argv)
+    if not args.db.is_file():
+        raise SystemExit(f"No schedule database at {args.db}")
+    store = ScheduleStore(args.db)
+    try:
+        if args.cmd == "list":
+            for s in store.list_all():
+                state = "on " if s.enabled else "off"
+                print(
+                    f"{s.schedule_id}  {state}  every {s.every_minutes} min  last={s.last_status or '-'}  {s.question}"
+                )
+            return 0
+        done = store.disable(args.schedule_id) if args.cmd == "disable" else store.delete(args.schedule_id)
+        print(f"{args.cmd}d {args.schedule_id}" if done else f"No schedule {args.schedule_id}")
+        return 0 if done else 1
+    finally:
+        store.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

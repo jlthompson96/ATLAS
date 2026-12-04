@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import stat
 from pathlib import Path
 
 from atlas.core.control import EventHub
@@ -107,6 +108,50 @@ def test_purge_drops_old_lines(tmp_path: Path) -> None:
     clock["t"] = 1_000_000 + 2 * 86_400_000  # two days later
     journal.append("alert", {"alert_id": "a2", "level": "info", "code": "KILLSWITCH", "message": "new"})
     removed = journal.purge_expired()
-    assert removed == 1
+    assert removed == 0  # the second append already purged (daily, while running)
     rows = journal.recent()
     assert len(rows) == 1 and rows[0].payload["alert_id"] == "a2"
+
+
+def test_journal_is_owner_only_and_never_stores_action_payloads(tmp_path: Path) -> None:
+    """Review 2026-12-03: the payload of a proposed action (bodies, recipients) never reaches the journal file."""
+    directory = tmp_path / "journal"
+    j = InteractionJournal(directory, clock_ms=lambda: 1_000)
+    j.append(
+        "action.pending",
+        {
+            "action_id": "a" * 32,
+            "kind": "email.send",
+            "summary": "Reply to Dana",
+            "payload_canonical": '{"to":["dana@example.com"],"body":"PRIVATE-BODY"}',
+            "payload_sha256": "0" * 64,
+            "redacted": False,
+        },
+    )
+    raw = j.path.read_text()
+    assert "PRIVATE-BODY" not in raw and "dana@example.com" not in raw and "payload_canonical" not in raw
+    assert '"payload_sha256":"' + "0" * 64 in raw
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+    assert stat.S_IMODE(j.path.stat().st_mode) == 0o600
+    j.purge_expired()
+    assert stat.S_IMODE(j.path.stat().st_mode) == 0o600
+
+
+def test_journal_tightens_an_existing_loose_file(tmp_path: Path) -> None:
+    directory = tmp_path / "journal"
+    directory.mkdir(mode=0o755)
+    (directory / "interactions.jsonl").write_text("")
+    (directory / "interactions.jsonl").chmod(0o644)
+    InteractionJournal(directory)
+    assert stat.S_IMODE(directory.stat().st_mode) == 0o700
+    assert stat.S_IMODE((directory / "interactions.jsonl").stat().st_mode) == 0o600
+
+
+def test_journal_purges_daily_while_running(tmp_path: Path) -> None:
+    now = [0]
+    j = InteractionJournal(tmp_path / "journal", retention_days=7, clock_ms=lambda: now[0])
+    j.append("transcript.final", {"role": "user", "text": "old"})
+    now[0] = 8 * 86_400_000  # eight days later, same process
+    j.append("transcript.final", {"role": "user", "text": "new"})
+    texts = [e.payload["text"] for e in j.iter_entries()]
+    assert texts == ["new"]

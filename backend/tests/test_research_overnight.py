@@ -276,3 +276,60 @@ def test_unattended_enqueue_flag() -> None:
         assert queued["budget"]["steps"] == 40  # unattended budget
 
     asyncio.run(go())
+
+
+# --- review 2026-12-03 (F8): the window is a hard end; schedules can be revoked ---------------------------
+
+
+class _StuckQueue:
+    """A ResearchQueue stand-in whose task never finishes on its own."""
+
+    def __init__(self) -> None:
+        self._active: dict[str, object] = {"task-1": object()}
+        self.killed: list[str] = []
+
+    async def kill(self, task_id: str) -> bool:
+        self.killed.append(task_id)
+        self._active.pop(task_id, None)
+        return True
+
+
+def test_a_run_still_going_at_window_end_is_killed(tmp_path: Any) -> None:
+    clock = FakeClock(datetime(2026, 12, 2, 5, 59, 30, tzinfo=LOCAL))
+    queue = _StuckQueue()
+    worker = OvernightResearchWorker(ScheduleStore(tmp_path / "s.sqlite3"), queue, clock=clock)  # type: ignore[arg-type]
+    status = asyncio.run(worker._wait_until_inactive("task-1"))
+    assert status == "killed" and queue.killed == ["task-1"]
+    assert clock.now() <= datetime(2026, 12, 2, 6, 0, 1, tzinfo=LOCAL)
+
+
+def test_a_run_that_overstays_is_killed_inside_the_window(tmp_path: Any) -> None:
+    clock = FakeClock(datetime(2026, 12, 2, 1, 0, tzinfo=LOCAL))
+    queue = _StuckQueue()
+    worker = OvernightResearchWorker(ScheduleStore(tmp_path / "s.sqlite3"), queue, clock=clock)  # type: ignore[arg-type]
+    assert asyncio.run(worker._wait_until_inactive("task-1")) == "killed"
+    assert clock.now() <= datetime(2026, 12, 2, 2, 0, 1, tzinfo=LOCAL)
+
+
+def test_schedules_can_be_disabled_deleted_and_are_capped(tmp_path: Any, capsys: Any) -> None:
+    from atlas.research import schedule_store as ss
+
+    db = tmp_path / "s.sqlite3"
+    store = ScheduleStore(db)
+    for i in range(ss.MAX_ENABLED):
+        install_schedule_from_approval(store, _payload(f"topic {i}"), action_id=f"a{i}", now_ms=1)
+    try:
+        install_schedule_from_approval(store, _payload("one too many"), action_id="ax", now_ms=1)
+        raise AssertionError("the cap did not hold")
+    except ValueError as exc:
+        assert "too many" in str(exc)
+    assert store.disable("sched-a0") and not store.disable("sched-nope")
+    assert [s.schedule_id for s in store.due(10)][:1] == ["sched-a1"]
+    install_schedule_from_approval(store, _payload("now it fits"), action_id="ax", now_ms=1)
+    assert store.delete("sched-a1")
+    store.close()
+
+    assert ss.main(["--db", str(db), "disable", "sched-ax"]) == 0
+    assert ss.main(["--db", str(db), "list"]) == 0
+    out = capsys.readouterr().out
+    assert "sched-ax  off" in out and "sched-a0  off" in out and "sched-a1" not in out

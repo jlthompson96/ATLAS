@@ -1,6 +1,8 @@
 # atlas-executor.service: Runs approved write actions only; the only holder of send/post credentials.
 # Source of truth: contracts/services.md (user, credentials, sockets, ports, sandbox baseline). Status: Phase 6.
-# TEMPLATE: the module below does not exist yet (Phase 6); provision-pi.sh installs but does not enable it.
+# TEMPLATE (2026-12-03): the Executor and senders are in atlas.executor (not atlas.integrations.executor, which
+# this ExecStart names) and run in-process in the Mac dev server; no __main__, and the senders read only the
+# macOS Keychain, not systemd-creds. Not enabled.
 #
 # Relaxations of the services.md section 5 baseline (each is also marked RELAXED where it applies):
 #   RestrictAddressFamilies: AF_INET added to reach the atlas-egress proxy on 127.0.0.1:3133

@@ -175,7 +175,7 @@ def _kokoro_stock(voice_id: str, label: str) -> TtsVoice:
 TTS_VOICES: Final[dict[str, TtsVoice]] = {
     "lessac": TtsVoice(
         "lessac",
-        "en_US Lessac (default)",
+        "en_US Lessac",
         "piper",
         "en_US-lessac-medium.onnx",
         PIPER_LESSAC,
@@ -189,7 +189,7 @@ TTS_VOICES: Final[dict[str, TtsVoice]] = {
     ),
     "jarvis-prime": _kokoro_style(
         "jarvis-prime",
-        "Jarvis Prime (Kokoro blend, default butler)",
+        "Jarvis Prime (Kokoro blend, butler)",
         KOKORO_STYLE_PRIME,
     ),
     "jarvis-classic": _kokoro_style(
@@ -199,7 +199,7 @@ TTS_VOICES: Final[dict[str, TtsVoice]] = {
     ),
     "jarvis-deep": _kokoro_style(
         "jarvis-deep",
-        "Jarvis Deep (Kokoro blend, heaviest)",
+        "Jarvis Deep (Kokoro blend, heaviest; default)",
         KOKORO_STYLE_DEEP,
     ),
     "bm_lewis": _kokoro_stock("bm_lewis", "Kokoro bm_lewis (deepest British male)"),

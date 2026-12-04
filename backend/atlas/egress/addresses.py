@@ -9,6 +9,7 @@ only make the check stricter. IPv4-mapped IPv6 addresses are unwrapped and judge
 from __future__ import annotations
 
 import ipaddress
+import socket
 from typing import Final
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
@@ -80,3 +81,26 @@ def is_public_address(ip: IPAddress, extra_forbidden: tuple[IPNetwork, ...] = ()
     if any(ip in network for network in table):
         return False
     return ip.is_global and not (ip.is_multicast or ip.is_reserved or ip.is_loopback or ip.is_link_local)
+
+
+# A documentation-free public address used only to ask the kernel which source address it would pick.
+# A UDP connect() sends nothing.
+_PROBE_V6: Final = ("2001:4860:4860::8888", 53)
+
+
+def local_ipv6_prefixes() -> tuple[IPNetwork, ...]:
+    """The /64 of this machine's outbound global IPv6 address, if it has one.
+
+    A home LAN's global IPv6 prefix looks public, so ``is_public_address`` alone would let a fetch reach
+    the router or a NAS. The Pi passes its prefixes explicitly (``ATLAS_EGRESS_LAN_PREFIXES``); a dev Mac
+    finds its own here.
+    """
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as probe:
+            probe.connect(_PROBE_V6)
+            source = normalize(str(probe.getsockname()[0]))
+    except OSError:
+        return ()
+    if not isinstance(source, ipaddress.IPv6Address) or not source.is_global:
+        return ()
+    return (ipaddress.ip_network(f"{source}/64", strict=False),)

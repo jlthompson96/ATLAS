@@ -11,9 +11,12 @@ recorded as ``{"sha256": ..., "bytes": ...}``; ``$VAR`` names, enums, numbers an
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Final, Protocol
 
 from atlas.audit.client import AppendReply, AuditError
@@ -125,8 +128,16 @@ def action_record(
 class RecordingAuditSink:
     """An in-memory audit service for tests and the CLI. Validates exactly as atlas-audit does."""
 
-    def __init__(self, actor: str, *, fail_with: str | None = None, durable: bool | None = None) -> None:
+    def __init__(
+        self,
+        actor: str,
+        *,
+        fail_with: str | None = None,
+        durable: bool | None = None,
+        clock_ms: Callable[[], int] | None = None,
+    ) -> None:
         self.actor = actor
+        self._clock = clock_ms or (lambda: 1)
         self.records: list[Json] = []
         self.fail_with = fail_with  # simulate an unavailable audit service
         self.force_durable = durable  # simulate a reply that lies about durability
@@ -137,7 +148,14 @@ class RecordingAuditSink:
         if self.fail_with is not None:
             raise AuditError(self.fail_with)
         errors = validate_submission(record, self.actor)
-        full = {**record, "v": 1, "actor": self.actor, "seq": self._seq + 1, "ts": 1, "prev_hash": self._prev}
+        full = {
+            **record,
+            "v": 1,
+            "actor": self.actor,
+            "seq": self._seq + 1,
+            "ts": self._clock(),
+            "prev_hash": self._prev,
+        }
         full["hash"] = record_hash(full)
         errors += validate_record(full)
         if errors:
@@ -150,3 +168,36 @@ class RecordingAuditSink:
 
     def of_kind(self, kind: str) -> list[Json]:
         return [r for r in self.records if r["kind"] == kind]
+
+
+class JsonlAuditSink(RecordingAuditSink):
+    """The dev Mac's audit: the same validation and hash chain, each record fsynced to a JSONL file.
+
+    Before a real send (``--google-send``, ``--discord-post``) the executor needs a durable ``write_ahead``
+    (PLAN §2.12); an in-memory list lost on restart is not one (review N2). A record that can't be written
+    is refused with ``AUDIT_UNAVAILABLE``, so nothing is sent without it. Each start writes a new file and a
+    new chain; the Pi's atlas-audit keeps one signed chain.
+    """
+
+    def __init__(self, actor: str, directory: Path, *, clock_ms: Callable[[], int]) -> None:
+        super().__init__(actor, clock_ms=clock_ms)
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        directory.chmod(0o700)
+        self.path = directory / f"{actor}-{clock_ms()}.jsonl"
+
+    async def append(self, record: dict[str, Any]) -> AppendReply:
+        seq, prev = self._seq, self._prev
+        reply = await super().append(record)
+        line = (json.dumps(self.records[-1], sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+        try:
+            fd = os.open(self.path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            try:
+                os.write(fd, line)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        except OSError as exc:
+            self.records.pop()
+            self._seq, self._prev = seq, prev  # the chain head stays at the last record on disk
+            raise AuditError("AUDIT_UNAVAILABLE") from exc
+        return reply

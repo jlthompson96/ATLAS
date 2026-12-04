@@ -54,7 +54,9 @@ A **second** Discord application (poster bot) with Send Messages in one notify c
 .venv/bin/python -m atlas.ui_server.dev --discord-notify ...
 ```
 
-On `action.pending`, ATLAS posts kind + approval-card summary only (no payload / recipients / bodies). Reader setup (`--discord`) is independent.
+On `action.pending`, ATLAS posts one fixed sentence with the action kind: never the approval-card summary (model text), the payload, recipients or bodies. Mentions never resolve (`allowed_mentions` is empty). `setup-poster` refuses the reader bot's token. Reader setup (`--discord`) is independent.
+
+Approved `discord.post` text is sent exactly as approved, up to Discord's 2,000 characters; anything longer is refused (`INVALID_PAYLOAD`), never cut. Real sends leave fsynced audit records (approval, `write_ahead`, `write_result`) under `.atlas-dev/audit/`.
 
 Tests: notify / `create_message` / `setup-poster` in `backend/tests/test_discord.py`.
 

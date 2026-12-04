@@ -1,7 +1,8 @@
 """Post a short Discord notice when an action needs HUD approval (Mac Phase 6).
 
-Uses the **poster** bot only (``atlas.discord.poster``), never the reader token. The message carries
-kind + approval-card summary only — never ``payload_canonical``, recipients, or bodies.
+Uses the **poster** bot only (``atlas.discord.poster``), never the reader token. The message is a
+fixed sentence with the action kind: never the approval-card summary (model text), ``payload_canonical``,
+recipients or bodies.
 """
 
 from __future__ import annotations
@@ -16,8 +17,6 @@ from atlas.integrations.discord import api
 from atlas.integrations.discord.keychain import POSTER_ITEM, SecretStore, StoreError
 
 log = logging.getLogger("atlas.discord.notify")
-
-_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
 def parse_poster(raw: Mapping[str, Any] | None) -> tuple[str, str, str] | None:
@@ -36,21 +35,19 @@ def parse_poster(raw: Mapping[str, Any] | None) -> tuple[str, str, str] | None:
     return token, cid, label
 
 
+_KIND = re.compile(r"[a-z][a-z0-9_]{0,19}\.[a-z][a-z0-9_]{0,19}")
+
+
 def format_pending_notice(payload: Mapping[str, Any]) -> str:
-    """Human text for Discord. No secrets; summary is the planner's approval-card line only."""
-    if payload.get("redacted") is True:
-        return "ATLAS: an action needs approval in the HUD (details redacted on this device)."
-    kind = str(payload.get("kind") or "action")[:40]
-    summary = _CTRL.sub("", str(payload.get("summary") or "")).strip()
-    summary = " ".join(summary.split())[:160]
-    lines = [
-        "**ATLAS — approval needed**",
-        f"Kind: `{kind}`",
-    ]
-    if summary:
-        lines.append(summary)
-    lines.append("Approve or deny in the HUD (step-up PIN).")
-    return "\n".join(lines)
+    """Fixed text for Discord: the action kind and nothing the model wrote.
+
+    The approval card's ``summary`` is planner text, and a proposal can come from a request that read
+    hostile mail or Discord, so it never leaves the HUD. The kind is shown only when it is a plain
+    ``noun.verb`` id.
+    """
+    kind = str(payload.get("kind") or "")
+    shown = f"`{kind}`" if _KIND.fullmatch(kind) else "an action"
+    return f"**ATLAS: approval needed** for {shown}. Approve or deny in the HUD (step-up PIN)."
 
 
 class PendingApprovalNotifier:

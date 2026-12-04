@@ -218,3 +218,58 @@ def _sentences(text: str) -> list[str]:
             out.append(piece[:MAX_CLAIM_CHARS])
         rest = rest[at + len(sep) :]
     return out
+
+
+# --- the model's summary: are its [src-N] markers real, and is every statement linked? -----------------------
+
+_CITE: Final = re.compile(r"\[(src-\d{1,4})\]")
+_SENTENCE_END: Final = re.compile(r"(?<=[.!?])\s+")
+MIN_STATEMENT_CHARS: Final = 25  # shorter fragments ("In short.") are not claims
+LINKED_TARGET: Final = 0.95  # PLAN §8 / Phase 5: ≥ 95% of claims linked to stored text
+
+
+@dataclass(frozen=True)
+class SummaryCitations:
+    text: str  # unknown markers replaced by [unverified]
+    statements: int
+    linked: int
+    unknown_ids: tuple[str, ...]
+
+    @property
+    def linked_share(self) -> float:
+        return 1.0 if self.statements == 0 else self.linked / self.statements
+
+    @property
+    def ok(self) -> bool:
+        return not self.unknown_ids and self.linked_share >= LINKED_TARGET
+
+
+def check_summary_citations(text: str, evidence_ids: set[str]) -> SummaryCitations:
+    """Check the model's narrative against the evidence pack it was given.
+
+    A ``[src-N]`` that names no source in the pack is replaced by ``[unverified]``. A statement counts as
+    linked when it, or a later sentence of the same paragraph, carries a known marker (the usual
+    "A. B. [src-1]" style). The verified quotes in the pack are stored page text, so a linked statement is
+    tied to stored text; an unlinked one is the model's own.
+    """
+    unknown: list[str] = []
+
+    def mark(m: re.Match[str]) -> str:
+        if m.group(1) in evidence_ids:
+            return m.group(0)
+        unknown.append(m.group(1))
+        return "[unverified]"
+
+    checked = _CITE.sub(mark, text)
+    statements = linked = 0
+    for paragraph in re.split(r"\n\s*\n|\n(?=[-*] )", checked):
+        sentences = [x.strip() for x in _SENTENCE_END.split(paragraph.strip()) if x.strip()]
+        covered = False
+        for sentence in reversed(sentences):
+            if any(m.group(1) in evidence_ids for m in _CITE.finditer(sentence)):
+                covered = True
+            if len(_CITE.sub("", sentence).strip()) < MIN_STATEMENT_CHARS:
+                continue
+            statements += 1
+            linked += covered
+    return SummaryCitations(checked, statements, linked, tuple(dict.fromkeys(unknown)))

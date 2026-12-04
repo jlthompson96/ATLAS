@@ -337,31 +337,93 @@ RESEARCH_SANITIZE_ALLOW = frozenset({"atlas/research/page_text.py"})
 RESEARCH_MESSAGE_ALLOW = frozenset({"atlas/research/summarize.py"})
 
 
+def _imports_sanitize(tree: ast.Module, path: Path) -> bool:
+    """Any form: ``import atlas.core.sanitize``, ``from atlas.core.sanitize import …``,
+    ``from atlas.core import sanitize``, and the relative forms inside ``atlas/core``."""
+    in_core = path.parent == ATLAS / "core"
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and any(a.name == "atlas.core.sanitize" for a in node.names):
+            return True
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level == 0 and module == "atlas.core.sanitize":
+                return True
+            if node.level == 0 and module == "atlas.core" and any(a.name == "sanitize" for a in node.names):
+                return True
+            if (
+                node.level == 1
+                and in_core
+                and (module == "sanitize" or (module == "" and any(a.name == "sanitize" for a in node.names)))
+            ):
+                return True
+    return False
+
+
 def test_only_the_reader_sanitizes_untrusted_items_into_text() -> None:
     users = set()
     for path in ATLAS.rglob("*.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.ImportFrom)
-                and node.module == "atlas.core.sanitize"
-                and any(a.name in ("sanitize", "html_visible_text", "strip_invisible") for a in node.names)
-            ):
-                users.add(str(path.relative_to(ATLAS.parent)))
+        if _imports_sanitize(ast.parse(path.read_text(encoding="utf-8")), path):
+            users.add(str(path.relative_to(ATLAS.parent)))
     assert users <= {"atlas/core/reader.py"} | RESEARCH_SANITIZE_ALLOW
+
+
+def _message_builders(tree: ast.Module) -> list[int]:
+    """Lines that construct an LLM ``Message``: ``Message(…)``, an alias (``from … import Message as M``),
+    or an attribute call (``interface.Message(…)``)."""
+    names = {"Message"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            names |= {a.asname for a in node.names if a.name == "Message" and a.asname}
+    lines = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if (isinstance(func, ast.Name) and func.id in names) or (
+            isinstance(func, ast.Attribute) and func.attr == "Message"
+        ):
+            lines.append(node.lineno)
+    return lines
 
 
 def test_only_the_prompt_builder_and_the_reader_build_llm_messages() -> None:
     """Messages reach LLMBackend.chat only through PlannerContext.render(), the reader, or research."""
     builders = set()
     for path in ATLAS.rglob("*.py"):
-        if "llm" in path.parts:
+        if path.is_relative_to(ATLAS / "llm"):
             continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "Message":
-                builders.add(str(path.relative_to(ATLAS.parent)))
+        if _message_builders(ast.parse(path.read_text(encoding="utf-8"))):
+            builders.add(str(path.relative_to(ATLAS.parent)))
     assert builders <= {"atlas/core/prompt.py", "atlas/core/reader.py"} | RESEARCH_MESSAGE_ALLOW
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import atlas.core.sanitize\natlas.core.sanitize.sanitize(x)",
+        "from atlas.core.sanitize import sanitize as s",
+        "from atlas.core import sanitize",
+    ],
+)
+def test_the_sanitize_guard_sees_every_import_form(source: str) -> None:
+    assert _imports_sanitize(ast.parse(source), ATLAS / "integrations" / "x.py")
+
+
+def test_the_sanitize_guard_sees_relative_imports_in_core() -> None:
+    assert _imports_sanitize(ast.parse("from .sanitize import sanitize"), ATLAS / "core" / "x.py")
+    assert _imports_sanitize(ast.parse("from . import sanitize"), ATLAS / "core" / "x.py")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "Message(role, text)",
+        "from atlas.llm.interface import Message as M\nM(role, text)",
+        "from atlas.llm import interface\ninterface.Message(role, text)",
+    ],
+)
+def test_the_message_guard_sees_aliases_and_attribute_calls(source: str) -> None:
+    assert _message_builders(ast.parse(source))
 
 
 def test_research_exception_cannot_reach_the_planner() -> None:

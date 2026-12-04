@@ -25,7 +25,7 @@ What gets installed (`requirements-voice.lock`, hash-pinned, Mac only, never shi
 |---|---|---|
 | `onnxruntime` (Microsoft) | Runs Moonshine, Piper, and Kokoro. Pulls `numpy`, `protobuf`, `flatbuffers`, `packaging`. | MIT |
 | `piper-tts` 1.8 (Open Home Foundation) | Text to speech, run in its own process (`atlas.voice.piper_worker`). Pulls `pathvalidate`. | GPL-3.0 |
-| `kokoro-onnx` 0.6 (and phonemizer / espeakng-loader) | Kokoro TTS for **jarvis-prime** (`atlas.voice.kokoro_worker`). | Apache-2.0 |
+| `kokoro-onnx` 0.6 (and phonemizer / espeakng-loader) | Kokoro TTS for the **jarvis-*** blends and the stock **bm_*** voices (`atlas.voice.kokoro_worker`). | Apache-2.0 |
 
 Moonshine runs on our own ~80-line ONNX runner (`atlas/voice/moonshine.py`) instead of `useful-moonshine-onnx`, which would pull numba, librosa, tokenizers and huggingface-hub.
 
@@ -36,7 +36,8 @@ Models (`atlas/voice/models.py`: fixed Hugging Face commits plus SHA-256; `fetch
 | `moonshine-base-encoder.onnx`, `moonshine-base-decoder.onnx`, `moonshine-tokenizer.json` | Moonshine base, English, float | MIT |
 | `en_US-lessac-medium.onnx` (+ `.json`) | Piper voice **lessac**, 22.05 kHz | Model MIT; training data Blizzard 2013, non-commercial (fine under PLAN A10: personal use only) |
 | `en_GB-alan-medium.onnx` (+ `.json`) | Piper voice **alan** (British male), 22.05 kHz | Model MIT; personal use under PLAN A10 |
-| `kokoro-v1.0.int8.onnx`, `voices-v1.0.bin`, `jarvis-prime.npy` | Kokoro **jarvis-prime** (broduer/Jarvis), 24 kHz | Apache-2.0; British-butler style vector — **not** a Paul Bettany / Marvel clone |
+| `kokoro-v1.0.int8.onnx`, `voices-v1.0.bin` | Kokoro v1.0, 24 kHz; `voices-v1.0.bin` holds the stock voices **bm_lewis**, **bm_george**, **bm_fable** | Apache-2.0 |
+| `jarvis-deep.npy`, `jarvis-prime.npy`, `jarvis-classic.npy` | Kokoro style vectors **jarvis-deep** (the default), **jarvis-prime**, **jarvis-classic** (broduer/Jarvis) | Apache-2.0; British-butler style blends, **not** a Paul Bettany / Marvel clone |
 
 Switch voices at runtime in **Settings → Spoken voice (TTS)**, or with `--tts-voice`. The default is `jarvis-deep` (owner, 2026-12-02). The ids are `TTS_VOICES` in `backend/atlas/voice/models.py`. Celebrity / film voice clones are not supported: ATLAS only loads the pinned voices above.
 

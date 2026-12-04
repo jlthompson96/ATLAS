@@ -58,7 +58,7 @@ from typing import Any
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
 from atlas.core.approvals import ApprovalService, DeviceDirectory, ExecutorLink, StepUpRegistry
-from atlas.core.auditing import RecordingAuditSink
+from atlas.core.auditing import JsonlAuditSink, RecordingAuditSink
 from atlas.core.control import (
     ControlServer,
     EventHub,
@@ -101,7 +101,7 @@ from atlas.ui_server.mock import scenario as sc
 from atlas.ui_server.pin import hash_pin
 from atlas.uipeer import SameUserPeer
 from atlas.voice.link import VoiceClient
-from atlas.voice.models import DEFAULT_TTS_VOICE
+from atlas.voice.models import DEFAULT_TTS_VOICE, TTS_VOICES
 
 
 def portfolio_vault_exists(directory: Path) -> bool:
@@ -190,7 +190,6 @@ def _google_mailbox_address() -> str | None:
     from atlas.integrations.google.keychain import (
         CLIENT_ITEM,
         GRANT_ITEM,
-        SEND_GRANT_ITEM,
         KeychainStore,
         StoreError,
     )
@@ -203,18 +202,17 @@ def _google_mailbox_address() -> str | None:
         client = oauth.Client.from_json(client_doc)
     except (OSError, StoreError, oauth.OAuthError, ValueError, TypeError):
         return None
-    # Prefer the send grant, but its token may not answer profile; fall through to the read grant.
-    for item in (SEND_GRANT_ITEM, GRANT_ITEM):
-        try:
-            raw = store.get(item)
-            if raw is None:
-                continue
-            grant = oauth.Grant.from_json(raw)
-            token, _ = oauth.refresh(client, grant, now_ms())
-            return api.mailbox_address(token)
-        except (OSError, StoreError, oauth.OAuthError, api.ApiError, ValueError, TypeError):
-            continue
-    return None
+    # The read grant only: the send grant (gmail.send) can't read the profile, and core-side code never
+    # touches it; only GmailSender does (review N7).
+    try:
+        raw = store.get(GRANT_ITEM)
+        if raw is None:
+            return None
+        grant = oauth.Grant.from_json(raw)
+        token, _ = oauth.refresh(client, grant, now_ms())
+        return api.mailbox_address(token)
+    except (OSError, StoreError, oauth.OAuthError, api.ApiError, ValueError, TypeError):
+        return None
 
 
 def build_mac_executor(
@@ -271,11 +269,18 @@ def build_core(
     channel_labels: dict[str, str] | None = None,
     apply_schedule: Callable[[str, str], None] | None = None,
     persona: str = DEFAULT_PERSONA,
+    audit_dir: Path | None = None,
 ) -> CoreStack:
     """atlas-core with the given (default: scripted) model, demo mail (unless real mail is on), a throwaway
     approval key, and (unless ``executor`` is injected) the real in-process executor with Mac senders."""
     hub = hub or EventHub()
-    audit = audit or RecordingAuditSink("atlas-core")
+    if audit is None:
+        # With audit_dir (the dev server), core and executor records are fsynced to disk (review N2).
+        audit = (
+            JsonlAuditSink("atlas-core", audit_dir, clock_ms=clock_ms)
+            if audit_dir
+            else RecordingAuditSink("atlas-core")
+        )
     recipients = {DEMO_CONTACT}
     if self_address:
         recipients.add(normalize_address(self_address))
@@ -324,6 +329,7 @@ def build_core(
     if executor is None:
         link, exec_audit, fake_email, fake_discord = build_mac_executor(
             key.public_key(),
+            exec_audit=JsonlAuditSink("atlas-executor", audit_dir, clock_ms=clock_ms) if audit_dir else None,
             clock_ms=clock_ms,
             nonce_path=nonce_path,
             drafts_dir=drafts_dir,
@@ -591,7 +597,8 @@ async def run(args: argparse.Namespace) -> int:
     sock_dir = Path(tempfile.mkdtemp(prefix="atlas-dev-", dir="/tmp"))
     sock = sock_dir / "core.sock"
 
-    hub, audit = EventHub(), RecordingAuditSink("atlas-core")
+    audit_dir = directory / "audit"  # fsynced JSONL, one file per actor and start (review N2)
+    hub, audit = EventHub(), JsonlAuditSink("atlas-core", audit_dir, clock_ms=now_ms)
     from atlas.journal import InteractionJournal
 
     journal = InteractionJournal(directory / "journal")
@@ -614,21 +621,23 @@ async def run(args: argparse.Namespace) -> int:
         )
     purged = journal.purge_expired()
     journal_note = f"Journal: {journal.path}" + (f" (purged {purged} old line(s))" if purged else "")
+    journal_note += f"\nAudit: {audit_dir}/ (fsynced JSONL; approval, write_ahead and write_result records)"
     research_gateway = None
     research_note = ""
     if args.searx_url and not args.research:
         args.research = True
         print("Note: --searx-url implies --research.")
     if args.research:
+        from atlas.egress.addresses import local_ipv6_prefixes
         from atlas.egress.gateway import (
             LocalResearchGateway,
             fake_search,
-            live_http_fetch,
+            live_http_fetch_for,
             normalize_searx_base_url,
             searx_search,
         )
 
-        egress_audit = RecordingAuditSink("atlas-egress")
+        egress_audit = JsonlAuditSink("atlas-egress", audit_dir, clock_ms=now_ms)
         if args.searx_url:
             try:
                 searx_base = normalize_searx_base_url(args.searx_url)
@@ -636,7 +645,10 @@ async def run(args: argparse.Namespace) -> int:
                 raise SystemExit(f"--searx-url: {exc}") from exc
             search = searx_search(searx_base)
             # Real hits need a real GET; fake_fetch only knows the demo corpus.
-            research_gateway = LocalResearchGateway(egress_audit, search=search, fetch=live_http_fetch)
+            # The home LAN's global IPv6 prefix looks public: refuse it like any private address.
+            prefixes = local_ipv6_prefixes()
+            research_fetch = live_http_fetch_for(prefixes)
+            research_gateway = LocalResearchGateway(egress_audit, search=search, fetch=research_fetch)
             research_note = f"Research: on (SearXNG {searx_base} + live fetch; kill switch live)."
         else:
             research_gateway = LocalResearchGateway(egress_audit, search=fake_search)
@@ -722,6 +734,7 @@ async def run(args: argparse.Namespace) -> int:
         channel_labels=channel_labels,
         apply_schedule=apply_schedule,
         persona=args.persona,
+        audit_dir=audit_dir,
     )
     control = core.control
     sleeper = (
@@ -1061,16 +1074,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--tts-voice",
         default=DEFAULT_TTS_VOICE,
-        choices=(
-            "lessac",
-            "alan",
-            "jarvis-prime",
-            "jarvis-classic",
-            "jarvis-deep",
-            "bm_lewis",
-            "bm_george",
-            "bm_fable",
-        ),
+        choices=tuple(TTS_VOICES),
         help=(
             "TTS voice when --voice is on. Piper: lessac/alan. Kokoro butler blends: "
             "jarvis-deep (heaviest), jarvis-prime, jarvis-classic. Stock Kokoro British: "

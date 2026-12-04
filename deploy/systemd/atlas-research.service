@@ -1,6 +1,7 @@
 # atlas-research.service: Research sandbox, no network, talks to atlas-egress over a Unix socket.
 # Source of truth: contracts/services.md (user, credentials, sockets, ports, sandbox baseline). Status: Phase 5.
-# TEMPLATE: the module below does not exist yet (Phase 5); provision-pi.sh installs but does not enable it.
+# TEMPLATE (2026-12-03): atlas.research and an in-process gateway run inside the Mac dev server; there is no
+# atlas.research __main__, no egress-research.sock API and no Pi lock yet. Not enabled.
 #
 # Relaxations of the services.md section 5 baseline (each is also marked RELAXED where it applies):
 #   PrivateNetwork=yes (services.md section 5): no network at all. The only way out is the Unix socket

@@ -65,3 +65,21 @@ def test_journal_api_returns_parsed_entries() -> None:
             assert only[0]["type"] == "transcript.final"
 
     run(go())
+
+
+def test_journal_api_refuses_a_device_in_privacy_mode() -> None:
+    """Review F1: the server refuses, not only the HUD, while any session of that device is in privacy mode."""
+
+    async def go() -> None:
+        async with Stack() as s:
+            s.server.journal = InteractionJournal(s.dir / "journal")
+            cookie = await s.pair("remote")
+            assert (await s.http("/api/journal", {"Cookie": cookie})).status == 200
+            client = await s.ws(cookie)
+            assert (await client.request("privacy.set", {"on": True}))["ok"]
+            await client.of_type("privacy.mode")
+            assert (await s.http("/api/journal", {"Cookie": cookie})).status == 403
+            other = await s.pair("remote")  # another device isn't affected
+            assert (await s.http("/api/journal", {"Cookie": other})).status == 200
+
+    run(go())
