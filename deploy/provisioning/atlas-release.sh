@@ -47,7 +47,8 @@ CONF=/etc/atlas/services.conf
 ALLOWED_TOP="backend contracts deploy hud wheels" # hud/: the built HUD, static files only (services.md 1.5.0)
 # Card writes (known issue R1): everything between the upload and the finished release happens in RAM. The tarball
 # copy, the extracted tree and the venv builds live under SCRATCH (tmpfs); the release is written to the card once.
-SCRATCH=/run
+# /dev/shm is tmpfs (50% of RAM, 2 GB in VM / 4 GB on Pi) and stays visible under PrivateTmp=yes, unlike /tmp.
+SCRATCH=/dev/shm
 SCRATCH_MARGIN_KB=$((200 * 1024))        # RAM for the extracted tree and the venv builds, besides 2x the tarball
 MAX_TARBALL_BYTES=$((128 * 1024 * 1024)) # a release is 1-60 MB; bounds the copy out of incoming/ (and RAM use)
 LOCK_FILE=/run/lock/atlas-release
@@ -250,12 +251,12 @@ build_venv() {
   local name="$1" lock="$2" wheels="$3" dest="$4" target
   command -v systemd-run >/dev/null || die "systemd-run is required to build as an unprivileged user"
   install -d -m 700 "$dest"
-  # The single quotes are intended (SC2016): $RUNTIME_DIRECTORY, $1 and $2 expand in the unprivileged inner shell.
+  # The single quotes are intended (SC2016): /tmp inside PrivateTmp=yes, $1 and $2 expand in the unprivileged inner shell.
   # shellcheck disable=SC2016
   systemd-run --quiet --pipe --wait --collect \
     -p DynamicUser=yes -p RuntimeDirectory="atlas-build/$name" \
     -p PrivateTmp=yes -p PrivateNetwork=yes -p NoNewPrivileges=yes -p ProtectSystem=strict -p ProtectHome=yes \
-    /bin/sh -c 'set -eu; exec 3>&1 1>&2; v="$RUNTIME_DIRECTORY/venv"; /usr/bin/python3 -I -m venv "$v"
+    /bin/sh -c 'set -eu; exec 3>&1 1>&2; v="$(mktemp -d /tmp/venv.XXXXXX)"; /usr/bin/python3 -I -m venv "$v"
       "$v/bin/python" -I -m pip --isolated install --quiet --no-cache-dir --no-index --find-links "$1" \
         --require-hashes --only-binary=:all: --no-deps -r "$2"
       grep -q "^pip==" "$2" || "$v/bin/python" -I -m pip --isolated uninstall --quiet --yes --no-cache-dir pip
@@ -381,7 +382,7 @@ cmd_install() {
       [ -d "$partial/wheels/$short" ] || die "no wheels for $name (if the active release changed since deploy.sh asked: deploy again)"
       # The unprivileged builder must be able to read its inputs; the release tree itself stays 0700 root.
       INPUTS="$(mktemp -d "$SCRATCH/atlas-release-in.XXXXXX")"
-      cp -R "$partial/wheels/$short" "$INPUTS/wheels"
+      mv "$partial/wheels/$short" "$INPUTS/wheels"
       cp "$lock" "$INPUTS/lock"
       chmod -R a+rX "$INPUTS"
       build_venv "$name" "$INPUTS/lock" "$INPUTS/wheels" "$partial/venv/$name"
