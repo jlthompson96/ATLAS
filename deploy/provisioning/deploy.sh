@@ -91,9 +91,11 @@ if [ "$DRY_RUN" = "1" ]; then
 else
   command -v npm >/dev/null || die "npm is needed to build the HUD"
   git archive --format=tar HEAD frontend/hud | tar -x -C "$work"
-  # A clean environment: Vite builds any VITE_* variable from the shell into the bundle (review nit).
+  # A clean environment: Vite builds any VITE_* variable from the shell into the bundle (review nit). The only two it
+  # gets are the release number and the commit, which Settings shows (frontend/hud/src/lib/release.ts).
+  commit="$(git rev-parse --short=12 HEAD)"
   (cd "$work/frontend/hud" && env -i PATH="$PATH" HOME="$HOME" npm ci --ignore-scripts --prefer-offline --no-audit --no-fund >/dev/null &&
-    env -i PATH="$PATH" HOME="$HOME" npm run -s build >/dev/null) ||
+    env -i PATH="$PATH" HOME="$HOME" VITE_ATLAS_RELEASE="$version" VITE_ATLAS_COMMIT="$commit" npm run -s build >/dev/null) ||
     die "building the HUD failed"
   [ -f "$work/frontend/hud/dist/index.html" ] || die "the HUD build produced no index.html"
   cp -R "$work/frontend/hud/dist" "$stage/hud"
