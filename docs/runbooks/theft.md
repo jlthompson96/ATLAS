@@ -74,7 +74,7 @@ Start from a fresh card ([pi-bringup.md](pi-bringup.md), then [provisioning.md](
 | `approval-signing-key` (`atlas-core`) | 2 | `gen-core-keys.sh`. Put the new public key in `atlas-executor`'s config (Phase 6). Any approval signed with the old key must be refused. |
 | `tls-key` (`atlas-ui`), ATLAS local CA | 2 | `gen-ui-keys.sh` on the new card: a new CA and server key. Install the new `ca.crt` on each device (the old one was removed in step 2). |
 | `device-token-key` (`atlas-ui`) | 2 | New key (`gen-ui-keys.sh` creates it on a fresh card). Every paired device's token becomes invalid; pair each device again (`ui-devices.sh pair remote`). |
-| `stepup-pin-hash` (`atlas-ui`) | 2 | **Choose a new PIN** with `gen-ui-pin.sh` at the console. The old hash is Argon2id, but a short PIN falls to an offline search quickly. |
+| `stepup-pin-hash` (`atlas-ui`) | 2 | **Choose a new PIN** with `sudo ~/atlas-deploy/provisioning/gen-ui-pin.sh` at the console, or over SSH without a screen ([ui-on-pi.md](ui-on-pi.md#changing-the-pin-without-a-screen)). The old hash is Argon2id, but a short PIN falls to an offline search quickly. |
 | Google grants, `google-oauth-client` | 4, 6 | New consent for the read grant (and later the send grant), using the new client secret from step 1 |
 | Discord bot tokens | 4, 6 | The reset tokens from step 1 |
 | `twelvedata-api-key` | 4 | The regenerated key from step 1 |
