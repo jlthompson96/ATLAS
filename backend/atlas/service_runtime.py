@@ -14,11 +14,11 @@ import logging
 import os
 import socket
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any, Final
 
-from atlas.core.control_client import ControlClient, ControlError
+from atlas.core.control_client import CALL_TIMEOUT_S, ControlClient, ControlError
 
 log = logging.getLogger("atlas.service_runtime")
 
@@ -254,14 +254,22 @@ class CoreBridge:
         self,
         core_socket: Path = DEFAULT_CORE_SOCKET,
         *,
-        on_reconnect: Any = None,
+        on_reconnect: Callable[[], Awaitable[None]] | None = None,
+        on_connect: Callable[[], Awaitable[None]] | None = None,
+        on_event: Callable[[str, Json], None] | None = None,
     ) -> None:
         self._path = core_socket
         self._on_reconnect = on_reconnect
+        self._on_connect = on_connect
+        self._on_event = on_event
         self._client: ControlClient | None = None
         self._lock = asyncio.Lock()
         self._stop = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
+
+    @property
+    def connected(self) -> bool:
+        return self._client is not None and not self._client.closed.is_set()
 
     async def start(self) -> None:
         self._stop.clear()
@@ -294,6 +302,7 @@ class CoreBridge:
                 await asyncio.wait_for(self._client.closed.wait(), timeout=5.0)
 
     async def _ensure_connected(self, *, initial: bool = False) -> bool:
+        connected_now = False
         reconnected = False
         async with self._lock:
             if self._client is not None and not self._client.closed.is_set():
@@ -301,20 +310,26 @@ class CoreBridge:
             if self._client is not None:
                 await self._client.close()
                 self._client = None
-            client = ControlClient(self._path, lambda _ev, _pl: None)
+            client = ControlClient(self._path, self._on_event or (lambda _ev, _pl: None))
             try:
                 await client.connect()
             except OSError as exc:
                 log.debug("core.sock connect failed (%s)", type(exc).__name__)
                 return False
             self._client = client
+            connected_now = True
             reconnected = not initial
+        if connected_now and self._on_connect is not None:
+            with contextlib.suppress(Exception):
+                await self._on_connect()
         if reconnected and self._on_reconnect is not None:
             with contextlib.suppress(Exception):
                 await self._on_reconnect()
         return True
 
-    async def call(self, op: str, *, raise_on_error: bool = False, **fields: Any) -> Json | None:
+    async def call(
+        self, op: str, *, raise_on_error: bool = False, timeout_s: float = CALL_TIMEOUT_S, **fields: Any
+    ) -> Json | None:
         if not await self._ensure_connected():
             if raise_on_error:
                 raise ControlError("core.sock unavailable")
@@ -325,7 +340,7 @@ class CoreBridge:
                 raise ControlError("core.sock unavailable")
             return None
         try:
-            reply = await client.call(op, **fields)
+            reply = await client.call(op, timeout_s=timeout_s, **fields)
         except ControlError as exc:
             log.warning("core.sock %s failed (%s)", op, exc)
             if raise_on_error:

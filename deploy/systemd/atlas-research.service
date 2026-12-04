@@ -1,7 +1,6 @@
-# atlas-research.service: Research sandbox, no network, talks to atlas-egress over a Unix socket.
+# atlas-research.service: Research sandbox, no network, talks to atlas-egress and atlas-core over Unix sockets.
 # Source of truth: contracts/services.md (user, credentials, sockets, ports, sandbox baseline). Status: Phase 5.
-# TEMPLATE (2026-12-03): atlas.research and an in-process gateway run inside the Mac dev server; there is no
-# atlas.research __main__, no egress-research.sock API and no Pi lock yet. Not enabled.
+# Remains enable=no in services.conf until atlas-egress-research.socket and SearXNG (atlas-search) are enabled on the Pi.
 #
 # Relaxations of the services.md section 5 baseline (each is also marked RELAXED where it applies):
 #   PrivateNetwork=yes (services.md section 5): no network at all. The only way out is the Unix socket
@@ -18,6 +17,8 @@ After=time-sync.target
 # Audit is mandatory: no audit socket, no service (fail closed).
 Requires=atlas-audit.socket
 After=atlas-audit.socket
+Wants=atlas-core.service atlas-egress-research.socket
+After=atlas-core.socket atlas-egress-research.socket
 
 [Service]
 Type=simple

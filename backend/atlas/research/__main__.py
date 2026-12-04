@@ -1,7 +1,7 @@
 """``python -m atlas.research``: Pi research sandbox entrypoint (``PrivateNetwork=yes``).
 
-Connects to ``/run/atlas/core.sock`` and ``/run/atlas/egress-research.sock``. Task dispatch from ``atlas-core``
-to ``atlas-research`` awaits acceptance of ``contracts/proposals/2026-12-04-research-task-dispatch.md``.
+Connects to ``/run/atlas/core.sock`` and ``/run/atlas/egress-research.sock``
+(``contracts/services.md`` 1.9.0).
 """
 
 from __future__ import annotations
@@ -17,7 +17,9 @@ from pathlib import Path
 from typing import Final
 
 from atlas.research.gateway_client import DEFAULT_RESEARCH_SOCKET, RemoteResearchGateway
-from atlas.service_runtime import DEFAULT_CORE_SOCKET, CoreBridge, ServiceError
+from atlas.research.schedule_store import ScheduleStore
+from atlas.research.service import ResearchService
+from atlas.service_runtime import DEFAULT_CORE_SOCKET, ServiceError
 
 log = logging.getLogger("atlas.research")
 
@@ -31,14 +33,21 @@ async def _run(args: argparse.Namespace) -> int:
         with contextlib.suppress(NotImplementedError):
             loop.add_signal_handler(sig, stop.set)
 
-    bridge = CoreBridge(Path(args.core_socket))
-    await bridge.start()
-    _gateway = RemoteResearchGateway(Path(args.egress_socket))
-    log.info("atlas-research sandbox ready (egress=%s)", args.egress_socket)
+    state_dir = Path(args.state_dir)
+    schedules = ScheduleStore(state_dir / "research-schedules.sqlite3")
+    gateway = RemoteResearchGateway(Path(args.egress_socket))
+    service = ResearchService(
+        gateway,
+        schedules,
+        core_socket=Path(args.core_socket),
+    )
+    await service.start()
+    log.info("atlas-research sandbox ready (egress=%s, state=%s)", args.egress_socket, state_dir)
     try:
         await stop.wait()
     finally:
-        await bridge.stop()
+        await service.stop()
+        schedules.close()
     return 0
 
 

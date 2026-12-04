@@ -66,7 +66,7 @@ def build_runtime(
         events,
         gateway=research_gateway,
         store=research_store,
-        core_audit=audit if research_gateway is not None else None,
+        core_audit=audit,
         clock_ms=clock_ms,
         llm=backend if research_gateway is not None else None,
     )

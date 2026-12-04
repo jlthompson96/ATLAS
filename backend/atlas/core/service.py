@@ -65,6 +65,7 @@ from atlas.llm.interface import (
 from atlas.memory.retention import run_retention
 from atlas.policy.engine import Allowlists
 from atlas.policy.payloads import normalize_address
+from atlas.power.interface import PowerController
 
 log = logging.getLogger("atlas.core")
 
@@ -217,6 +218,7 @@ def core_runtime(
     allowlists: Allowlists | None = None,
     channel_labels: Mapping[str, str] | None = None,
 ) -> CoreRuntime:
+    state_dir.mkdir(parents=True, exist_ok=True)
     return build_runtime(
         backend,
         audit=audit,
@@ -241,12 +243,14 @@ def build_control(
     state_dir: Path,
     clock_ms: Callable[[], int] = now_ms,
     runtime: CoreRuntime | None = None,
+    power: PowerController | None = None,
+    power_available: bool = False,
 ) -> ControlServer:
     if runtime is None:
         runtime = core_runtime(backend, hub, audit, state_dir, clock_ms)
     devices, stepups = DeviceDirectory(), StepUpRegistry(clock_ms)
     approvals = ApprovalService(runtime.pending, devices, stepups, signer, audit, hub, clock_ms)
-    return ControlServer(
+    control = ControlServer(
         hub=hub,
         orchestrator=runtime.orchestrator,
         store=runtime.store,
@@ -258,7 +262,15 @@ def build_control(
         peers=peers,
         clock_ms=clock_ms,
         text_hooks=hooks,
+        research=runtime.research,
+        remote_research=True,
+        llm=backend,
+        power=power,
+        power_available=power_available,
+        state_dir=state_dir,
     )
+    approvals.set_schedule_applier(control.queue_schedule_sync)
+    return control
 
 
 def credentials_dir() -> Path:
@@ -325,6 +337,8 @@ async def run(args: argparse.Namespace) -> int:
         peers=KernelPeers(),
         executor_socket=Path(args.executor_socket),
         state_dir=Path(args.state_dir),
+        power=link.controller if link is not None else None,
+        power_available=(args.backend == "lmstudio"),
     )
     if args.backend != "lmstudio":
         await hub.emit("state.changed", dict(UNLINKED_STATE))
