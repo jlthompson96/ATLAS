@@ -12,6 +12,7 @@
   } from '../state/settings.svelte';
   import { RELEASE_LABEL } from '../release';
   import ActivityJournal from './ActivityJournal.svelte';
+  import DevicesDialog from './DevicesDialog.svelte';
   import LayoutEditor from './LayoutEditor.svelte';
   import Modal from './Modal.svelte';
 
@@ -19,6 +20,7 @@
   const { store, settings } = useHud();
 
   let editing = $state(false);
+  let devicesOpen = $state(false);
   let tab = $state<'display' | 'activity'>('display');
   let voiceNote = $state<string | null>(null);
   const active = $derived(resolveProfile(settings.profile, store.device?.role, settings.viewportWidth));
@@ -37,6 +39,8 @@
 
 {#if editing}
   <LayoutEditor profile={active} onclose={() => (editing = false)} />
+{:else if devicesOpen}
+  <DevicesDialog onclose={() => (devicesOpen = false)} />
 {:else}
   <Modal id="settings" title="Settings" {onclose} {xwide}>
     <div class="tabs" role="tablist" aria-label="Settings sections">
@@ -110,6 +114,9 @@
 
       <div class="actions">
         <button class="btn" type="button" onclick={() => (editing = true)}>Edit layout ({active})…</button>
+        {#if store.canManageDevices}
+          <button class="btn" type="button" onclick={() => (devicesOpen = true)}>Devices…</button>
+        {/if}
         <button class="btn" type="button" onclick={() => store.requestSync()}>Resync</button>
       </div>
 

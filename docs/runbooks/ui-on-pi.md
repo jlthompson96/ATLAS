@@ -25,7 +25,7 @@ Scope: put `atlas-core` and `atlas-ui` on the Pi so that a browser on the home L
 | 5 | **Owner** | **At the Pi's keyboard and screen**, not tmux or SSH: `sudo ~/atlas-deploy/provisioning/gen-ui-pin.sh`. Choose the approval PIN (4–12 digits; 6 or more is better) and type it twice. It isn't shown, and Claude never sees it or its hash. |
 | 6 | Claude | `provision-pi.sh` once more: `atlas-ui` is enabled. `sudo systemctl start atlas-core.service atlas-ui.service`, then `sudo ~/atlas-deploy/provisioning/pi-verify.sh`: expect `[security] atlas-core`, `[security] atlas-ui`, `[ui] :443 only on 127.0.0.1 and <address>`, `[ui] certificate valid…`, `[ui] no private key in /etc/atlas`. Overlay back on (byte-for-byte), reboot, and check that both services come back by themselves. |
 | 7 | **Owner** | Trust the CA on each device (below), then pair it (step 8). |
-| 8 | **Owner** | Pair a browser: over your own SSH session or at the console, `sudo ~/atlas-deploy/provisioning/ui-devices.sh pair remote` prints a one-time code (10 minutes, single use). Open `https://<Pi address>/` on the device and type the code. It refuses to run inside tmux or screen, which Claude can read: the code is what lets a browser in. |
+| 8 | **Owner** | Pair a browser: over your own SSH session or at the console, `sudo ~/atlas-deploy/provisioning/ui-devices.sh pair remote` prints a one-time code (10 minutes, single use). Open `https://<Pi address>/` on the device and type the code. It refuses to run inside tmux or screen, which Claude can read: the code is what lets a browser in. After the first device, you can pair the rest from the HUD instead (below). |
 
 ### Trusting the CA on a device
 
@@ -40,13 +40,17 @@ The CA can't vouch for anything else: its name constraints allow only the Pi's a
 
 ## Devices
 
+**From the HUD (events.v1 1.10.0).** On a paired remote device: **Settings → Devices…**. It lists every paired device (name, role, when it was paired, online now) with **Revoke**, and **Pair a new device**: pick Remote or Kiosk, optionally name it, enter your PIN, and the HUD shows a one-time code for 10 minutes. Open `https://<Pi address>/` on the new device and type it; the dialog then says "Paired ✓". Closing the dialog, or privacy mode turning on, cancels the code. Revoking needs the PIN, takes effect at once and also cancels any code that device made. A device can't revoke itself. The kiosk can't do any of this.
+
+**From the Pi**, for the first device or if every remote device is lost:
+
 ```sh
 sudo ~/atlas-deploy/provisioning/ui-devices.sh list
 sudo ~/atlas-deploy/provisioning/ui-devices.sh revoke dev-0123abcd4567    # a lost phone, a browser you no longer use
 sudo ~/atlas-deploy/provisioning/ui-devices.sh pair kiosk                 # later: the Pi's own screen (view-only)
 ```
 
-Revoking takes effect within seconds; the device must pair again with a new code.
+Revoking takes effect within seconds (at once from the HUD); the device must pair again with a new code. `revoke` also cancels any waiting code that device made.
 
 ## Changing the PIN, renewing the certificate, rotating keys
 

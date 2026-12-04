@@ -21,7 +21,7 @@ cd ../../backend && .venv/bin/pip install --require-hashes -r requirements-dev.l
 4. Options: `--port N`, `--kiosk-code` (also prints a code for a **kiosk** device: view-only, no approvals, no PIN; pair a second browser or a private window with it to see AP-4 in the UI), `--dir`, `--static-dir`.
 5. `Ctrl-C` stops everything. Restarting keeps your paired browsers (`backend/.atlas-dev/state/devices.json`) but needs a new pairing code only for new browsers.
 
-Pair more devices or revoke them while it runs:
+Pair more devices or revoke them while it runs. From the HUD: **Settings → Devices…** (PIN `0000`). The mock server (`python -m atlas.ui_server.mock`) has a canned device list, and a code it shows is "used" by a fake new device after 8 seconds, so the dialog's Paired ✓ step can be seen without a second browser. Or from the terminal:
 
 ```sh
 cd backend

@@ -48,6 +48,7 @@ from atlas.integrations.google.link import GoogleClient
 from atlas.integrations.market.portfolio.link import MarketClient
 from atlas.ui_server.config import UiConfig
 from atlas.ui_server.devices import (
+    MAX_DEVICES,
     Device,
     DeviceRegistry,
     PairingStore,
@@ -84,6 +85,8 @@ WEB_DIR: Final = Path(__file__).resolve().parent / "web"
 PUBLIC_FILES: Final = {"/pair": "pair.html", "/pair.js": "pair.js", "/pair.css": "pair.css"}
 MAX_WS_BYTES: Final = 256 * 1024
 TICK_S: Final = 5.0
+PAIR_CREATES: Final = 3  # per device per 10 minutes (events.v1 1.10.0 PairingCreate)
+PAIR_CREATE_WINDOW_S: Final = 600.0
 SESSION_QUEUE: Final = 1000
 SERVER_VERSION: Final = "atlas-ui-0.1"
 JOURNAL_MAX_LIMIT: Final = 200
@@ -141,6 +144,7 @@ class UiServer:
 
     def __post_init__(self) -> None:
         self._slots: dict[int, _SessionSlot] = {}
+        self._pair_creates: dict[str, list[float]] = {}  # device id -> monotonic times of its pairing.create
         self._core: ControlClient | None = None
         self._core_task: asyncio.Task[None] | None = None
         self._core_online = False
@@ -321,19 +325,26 @@ class UiServer:
         key = str(peer[0]) if peer else "?"
         if self.pair_limiter.locked(key) or self.pair_global.locked("*"):
             return _text(HTTPStatus.TOO_MANY_REQUESTS, "Too many attempts")
-        role = self.pairing.redeem(code)
-        if role is None:
+        used = self.pairing.redeem_entry(code)
+        if used is not None and used.by is not None and not self.registry.is_live(used.by):
+            # Made in the HUD by a device revoked since (a race with the CLI's revoke, or the seconds before its
+            # connection closed): a revoked device's codes never let anyone in (review F1). Same answer as a bad code.
+            log.warning("refused a pairing code made by revoked %s", used.by)
+            return _text(HTTPStatus.UNAUTHORIZED, "Wrong or expired code")
+        if used is None:
             self.pair_limiter.failure(key)
             self.pair_global.failure("*")
             log.warning("pairing failed from %s", key)
             return _text(HTTPStatus.UNAUTHORIZED, "Wrong or expired code")
         try:
-            device, token = self.registry.add(role)
+            device, token = self.registry.add(used.role, used.name)
         except OverflowError:
             return _text(HTTPStatus.CONFLICT, "Too many paired devices")
         self.pair_limiter.success(key)
-        log.info("paired %s as %s", device.device_id, role)
-        body = json.dumps({"ok": True, "role": role}).encode()
+        log.info("paired %s as %s (code %s)", device.device_id, used.role, used.code_id or "from the CLI")
+        if used.by is not None and used.code_id is not None:
+            self._spawn(self._tell_redeemed(used.by, used.code_id, device))
+        body = json.dumps({"ok": True, "role": used.role}).encode()
         return _response(HTTPStatus.OK, body, "application/json", {"Set-Cookie": set_cookie_header(token)})
 
     def _static(self, path: str) -> Response:
@@ -462,6 +473,9 @@ class UiServer:
 
     # --- voice: frames that go around the shared model (they are per turn, not state) ---------------
 
+    def device_is_live(self, device_id: str) -> bool:
+        return self.registry.is_live(device_id)
+
     def device_can_talk(self, device_id: str) -> bool:
         return self.registry.can_talk(device_id)
 
@@ -494,6 +508,80 @@ class UiServer:
         if self.cfg.google_socket is None:
             return "NOT_AVAILABLE", "Google isn't connected to this ATLAS", {}
         return await GoogleClient(self.cfg.google_socket).call(op, **fields)
+
+    # --- devices from the HUD (events.v1 1.10.0) ----------------------------------------------------
+
+    def pairing_create(self, role: str, name: str, by: str) -> tuple[str | None, str | None, Json | None]:
+        if not self.registry.is_live(by):
+            return "FORBIDDEN_DEVICE", "This device was revoked", None
+        now = asyncio.get_running_loop().time()
+        recent = [t for t in self._pair_creates.get(by, []) if now - t < PAIR_CREATE_WINDOW_S]
+        if len(recent) >= PAIR_CREATES:
+            return "RATE_LIMITED", "Too many pairing codes; try again in a few minutes", None
+        paired = sum(1 for _, revoked in self.registry.list() if not revoked)
+        if paired + self.pairing.waiting() >= MAX_DEVICES:  # every waiting code may become a device (review F3)
+            return "DEVICE_LIMIT", f"{MAX_DEVICES} devices are paired; revoke one first", None
+        try:
+            ticket = self.pairing.issue("kiosk" if role == "kiosk" else "remote", by=by, name=name)
+        except OverflowError:
+            return "RATE_LIMITED", "Too many codes are waiting; cancel one or let them expire", None
+        self._pair_creates[by] = [*recent, now]
+        log.info("%s made pairing code %s for a %s device", by, ticket.code_id, ticket.role)  # never the code
+        out: Json = {
+            "code_id": ticket.code_id,
+            "pairing_code": ticket.code,
+            "role": ticket.role,
+            "expires_at": ticket.expires_at,
+        }
+        if ticket.name:
+            out["device_name"] = ticket.name
+        return None, None, out
+
+    def pairing_cancel(self, code_id: str, by: str) -> bool:
+        ok = self.pairing.cancel(code_id, by)
+        if ok:
+            log.info("%s cancelled pairing code %s", by, code_id)
+        return ok
+
+    def _device_entry(self, device: Device, asker: str | None) -> Json:
+        online = any(slot.session.device.device_id == device.device_id for slot in self._slots.values())
+        entry: Json = {
+            "device_id": device.device_id,
+            "role": device.role,
+            "paired_at": device.created_at,
+            "online": online,
+            "this_device": device.device_id == asker,
+        }
+        if device.label:
+            entry["device_name"] = device.label[:40]
+        return entry
+
+    def device_list(self, asker: str) -> list[Json]:
+        live = [device for device, revoked in self.registry.list() if not revoked]
+        return [self._device_entry(d, asker) for d in sorted(live, key=lambda d: d.created_at)]
+
+    async def device_revoke(self, device_id: str) -> bool:
+        if not self.registry.revoke(device_id):
+            return False
+        cancelled = self.pairing.cancel_by(device_id)  # a revoked device's codes must not outlive it
+        log.info("revoked %s from the HUD (%d waiting code(s) cancelled)", device_id, cancelled)
+        # All at once: a client that stalls one close handshake must not keep its other connections open (review F1).
+        closing = [
+            slot.ws.close(1008, "revoked")
+            for slot in self._slots.values()
+            if slot.session.device.device_id == device_id
+        ]
+        await asyncio.gather(*closing, return_exceptions=True)
+        return True
+
+    async def _tell_redeemed(self, by: str, code_id: str, device: Device) -> None:
+        payload = {"code_id": code_id, "device": self._device_entry(device, by)}
+        await self._deliver_to_device(by, "pairing.redeemed", payload)
+
+    def _spawn(self, coro: Any) -> None:
+        task: asyncio.Future[None] = asyncio.ensure_future(coro)
+        self._closers.add(task)
+        task.add_done_callback(self._closers.discard)
 
     async def _deliver_to_device(self, device_id: str, type_: str, payload: Json) -> None:
         for slot in list(self._slots.values()):

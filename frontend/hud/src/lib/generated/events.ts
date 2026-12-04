@@ -2,15 +2,15 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.9.0" as const;
+export const SCHEMA_REVISION = "1.10.0" as const;
 
-export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state"] as const;
+export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","pairing.code","pairing.redeemed","devices.listed"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
-export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","markets.refresh"] as const;
+export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke"] as const;
 export type ClientType = (typeof CLIENT_TYPES)[number];
 
 /** Fields that must never be logged (x-atlas-sensitive). */
-export const SENSITIVE_KEYS: readonly string[] = ["csv","passphrase","pcm","pin","redirect_url","step_up_token","text","token"];
+export const SENSITIVE_KEYS: readonly string[] = ["csv","device_name","pairing_code","passphrase","pcm","pin","redirect_url","step_up_token","text","token"];
 
 export const STATE_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
   "idle": [
@@ -684,6 +684,62 @@ export type StepupVerify = {
   pin: string;
 };
 
+export const DeviceRoleValues = ["kiosk","remote"] as const;
+export type DeviceRole = (typeof DeviceRoleValues)[number];
+
+/** Since 1.10.0. A name the owner gave a device when making its pairing code (e.g. 'iPad'). Free text: never logged; the HUD renders it as plain text only. */
+export type DeviceName = string;
+
+/** Since 1.10.0 (proposal 2026-12-04-hud-pair-and-devices). A one-time pairing code made by pairing.create, to the asking device only; never in sync.snapshot, withheld in privacy mode. Type it into /pair on the new device. Single use; atlas-ui stores only its hash. */
+export type PairingCode = {
+  code_id: Id;
+  pairing_code: string;
+  role: DeviceRole;
+  device_name?: DeviceName;
+  /** 10 minutes after it was made. */
+  expires_at: EpochMs;
+};
+
+export type DeviceEntry = {
+  device_id: Id;
+  role: DeviceRole;
+  device_name?: DeviceName;
+  paired_at: EpochMs;
+  /** Has an open /ws/events connection now. */
+  online: boolean;
+  /** The device this message is sent to. */
+  this_device: boolean;
+};
+
+/** Since 1.10.0. A code this device made was just used: device is the newly paired one. To every connection of the device that made the code; withheld in privacy mode. */
+export type PairingRedeemed = {
+  code_id: Id;
+  device: DeviceEntry;
+};
+
+/** Since 1.10.0. Every paired (not revoked) device. Answers device.list and follows an ok device.revoke; to the asking device only; never in sync.snapshot; withheld in privacy mode. */
+export type DevicesListed = {
+  devices: DeviceEntry[];
+};
+
+/** Since 1.10.0. Make a one-time pairing code for a new device. Only from a device with can_approve (FORBIDDEN_DEVICE), not in privacy mode (PRIVACY_MODE), with a step-up token (STEP_UP_REQUIRED). At most 3 in 10 minutes per device, or 8 unused codes waiting (RATE_LIMITED); 32 devices already paired: DEVICE_LIMIT. On ok a pairing.code follows, to this device only. */
+export type PairingCreate = {
+  role: DeviceRole;
+  device_name?: DeviceName;
+  step_up_token: string;
+};
+
+/** Since 1.10.0. Stop a code this device made from working. Only from a device with can_approve; allowed in privacy mode; no step-up. A code that was used, expired, cancelled, or made by another device: EXPIRED. */
+export type PairingCancel = {
+  code_id: Id;
+};
+
+/** Since 1.10.0. Unpair a device; its connections close at once. Only from a device with can_approve, with a step-up token (STEP_UP_REQUIRED); allowed in privacy mode. Not the sending device itself (FORBIDDEN_DEVICE). Not paired: UNKNOWN_DEVICE. On ok a devices.listed follows, to this device only. */
+export type DeviceRevoke = {
+  device_id: Id;
+  step_up_token: string;
+};
+
 /** Payload type of each server -> client event. */
 export interface ServerPayloads {
   "state.changed": StateChanged;
@@ -705,6 +761,9 @@ export interface ServerPayloads {
   "tts.audio": TtsAudio;
   "portfolio.preview": PortfolioPreview;
   "google.reauth.state": GoogleReauthState;
+  "pairing.code": PairingCode;
+  "pairing.redeemed": PairingRedeemed;
+  "devices.listed": DevicesListed;
 }
 
 /** Payload type of each client -> server message. */
@@ -728,4 +787,8 @@ export interface ClientPayloads {
   "portfolio.alert_rule": PortfolioAlertRule;
   "google.reauth": GoogleReauth;
   "markets.refresh": Empty;
+  "pairing.create": PairingCreate;
+  "pairing.cancel": PairingCancel;
+  "device.list": Empty;
+  "device.revoke": DeviceRevoke;
 }

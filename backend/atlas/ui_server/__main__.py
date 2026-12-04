@@ -25,7 +25,7 @@ from pathlib import Path
 
 from atlas.ui_server.app import build_server
 from atlas.ui_server.config import ConfigError, credentials_dir, load_config
-from atlas.ui_server.devices import PairingStore
+from atlas.ui_server.devices import PairingStore, printable
 
 DEFAULT_STATE = Path("/var/lib/atlas/ui")  # the unit's StateDirectory=atlas/ui
 
@@ -109,7 +109,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.cmd == "devices":
         for device, revoked in registry.list():
             talk = "voice on" if device.can_talk else "voice off"
-            print(f"{device.device_id}  {device.role:6}  {'REVOKED' if revoked else 'active':7}  {talk}")
+            name = f"  {printable(device.label)}" if device.label else ""  # never raw escapes into a terminal
+            print(f"{device.device_id}  {device.role:6}  {'REVOKED' if revoked else 'active':7}  {talk}{name}")
         return 0
     if args.cmd == "voice":
         if registry.set_voice(args.device_id, args.setting == "on"):
@@ -118,7 +119,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("no such active device", file=sys.stderr)
         return 1
     if registry.revoke(args.device_id):
-        print(f"revoked {args.device_id}")
+        cancelled = PairingStore(_state_dir(args)).cancel_by(args.device_id)  # its codes must not outlive it
+        print(f"revoked {args.device_id}" + (f" ({cancelled} waiting pairing code(s) cancelled)" if cancelled else ""))
         return 0
     print("no such active device", file=sys.stderr)
     return 1

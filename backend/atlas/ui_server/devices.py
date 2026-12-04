@@ -1,7 +1,9 @@
 """Device pairing and device tokens (PLAN.md section 4.5, threat T7; contracts/services.md section 4).
 
-* A **pairing code** is created out of band (``python -m atlas.ui_server pair``: shown on the kiosk or CLI),
-  is single use, expires in minutes, and is stored only as a SHA-256 hash.
+* A **pairing code** is created out of band (``python -m atlas.ui_server pair``: shown on the kiosk or CLI), or
+  in the HUD by a paired remote device after a PIN step-up (events.v1 1.10.0, ``pairing.create``). It is single
+  use, expires in minutes, and is stored only as a SHA-256 hash, with an id, the new device's name and the id of
+  the device that made it (none for the CLI).
 * Redeeming it registers a **device** (``kiosk`` or ``remote``) and issues a **device token**:
   ``<device_id>.<mac>`` where ``mac = HMAC-SHA256(device-token-key, "atlas-device-v1|" id "|" nonce)``. The nonce
   lives in the registry, so a token is revoked by revoking (or re-pairing) the device, and a stolen key alone
@@ -217,12 +219,39 @@ def set_cookie_header(token: str) -> str:
     return f"{COOKIE_NAME}={token}; Path=/; Max-Age={COOKIE_MAX_AGE_S}; Secure; HttpOnly; SameSite=Strict"
 
 
+def printable(text: str) -> str:
+    """Without control or format characters, trimmed: a device name ends up in the admin's terminal (``devices``),
+    where escape sequences would be interpreted (review F2)."""
+    return "".join(c for c in text if c.isprintable()).strip()
+
+
 def _normalize_code(code: str) -> str:
     return "".join(c for c in code.upper() if c.isalnum())
 
 
 def _code_hash(code: str) -> str:
     return hashlib.sha256(b"atlas-pairing-v1|" + _normalize_code(code).encode()).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class PairingTicket:
+    """A code just made: the only time the plain code exists outside the person's head."""
+
+    code_id: str
+    code: str
+    role: Role
+    name: str
+    expires_at: int
+
+
+@dataclass(frozen=True, slots=True)
+class Redeemed:
+    """What a used code was for. ``by`` is the device that made it in the HUD (None: the CLI)."""
+
+    role: Role
+    name: str
+    code_id: str | None
+    by: str | None
 
 
 class PairingStore:
@@ -237,18 +266,54 @@ class PairingStore:
 
     def create(self, role: Role, ttl_s: int = CODE_TTL_S) -> str:
         """A fresh code like ``ABCD-2345``. Only its hash is stored."""
+        return self.issue(role, ttl_s=ttl_s).code
+
+    def issue(self, role: Role, *, by: str | None = None, name: str = "", ttl_s: int = CODE_TTL_S) -> PairingTicket:
+        """A fresh code with its id. ``by``: the HUD device asking (told when the code is used); ``name``: what the
+        new device will be called. Raises ``OverflowError`` with ``MAX_PENDING_CODES`` codes already waiting."""
         if role not in ROLES:
             raise ValueError("unknown role")
         live = self._live()
         if len(live) >= MAX_PENDING_CODES:
             raise OverflowError("too many unredeemed pairing codes")
         raw = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
-        entry = {"hash": _code_hash(raw), "role": role, "expires_at": self._wall() + ttl_s * 1000}
+        code_id, expires_at, name = "pc-" + secrets.token_hex(8), self._wall() + ttl_s * 1000, printable(name)[:40]
+        entry: dict[str, Any] = {"hash": _code_hash(raw), "role": role, "expires_at": expires_at, "id": code_id}
+        if by is not None:
+            entry["by"] = by
+        if name:
+            entry["name"] = name
         self._codes.write({"codes": [*live, entry]})
-        return f"{raw[:4]}-{raw[4:]}"
+        return PairingTicket(code_id, f"{raw[:4]}-{raw[4:]}", role, name, expires_at)
+
+    def waiting(self) -> int:
+        """Codes not yet used or expired."""
+        return len(self._live())
+
+    def cancel(self, code_id: str, by: str) -> bool:
+        """Stop a waiting code from working. Only the device that made it may (False otherwise, or if it's gone)."""
+        live = self._live()
+        keep = [c for c in live if not (c.get("id") == code_id and c.get("by") == by)]
+        if len(keep) == len(live):
+            return False
+        self._codes.write({"codes": keep})
+        return True
+
+    def cancel_by(self, by: str) -> int:
+        """Cancel every waiting code a device made (it was revoked: its codes must not outlive it)."""
+        live = self._live()
+        keep = [c for c in live if c.get("by") != by]
+        if len(keep) != len(live):
+            self._codes.write({"codes": keep})
+        return len(live) - len(keep)
 
     def redeem(self, code: str) -> Role | None:
         """Consume a code. Returns its role, or ``None`` if unknown or expired. Single use."""
+        used = self.redeem_entry(code)
+        return None if used is None else used.role
+
+    def redeem_entry(self, code: str) -> Redeemed | None:
+        """Consume a code. What it was for, or ``None`` if unknown or expired. Single use."""
         if not 1 <= len(code) <= 32:
             return None
         wanted = _code_hash(code)
@@ -261,4 +326,10 @@ class PairingStore:
             return None
         self._codes.write({"codes": [c for c in live if c is not match]})
         role: Role = match["role"]
-        return role
+        by, code_id = match.get("by"), match.get("id")
+        return Redeemed(
+            role,
+            str(match.get("name", "")),
+            code_id if isinstance(code_id, str) else None,
+            by if isinstance(by, str) else None,
+        )
