@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from pathlib import Path
@@ -143,32 +144,38 @@ def test_panels_load_location_precedence_and_validation(tmp_path: Path) -> None:
         _load_location(cfg, state)
 
 
-@pytest.mark.asyncio
-async def test_research_egress_server_dispatch(tmp_path: Path) -> None:
+def test_research_egress_server_dispatch(tmp_path: Path) -> None:
     from atlas.audit.peercred import KernelPeerCredentials, PasswdDirectory
 
-    audit = RecordingAuditSink("atlas-egress")
-    gateway = LocalResearchGateway(audit)
-    srv = ResearchEgressServer(gateway, KernelPeerCredentials(), PasswdDirectory())
+    async def exercise() -> None:
+        audit = RecordingAuditSink("atlas-egress")
+        gateway = LocalResearchGateway(audit)
+        srv = ResearchEgressServer(gateway, KernelPeerCredentials(), PasswdDirectory())
 
-    assert json.loads(await srv.dispatch(b'{"op":"ping"}')) == {"ok": True}
-    issued = json.loads(await srv.dispatch(b'{"op":"issue","task_id":"task-1","unattended":false}'))
-    assert issued["ok"] is True
-    token = issued["token"]
+        assert json.loads(await srv.dispatch(b'{"op":"ping"}')) == {"ok": True}
+        issued = json.loads(await srv.dispatch(b'{"op":"issue","task_id":"task-1","unattended":false}'))
+        assert issued["ok"] is True
+        token = issued["token"]
 
-    searched = json.loads(
-        await srv.dispatch(json.dumps({"op": "search", "task_id": "task-1", "query": "solar", "token": token}).encode())
-    )
-    assert searched["ok"] is True
-    assert searched["hits"]
+        searched = json.loads(
+            await srv.dispatch(
+                json.dumps({"op": "search", "task_id": "task-1", "query": "solar", "token": token}).encode()
+            )
+        )
+        assert searched["ok"] is True
+        assert searched["hits"]
 
-    revoked = json.loads(await srv.dispatch(json.dumps({"op": "revoke", "token": token}).encode()))
-    assert revoked == {"ok": True}
+        revoked = json.loads(await srv.dispatch(json.dumps({"op": "revoke", "token": token}).encode()))
+        assert revoked == {"ok": True}
 
-    after = json.loads(
-        await srv.dispatch(json.dumps({"op": "search", "task_id": "task-1", "query": "solar", "token": token}).encode())
-    )
-    assert after["ok"] is False and after["code"] == "KILLED"
+        after = json.loads(
+            await srv.dispatch(
+                json.dumps({"op": "search", "task_id": "task-1", "query": "solar", "token": token}).encode()
+            )
+        )
+        assert after["ok"] is False and after["code"] == "KILLED"
+
+    asyncio.run(exercise())
 
 
 def test_requirements_market_lock_matches_release_validator_and_pins() -> None:
