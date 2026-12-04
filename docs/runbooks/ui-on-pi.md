@@ -2,7 +2,7 @@
 
 Scope: put `atlas-core` and `atlas-ui` on the Pi so that a browser on the home LAN shows the real HUD at `https://<Pi LAN address>/`. No display is needed; the kiosk on the Pi's own screen comes later. Sources: PLAN Phase 2, contracts/services.md 1.5.0 (sections 2, 4 and 6), [proposal 2026-11-23-release-hud](../../contracts/proposals/2026-11-23-release-hud.md).
 
-**What you get until the desktop is linked:** when `atlas-core` starts with `--backend none`, the orb shows `LINK DOWN` ("No desktop linked"). Time, date and help are answered on the Pi; every other request gets "No desktop is linked to ATLAS yet…". To link the desktop (`atlas-hostd` + WireGuard): [core-link.md](core-link.md). On a headless Pi without an attached display/keyboard, the HUD step-up PIN can also be hashed and stored via `python -m atlas.ui_server.pin` piped into `sudo /usr/local/sbin/store-credential.sh atlas-ui ui-stepup-pin` (and rotated later at the local console with `gen-ui-pin.sh --change`).
+**What you get until the desktop is linked:** when `atlas-core` starts with `--backend none`, the orb shows `LINK DOWN` ("No desktop linked"). Time, date and help are answered on the Pi; every other request gets "No desktop is linked to ATLAS yet…". To link the desktop (`atlas-hostd` + WireGuard): [core-link.md](core-link.md). On a Pi with no keyboard and screen, set or change the approval PIN over your own SSH session instead: [Changing the PIN without a screen](#changing-the-pin-without-a-screen).
 
 **Tested on the Pi (2026-12-04):** `atlas-ui` and `atlas-core` (linked over `wg0` to `atlas-hostd` on the Windows desktop) plus Stage 2 `atlas-executor` and `atlas-panels` are installed, `active`, and verified via `pi-verify.sh` (`all checks passed`).
 
@@ -56,10 +56,26 @@ Revoking takes effect within seconds (at once from the HUD); the device must pai
 
 | What | How | Effect |
 |---|---|---|
-| PIN | `sudo gen-ui-pin.sh --change` at the console | `atlas-ui` restarts; paired devices stay paired |
+| PIN | At the Pi's keyboard and screen: `sudo ~/atlas-deploy/provisioning/gen-ui-pin.sh --change` (it refuses SSH, tmux and screen). No screen: [below](#changing-the-pin-without-a-screen) | `atlas-ui` restarts; paired devices stay paired |
 | Certificate (expiry within 30 days, `pi-verify` fails; or the Pi's address changed) | Overlay off, update `PI_LAN_IP` if needed, `sudo gen-ui-keys.sh --renew-tls`, then `provision-pi.sh` if the address changed | A new CA: every device trusts the new `ca.crt` once (and removes the old one). Paired devices stay paired. |
 | Device-token key | Not by script: remove `atlas-ui/device-token-key.cred` deliberately, rerun `gen-ui-keys.sh --renew-tls` | Every device must pair again |
 | Approval-signing key | Remove `atlas-core/approval-signing-key.cred` deliberately, rerun `gen-core-keys.sh` | `atlas-executor`'s public key (when it exists) must be replaced too |
+
+### Changing the PIN without a screen
+
+`gen-ui-pin.sh` only runs at the Pi's own keyboard and screen. Without one, run this in **your own** SSH terminal (not tmux or screen, and not a Claude session). The PIN is read without echo and never shown; only its Argon2id hash is stored. It hashes the new PIN before removing the old one, so if a step fails the current PIN stays.
+
+```sh
+sudo -v
+cd /var/lib/atlas/current/backend
+h="$(/var/lib/atlas/current/venv/atlas-ui/bin/python -m atlas.ui_server.pin)" &&
+  sudo rm /var/lib/atlas/credentials/atlas-ui/stepup-pin-hash.cred &&
+  printf '%s' "$h" | sudo ~/atlas-deploy/provisioning/store-credential.sh atlas-ui stepup-pin-hash &&
+  sudo systemctl restart atlas-ui
+unset h
+```
+
+For a first PIN (no `.cred` yet), leave out the `sudo rm` line. If the `python` line says "Permission denied", put `sudo` in front of it. The credential is `stepup-pin-hash`, the name `atlas-ui.service` loads; `store-credential.sh` refuses any other. Tested on the Pi 2026-12-04.
 
 After a theft ([theft.md](theft.md)): the attacker has the card's credentials, but not the CA key (there is none). Remove the old CA from every device, then renew the certificate and rotate the device-token key on the replacement card.
 
