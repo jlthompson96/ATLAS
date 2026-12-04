@@ -107,11 +107,13 @@ def test_research_peer_ops_and_forbidden_cross_peer_calls() -> None:
     async def go() -> None:
         base = Path(tempfile.mkdtemp(prefix="atlas-p5-perms-", dir="/tmp"))
         try:
+            state_dir = base / "state"
+            state_dir.mkdir()
             sock = base / "core.sock"
             hub = EventHub()
             audit = RecordingAuditSink("atlas-core")
             backend = ScriptedBackend([text_turn("ok")])
-            runtime = core_runtime(backend, hub, audit, base / "state")
+            runtime = core_runtime(backend, hub, audit, state_dir)
             control = build_control(
                 backend=backend,
                 hooks=UnlinkedHooks(hub),
@@ -120,7 +122,7 @@ def test_research_peer_ops_and_forbidden_cross_peer_calls() -> None:
                 signer=ApprovalSigner(Ed25519PrivateKey.generate()),
                 peers=_RouteByCall("atlas-research", "atlas-ui"),
                 executor_socket=base / "exec.sock",
-                state_dir=base / "state",
+                state_dir=state_dir,
                 runtime=runtime,
                 power_available=True,
             )
@@ -187,6 +189,8 @@ def test_end_to_end_remote_research_dispatch_and_summary() -> None:
     async def go() -> None:
         base = Path(tempfile.mkdtemp(prefix="atlas-p5-e2e-", dir="/tmp"))
         try:
+            state_dir = base / "core-state"
+            state_dir.mkdir()
             core_sock = base / "core.sock"
             egress_sock = base / "egress-research.sock"
             events: list[tuple[str, Json]] = []
@@ -309,6 +313,8 @@ def test_remote_kill_cancels_task_and_revokes_gateway_token() -> None:
     async def go() -> None:
         base = Path(tempfile.mkdtemp(prefix="atlas-p5-kill-", dir="/tmp"))
         try:
+            state_dir = base / "core-state"
+            state_dir.mkdir()
             core_sock = base / "core.sock"
             events: list[tuple[str, Json]] = []
             fetch_started = asyncio.Event()
@@ -378,6 +384,8 @@ def test_schedule_sync_persists_catches_up_on_subscribe_and_acks() -> None:
     async def go() -> None:
         base = Path(tempfile.mkdtemp(prefix="atlas-p5-sched-", dir="/tmp"))
         try:
+            state_dir = base / "core-state"
+            state_dir.mkdir()
             core_sock = base / "core.sock"
             state_dir = base / "core-state"
             hub = EventHub()
@@ -436,6 +444,8 @@ def test_remote_power_controller_round_trip() -> None:
     async def go() -> None:
         base = Path(tempfile.mkdtemp(prefix="atlas-p5-pwr-", dir="/tmp"))
         try:
+            state_dir = base / "core-state"
+            state_dir.mkdir()
             core_sock = base / "core.sock"
             power = _FakePower()
             hub = EventHub()
@@ -495,6 +505,8 @@ def test_research_progress_validation_rejects_spoofed_or_malformed_payloads() ->
     async def go() -> None:
         base = Path(tempfile.mkdtemp(prefix="atlas-p5-val-", dir="/tmp"))
         try:
+            state_dir = base / "core-state"
+            state_dir.mkdir()
             core_sock = base / "core.sock"
             hub = EventHub()
             audit = RecordingAuditSink("atlas-core")

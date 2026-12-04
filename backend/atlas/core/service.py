@@ -218,6 +218,7 @@ def core_runtime(
     allowlists: Allowlists | None = None,
     channel_labels: Mapping[str, str] | None = None,
 ) -> CoreRuntime:
+    state_dir.mkdir(parents=True, exist_ok=True)
     return build_runtime(
         backend,
         audit=audit,
