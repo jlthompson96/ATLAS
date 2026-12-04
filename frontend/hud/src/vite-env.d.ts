@@ -5,4 +5,5 @@
 interface ImportMetaEnv {
   readonly VITE_ATLAS_RELEASE?: string;
   readonly VITE_ATLAS_COMMIT?: string;
+  readonly VITE_ATLAS_BUILT?: string;
 }

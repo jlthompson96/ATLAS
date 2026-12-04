@@ -22,6 +22,8 @@ def bash(
     base = {
         "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin",
         "HOME": os.environ.get("HOME", "/"),
+        "XDG_STATE_HOME": "/nonexistent/atlas-test-state",  # never the owner's real deploy history
+        "TZ": "America/New_York",
     }
     script = f'source "{SHIP}"; {snippet}'
     return subprocess.run(  # noqa: S603  (fixed argv, our own script)
@@ -213,3 +215,49 @@ def test_verify_fails_when_the_pi_does_not_answer() -> None:
     result = bash("pi() { return 255; }; verify")
     assert result.returncode != 0
     assert "no state from the Pi for" in result.stderr or "FAILED" in result.stderr
+
+
+# --- release labels and history -------------------------------------------------------------------------------------
+
+HISTORY_LINES = (
+    "2026-12-04T18:28:07Z\tdeploy\t1\t174b9df\tatlas-pi\tok\n"  # written before the build-time column
+    "2026-12-04T18:37:10Z\tdeploy\t2\t286e8a2\tatlas-pi\tok\t2026-12-04T18:35:02Z\n"
+    "2026-12-04T19:00:00Z\tdeploy\t2\tdeadbee\tother-pi\tok\t2026-12-04T18:59:00Z\n"  # another host's release 2
+)
+
+
+def test_local_time_shows_utc_in_the_local_time_zone() -> None:
+    result = bash('local_time 2026-12-04T18:45:00Z; local_time 2026-12-05T02:30:00Z; local_time "not a time"')
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["Dec 4, 2026 1:45 PM", "Dec 4, 2026 9:30 PM", "not a time"]
+
+
+def test_release_numbers_are_labelled_from_this_hosts_history(tmp_path: Path) -> None:
+    history = tmp_path / "history.tsv"
+    history.write_text(HISTORY_LINES, encoding="utf-8")
+    listing = tmp_path / "list.txt"
+    listing.write_text("2  <- current\n1  (previous)\n20261204T173119Z-c631b44e690a\n9\n", encoding="utf-8")
+    result = bash(f'HISTORY="{history}"; PI_HOST=atlas-pi; annotate_releases <"{listing}"')
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        "  2    Dec 4, 2026 1:35 PM · 286e8a2  <- current",  # the HUD build time, not the record time
+        "  1    Dec 4, 2026 1:28 PM · 174b9df  (previous)",  # no build time recorded: the record time
+        "  20261204T173119Z-c631b44e690a",
+        "  9",  # not deployed from this Mac
+    ]
+
+
+def test_a_rollback_records_the_commit_of_the_release_it_returned_to(tmp_path: Path) -> None:
+    history = tmp_path / "history.tsv"
+    history.write_text(HISTORY_LINES, encoding="utf-8")
+    result = bash(f'HISTORY="{history}"; PI_HOST=atlas-pi; record rollback 1 ok "$(commit_of 1)"; tail -n 1 "$HISTORY"')
+    assert result.returncode == 0, result.stderr
+    fields = result.stdout.strip().split("\t")
+    assert fields[1:] == ["rollback", "1", "174b9df", "atlas-pi", "ok", "-"]
+
+
+def test_deploy_reports_the_hud_build_time_that_ship_to_pi_reads_back() -> None:
+    deploy = (DEPLOY / "provisioning" / "deploy.sh").read_text(encoding="utf-8")
+    ship = SHIP.read_text(encoding="utf-8")
+    assert 'log "hud: built $built from commit $commit"' in deploy
+    assert r"s/^hud: built \([^ ]*\) from .*/\1/p" in ship

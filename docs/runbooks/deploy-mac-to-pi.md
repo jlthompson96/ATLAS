@@ -61,10 +61,26 @@ What it does, in order:
    back a release that fails its activation health check. A failure found after
    that window needs a person to read the logs first.
 6. **Record.** Each run's output goes to
-   `~/.local/state/atlas/deploys/<time>-<action>.log`. One line per deploy or
-   rollback goes to `history.tsv` in the same folder: time, action, release
-   number, commit, host and result. The Pi does not record which commit a
-   release came from, so this file is the mapping.
+   `~/.local/state/atlas/deploys/`, named by local date and time and by what
+   happened, for example `2026-12-04_1345_release-2.log`, `_dry-run.log` or
+   `_rollback-to-1.log`. One line per deploy or rollback goes to `history.tsv`
+   in the same folder: time, action, release number, commit, host, result and
+   the HUD build time in UTC. The Pi does not record which commit a release
+   came from, so this file is the mapping.
+
+The Pi still names releases `1`, `2`, `3`. `status`, the preflight and the
+verification label each number with its build time, in this Mac's time zone,
+and its commit, taken from `history.tsv`:
+
+```text
+releases on the Pi:
+  2    Dec 4, 2026 1:45 PM · 286e8a2  <- current
+  1    Dec 4, 2026 1:28 PM · 174b9df  (previous)
+  20261204T173119Z-c631b44e690a
+```
+
+A release deployed from another machine, or before the history existed, shows
+its number only. Releases named by timestamp already carry their date.
 
 ## What this process does
 
@@ -269,8 +285,9 @@ ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$PI_USER@$PI_HOST" \
 The pattern covers every enabled service: `atlas-audit`, `atlas-egress`,
 `atlas-core`, `atlas-ui`, `atlas-google`, `atlas-discord`, `atlas-executor`,
 `atlas-panels` and `atlas-market` (`services.conf`). In the HUD, **Settings →
-Display → Release** shows the release number and commit the page was built for
-(for example `1 · 174b9df`). A tab opened before the deploy shows the old release
+Display → Release** shows the release number, build time and commit the page was
+built for (for example `2 · Dec 4, 2026, 1:45 PM · 286e8a2`, in the browser's
+time zone). A tab opened before the deploy shows the old release
 until it is reloaded. Builds made outside `deploy.sh` show "development build".
 Then exercise the user-visible path affected by the change (for
 example, connect to the HUD and verify the updated behavior). For changes to
