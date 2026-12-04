@@ -57,6 +57,7 @@ from atlas.memory.store import MemoryStore
 from atlas.policy.engine import Allowlists, ArgTaint, Decision, ProposedAction
 from atlas.policy.types import Context, ToolTag
 from atlas.research.store import ResearchResult, ResultStore
+from atlas.research.summarize import DEFAULT_WORDS, MAX_WORDS, MIN_WORDS, WRITE_FORMS, WRITE_TONES, WriteStyle
 
 log = logging.getLogger("atlas.core.tools")
 
@@ -445,6 +446,28 @@ class AskReader(Tool):
 
 # --- queue -----------------------------------------------------------------------------------------
 
+TRANSCRIPT_MAX: Final = 4000  # events.v1 Transcript.text maxLength
+
+
+def split_for_transcript(text: str, limit: int = TRANSCRIPT_MAX) -> list[str]:
+    """Split at paragraph breaks (else line breaks, else hard) into parts of at most ``limit`` characters."""
+    parts: list[str] = []
+    rest = text.strip()
+    while len(rest) > limit:
+        cut = rest.rfind("\n\n", 0, limit + 1)
+        if cut <= 0:
+            cut = rest.rfind("\n", 0, limit + 1)
+        if cut <= 0:
+            cut = rest.rfind(" ", 0, limit + 1)
+        if cut <= 0:
+            cut = limit
+        parts.append(rest[:cut].rstrip())
+        rest = rest[cut:].lstrip()
+    if rest or not parts:
+        parts.append(rest)
+    return parts
+
+
 RESEARCH_NOT_CONNECTED: Final = (
     "Web research is unavailable: the research service (atlas-research) is not connected, so nothing was queued."
 )
@@ -456,6 +479,7 @@ class ResearchTask:
     question: str
     unattended: bool
     dispatched: bool = True  # False: nothing will run it (no gateway, research peer not connected)
+    style: WriteStyle | None = None  # an essay or report from the findings, instead of a short summary
 
 
 class RemoteResearchDispatcher(Protocol):
@@ -516,6 +540,7 @@ class ResearchQueue:
         self._remote_active: dict[str, ResearchTask] = {}
         self._remote_known: dict[str, ResearchTask] = {}
         self._announced: set[str] = set()
+        self._written: dict[str, str] = {}  # task_id -> writing atlas-core produced for a remote task (Pi)
 
     def set_dispatcher(self, dispatcher: RemoteResearchDispatcher | None) -> None:
         self._dispatcher = dispatcher
@@ -523,8 +548,8 @@ class ResearchQueue:
     def has_remote_task(self, task_id: str) -> bool:
         return task_id in self._remote_active or task_id in self._remote_known
 
-    async def enqueue(self, question: str, *, unattended: bool) -> ResearchTask:
-        task = ResearchTask("task-" + secrets.token_hex(6), question, unattended)
+    async def enqueue(self, question: str, *, unattended: bool, style: WriteStyle | None = None) -> ResearchTask:
+        task = ResearchTask("task-" + secrets.token_hex(6), question, unattended, style=style)
         budget = dict(self.BUDGET_UNATTENDED if unattended else self.BUDGET_INTERACTIVE)
         await self._events.emit(
             "task.progress",
@@ -599,6 +624,7 @@ class ResearchQueue:
                 clock_ms=self._clock,
                 llm=self._llm,
                 on_failure=reasons.append,
+                style=task.style,
             )
             await self._announce(
                 task, status=status, result=self.store.for_task(task.task_id), reason=reasons[0] if reasons else None
@@ -662,7 +688,7 @@ class ResearchQueue:
 
         uid = "utt-res-" + secrets.token_hex(6)
         if isinstance(result, ResearchResult) and status == "done":
-            lines = [result.summary[:3500]]
+            lines = [result.summary]
             if result.sources:
                 lines.append("")
                 lines.append("Sources:")
@@ -671,7 +697,7 @@ class ResearchQueue:
             if result.flags and "Flags:" not in result.summary:
                 lines.append("")
                 lines.append("Flags: " + ", ".join(result.flags))
-            text = "\n".join(lines)[:4000]
+            text = "\n".join(lines)
             provenance = {
                 "tainted": True,
                 "sources": [
@@ -700,16 +726,18 @@ class ResearchQueue:
                 "solar panels, hiking boots, TTS voices, and Saturn."
             )[:4000]
             provenance = {"tainted": False, "sources": [{"kind": "system", "ref": task.task_id}]}
-        await self._events.emit(
-            "transcript.final",
-            {
-                "utterance_id": uid,
-                "role": "assistant",
-                "text": text,
-                "source": "text",
-                "provenance": provenance,
-            },
-        )
+        # A transcript entry holds at most 4,000 characters (events.v1): longer writing goes out in parts.
+        for i, part in enumerate(split_for_transcript(text)):
+            await self._events.emit(
+                "transcript.final",
+                {
+                    "utterance_id": uid if i == 0 else f"{uid}-{i + 1}",
+                    "role": "assistant",
+                    "text": part,
+                    "source": "text",
+                    "provenance": provenance,
+                },
+            )
 
     async def record_remote_progress(self, payload: Mapping[str, Any]) -> None:
         task_id = str(payload["task_id"])
@@ -727,10 +755,25 @@ class ResearchQueue:
         result: ResearchResult | None,
     ) -> None:
         known = self._remote_active.pop(task_id, None) or self._remote_known.get(task_id)
+        written = self._written.pop(task_id, None)
+        if result is not None and written is not None and status == "done":
+            # research.complete carries at most 4,000 characters; the full piece is the one atlas-core wrote.
+            result = replace(result, summary=f"Research finished: {result.question[:120]}\n\n{written}")
         if result is not None:
             self.store.put(result)
         task = known or ResearchTask(task_id, question, unattended)
         await self._announce(task, status=status, result=result)
+
+    def style_for(self, task_id: str) -> WriteStyle | None:
+        """The writing style of a task dispatched to atlas-research (its ``research.summarize`` names the task)."""
+        task = self._remote_active.get(task_id) or self._remote_known.get(task_id)
+        return task.style if task is not None else None
+
+    def remember_writing(self, task_id: str, text: str) -> None:
+        """Keep the full essay or report atlas-core wrote for a remote task, for ``record_remote_complete``."""
+        self._written[task_id] = text
+        while len(self._written) > 32:
+            self._written.pop(next(iter(self._written)))
 
     async def on_remote_disconnect(self) -> None:
         for task_id, task in list(self._remote_active.items()):
@@ -824,16 +867,33 @@ class QueueResearch(Tool):
     name = "queue_research"
     tag = ToolTag.QUEUE
     description = (
-        "Queue a one-off web research task. The question must be your own words: research never sees "
-        "email, Discord, calendar or memory data, and $VAR references are refused."
+        "Research a topic on the web and write up the result; it appears in the chat when done. Use it for "
+        "essays, reports, articles and other write-ups the user asks for (form essay or report, with words "
+        "and tone), and for current facts (form summary, the default). question is a short search query in "
+        "your own words: research never sees email, Discord, calendar or memory data, and $VAR references "
+        "are refused."
     )
-    args = Obj({"question": PlainText(300, min_len=1, single_line=True)}, required=frozenset({"question"}))
+    args = Obj(
+        {
+            "question": PlainText(300, min_len=1, single_line=True),
+            "form": Enum(("summary", *WRITE_FORMS)),
+            "words": Int(MIN_WORDS, MAX_WORDS),
+            "tone": Enum(WRITE_TONES),
+        },
+        required=frozenset({"question"}),
+    )
 
     def __init__(self, queue: ResearchQueue) -> None:
         self._queue = queue
 
     async def run(self, args: Mapping[str, Any], prepared: Prepared, decision: Decision, rc: RequestCtx) -> ToolOutput:
-        task = await self._queue.enqueue(args["question"], unattended=rc.context is Context.UNATTENDED)
+        form = args.get("form", "summary")
+        style = (
+            WriteStyle(form, int(args.get("words", DEFAULT_WORDS)), str(args.get("tone", "neutral")))
+            if form in WRITE_FORMS
+            else None
+        )
+        task = await self._queue.enqueue(args["question"], unattended=rc.context is Context.UNATTENDED, style=style)
         if not task.dispatched:
             # Nothing will run it: say so, so the reply cannot claim research is under way.
             return text_output(

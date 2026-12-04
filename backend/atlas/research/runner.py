@@ -28,11 +28,13 @@ from atlas.llm.interface import LLMBackend
 from atlas.research.citations import Claim, Source, check_summary_citations, collapse_ws, extractive_claims, verify
 from atlas.research.page_text import extract_research_text
 from atlas.research.store import ResearchResult, ResultStore
-from atlas.research.summarize import SUMMARIZE_DEADLINE_S, short_fallback, summarize_findings
+from atlas.research.summarize import SUMMARIZE_DEADLINE_S, WriteStyle, short_fallback, summarize_findings
 
 log = logging.getLogger("atlas.research")
 
 MAX_FETCHES: Final = 4  # usable pages to gather
+MAX_FETCHES_WRITING: Final = 6  # an essay or report needs more to draw on
+MAX_STORED_SUMMARY: Final = 4000  # the research.complete limit on the Pi; in-process writing keeps more
 MAX_TRIES: Final = 8  # search hits to try for them: many pages refuse a script (403), redirect or are too big
 LOW_COVERAGE_HITS: Final = 2
 
@@ -51,6 +53,27 @@ _SKIP_LABELS: Final = {
     "failed": "could not be downloaded",
     "unreadable": "had no readable text",
 }
+
+
+UNLINKED_NOTE: Final = (
+    "\n\n(Some statements above aren't linked to a fetched source: they have no [src-N] "
+    "or an [unverified] one. Treat them as the model's own words.)"
+)
+
+
+def checked_narrative(narrative: str, evidence_ids: set[str]) -> tuple[str, bool]:
+    """The model's narrative with unknown [src-N] marked and, if too little is linked, the note (review F7).
+
+    Returns the text and whether enough statements are linked to stored source text.
+    """
+    cited = check_summary_citations(narrative, evidence_ids)
+    log.info(
+        "research summary citations: %d/%d statements linked, %d unknown id(s)",
+        cited.linked,
+        cited.statements,
+        len(cited.unknown_ids),
+    )
+    return (cited.text if cited.ok else cited.text + UNLINKED_NOTE), cited.ok
 
 
 def search_failure_line(code: str) -> str:
@@ -89,6 +112,7 @@ async def run_task(
     llm: LLMBackend | None = None,
     summarizer: SummarizerFn | None = None,
     on_failure: FailureFn | None = None,
+    style: WriteStyle | None = None,
 ) -> str:
     """Drive one task to ``done``, ``failed`` or ``killed``. Returns that final status.
 
@@ -149,8 +173,9 @@ async def run_task(
     sources: list[Source] = []
     skipped = {"refused": 0, "redirect": 0, "failed": 0, "unreadable": 0}
     step = 1
+    wanted = MAX_FETCHES_WRITING if style is not None else MAX_FETCHES
     for hit in hits[:MAX_TRIES]:
-        if len(sources) >= MAX_FETCHES:
+        if len(sources) >= wanted:
             break
         if stop.is_set():
             await emit("killed", step=step)
@@ -221,6 +246,7 @@ async def run_task(
             sources=sources,
             flags=flags,
             deadline=time.monotonic() + SUMMARIZE_DEADLINE_S,
+            style=style,
         )
     if stop.is_set():
         await emit("killed", step=step)
@@ -230,21 +256,9 @@ async def run_task(
     else:
         # The model's [src-N] markers must name the evidence it was given, and its statements must be
         # linked to that stored text (review F7; the extractive check above only proves the quotes exist).
-        cited = check_summary_citations(narrative, {c.source_id for c in report.claims})
-        log.info(
-            "research summary citations: %d/%d statements linked, %d unknown id(s)",
-            cited.linked,
-            cited.statements,
-            len(cited.unknown_ids),
-        )
-        narrative = cited.text
-        if not cited.ok:
-            if "citation_failures" not in flags:
-                flags.append("citation_failures")
-            narrative += (
-                "\n\n(Some statements above aren't linked to a fetched source: they have no [src-N] "
-                "or an [unverified] one. Treat them as the model's own words.)"
-            )
+        narrative, linked_ok = checked_narrative(narrative, {c.source_id for c in report.claims})
+        if not linked_ok and "citation_failures" not in flags:
+            flags.append("citation_failures")
         summary = f"Research finished: {spec.question[:120]}\n\n{narrative}"
 
     result_id = "res-" + secrets.token_hex(6)
@@ -253,7 +267,7 @@ async def run_task(
             result_id=result_id,
             task_id=spec.task_id,
             question=spec.question,
-            summary=summary[:4000],
+            summary=summary[: MAX_STORED_SUMMARY if style is None else max(MAX_STORED_SUMMARY, style.max_chars + 600)],
             sources=tuple(
                 {
                     "source_id": s.source_id,

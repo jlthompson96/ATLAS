@@ -108,6 +108,15 @@ python3 deploy/searxng/bakeoff.py
 docker compose -f deploy/searxng/docker-compose.yml up -d --force-recreate
 ```
 
+## Writing from research (essays and reports)
+
+Ask for a piece of writing ("write a 500 word essay about technology and communication", "draft a report on heat pumps"). The model calls `queue_research` with `form` (`essay` or `report`), `words` (150–1000, default 500) and `tone` (`neutral`, `academic` or `casual`). It shouldn't ask about length or tone first; the JARVIS voice tells it so.
+
+- Research gathers up to 6 usable pages instead of 4, then a separate model call writes the piece from the verified evidence only, citing `[src-N]` (`atlas/research/summarize.py`, `WriteStyle`). The call has no tools and no private data, as for summaries.
+- The citation check is the same as for summaries: unknown ids become `[unverified]`, and a piece with too few linked statements gets the note and the `citation_failures` flag.
+- It appears in the chat when done. A transcript entry holds at most 4,000 characters (events.v1), so longer writing arrives as several messages, split at paragraphs, with Sources in the last one. It is shown, not spoken.
+- On the Pi, atlas-core writes the piece when atlas-research asks for the summary (`research.summarize` names the task) and keeps the full text. `research.complete` carries only 4,000 characters. atlas-research there still gathers 4 pages, because `research.enqueue` carries no form.
+
 ## Page extraction
 
 Live-fetched HTML uses **trafilatura** (Apache-2.0) from the optional `research` extra to keep article text and drop nav/footer chrome. Install comes with `requirements-dev.lock` (`relock.sh` includes `--extra research`). If trafilatura is missing or returns nothing, ATLAS falls back to the HTML sanitizer’s visible text. Challenge / Cloudflare pages are still rejected before anything is stored.
