@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   ATLAS desktop inventory (PLAN Phase 0: "hardware inventory of both hosts"; verifies A2, A3, A5, section 0.4 and the
-  Wake-on-LAN prerequisites in section 2.13). Read-only.
+  Wake-on-LAN prerequisites in section 5.4). Read-only.
 
 .DESCRIPTION
   Prints a Markdown report for docs/inventory/desktop-<date>.md. It changes nothing: it only reads (Get-* cmdlets,
@@ -107,7 +107,7 @@ foreach ($d in (Get-PhysicalDisk -ErrorAction SilentlyContinue | Sort-Object Dev
 $sys = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$($env:SystemDrive)'" -ErrorAction SilentlyContinue
 if ($sys) { Add-Row "system drive free" ("{0} of {1}" -f (Format-GiB $sys.FreeSpace), (Format-GiB $sys.Size)) }
 
-# --- Network and Wake-on-LAN (A5, section 2.13) ------------------------------------------------------------------
+# --- Network and Wake-on-LAN (A5, section 5.4) ------------------------------------------------------------------
 $nicLines = New-Object System.Collections.Generic.List[string]
 foreach ($a in (Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Sort-Object Name)) {
     $wired = $a.PhysicalMediaType -match "802\.3" -or $a.MediaType -eq "802.3"
@@ -141,7 +141,7 @@ if ($PiAddress) {
     Add-Row "pi on the same layer-2 segment (A5)" "not checked (run with -PiAddress)"
 }
 
-# --- Power and sleep (section 2.13, B6) --------------------------------------------------------------------------
+# --- Power and sleep (section 5.4, B6) --------------------------------------------------------------------------
 Add-Section "Sleep states (powercfg /a)" (& powercfg /a 2>&1)
 $scheme = (& powercfg /getactivescheme 2>$null) -replace "^.*\((.*)\).*$", '$1'
 Add-Row "power plan" $scheme
@@ -170,7 +170,7 @@ Add-Row "wireguard tools" ($(if ($wg) { "installed" } else { $null }))
 $report = New-Object System.Collections.Generic.List[string]
 $report.Add("# Desktop inventory, $(Get-Date -Format 'yyyy-MM-dd')")
 $report.Add("")
-$report.Add("From ``hostd/scripts/desktop-inventory.ps1`` (A2, A3, A5, PLAN 0.4 and 2.13). No computer or user name, MAC, IP, serial or UUID: the repository is public.")
+$report.Add("From ``hostd/scripts/desktop-inventory.ps1`` (A2, A3, A5, PLAN 0.4 and 5.4). No computer or user name, MAC, IP, serial or UUID: the repository is public.")
 $report.Add("")
 $report.Add("| Item | Value |")
 $report.Add("|---|---|")

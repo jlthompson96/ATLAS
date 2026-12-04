@@ -1,4 +1,4 @@
-"""Moonshine speech-to-text on onnxruntime (PLAN §2.6 R-STT; English models and code are MIT).
+"""Moonshine speech-to-text on onnxruntime (PLAN §2.4 R-STT; English models and code are MIT).
 
 Our own runner instead of ``useful-moonshine-onnx``, which pulls numba, librosa, tokenizers and huggingface-hub
 (CLAUDE.md: minimal dependencies is a security control). The model is an encoder plus a merged decoder with a

@@ -1780,7 +1780,7 @@ Harnesses checked in (2026-12-04): B5 ([bench/B5-llm-matrix/](../bench/B5-llm-ma
 
 ### 9.2 Open questions
 
-The three original clarifying questions (desktop use, Gmail, storage/unlock) were answered in rev 2 (§0.5). Still open:
+The three original clarifying questions (desktop use, Gmail, storage/unlock) were answered in rev 2 (§0.5).
 
 All planning decisions are now answered (§10). Remaining inputs are configuration, not design:
 

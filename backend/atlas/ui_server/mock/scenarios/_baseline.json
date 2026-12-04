@@ -7,7 +7,7 @@
       "payload": {
         "pi": { "cpu_pct": 12, "ram_pct": 41, "temp_c": 58.5, "disk_write_mb_24h": 37.2 },
         "llm": { "power": "asleep", "link": "up", "service": "unknown" },
-        "voice": { "status": "ok", "wake_word": "active" }
+        "voice": { "status": "ok", "wake_word": "off" }
       }
     },
     {

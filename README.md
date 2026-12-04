@@ -374,7 +374,7 @@ cd backend
 
 | Scenario | What it shows |
 |---|---|
-| `conversation` | The warm path: wake word, listening, thinking, speaking, idle |
+| `conversation` | The warm path: Talk pressed, listening, thinking, speaking, idle |
 | `cold_wake` | Desktop asleep: packet, link, API and model stages over ~16 s |
 | `wake_timeout` | The desktop never finishes waking: the 60 s deadline, `WAKE_FAILED`, an alert |
 | `barge_in` | You interrupt ATLAS mid-sentence |

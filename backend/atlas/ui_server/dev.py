@@ -22,7 +22,7 @@ in ``--dir`` (``weather.json``, gitignored: the repository is public) and reused
 forgets it. The poller runs in this process and publishes through ``check_panel_update("atlas-panels", ...)``, the
 check behind the control socket's ``panel.publish`` (the same-user socket can't tell atlas-panels from atlas-ui).
 
-Voice (tap-to-talk, ADR 0003): ``--voice`` starts atlas-voice (Moonshine STT, Piper TTS) as a separate process from
+Voice (tap-to-talk, ADR 0003): ``--voice`` starts atlas-voice (Moonshine STT, Piper or Kokoro TTS) as a separate process from
 ``backend/.venv-voice`` on a private ``voice.sock`` next to ``core.sock``; models come from ``--dir``/models
 (``python -m atlas.voice fetch``). Setup: docs/runbooks/voice-dev.md.
 
@@ -951,7 +951,7 @@ async def run(args: argparse.Namespace) -> int:
     await server.start()
     await asyncio.wait_for(server.core_connected.wait(), 10)
     if voice is not None and server.voice is not None:
-        # Match the Piper voice atlas-voice was started with (Settings can change it later).
+        # Match the TTS voice atlas-voice was started with (Settings can change it later).
         try:
             server.voice.tts_voice = str(getattr(args, "tts_voice", DEFAULT_TTS_VOICE))
         except Exception:
