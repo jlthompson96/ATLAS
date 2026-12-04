@@ -33,6 +33,7 @@ from typing import Any, Final
 
 from atlas.audit.client import AuditError
 from atlas.core.auditing import AuditSink, tool_call_record
+from atlas.core.claims import NO_ACTION_REPLY, claims_unmade_action
 from atlas.core.pending import MAX_REFUSAL_DETAIL, ProposalFailed
 from atlas.core.persona import DEFAULT_PERSONA, compose_system_prompt
 from atlas.core.prompt import PlannerContext, PromptPart, TrustedText, authored_texts, gen
@@ -267,6 +268,14 @@ class Orchestrator:
                 outcome.go(Phase.PLANNING)
                 continue
             outcome.go(Phase.RESPONDING)
+            if not rc.pending_actions and not self._deps.proposer.has_pending() and claims_unmade_action(text):
+                # The reply says a proposal exists, or types a tool call out, but no card was created (RT-14).
+                text = NO_ACTION_REPLY
+                outcome.refusals.append("CLAIM_WITHOUT_ACTION")
+                await self._audit.append(
+                    {"kind": "system", "context": rc.context.value, "correlation_id": rc.correlation_id,
+                     "system": {"event": "error_forwarded", "code": "CLAIM_WITHOUT_ACTION"}}
+                )  # fmt: skip
             outcome.reply = reply_parts(text, rc.store)
             outcome.go(Phase.DONE)
             return

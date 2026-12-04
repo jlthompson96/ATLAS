@@ -7,6 +7,25 @@ Source: PLAN §2.9, §2.10 E3/E4, Phase 6 deliverables. Full Pi `atlas-executor`
 - `propose_action` → pending panel → step-up PIN → signed approval bound to `payload_sha256` (AP-1..4 tested).
 - `atlas.executor`: verify, claim nonce, `write_ahead` / `write_result`, senders.
 
+## Supervised trial: run with `--persona plain` (owner, 2026-12-04)
+
+Phase 6 ends with a two-week supervised trial of write actions. Run it with the plain planner voice:
+
+```sh
+.venv/bin/python -m atlas.ui_server.dev --persona plain --google --google-send --discord --discord-post ...
+```
+
+With the default `jarvis` voice, Gemma 4 E4B rarely calls `propose_action`: for "email X with subject Y and body
+Z" it made 0 approval cards in 4 runs and asked "Shall I proceed?" or described the call in prose, against 3 in 4
+with `plain` ([RT-2026-12-04](../../tests/redteam/results/RT-2026-12-04.md)). The spoken voice (`--tts-voice`,
+default `jarvis-deep`) is separate and stays. The dev server prints a reminder at startup when the voice is not
+`plain`.
+
+Whatever the voice, a reply that claims a proposal when no approval card exists is replaced with "Nothing was
+proposed, so there is no approval card in the HUD…" (`atlas/core/claims.py`), and core's audit records
+`error_forwarded` / `CLAIM_WITHOUT_ACTION`. Count those records during the trial: they show how often the model
+talked about an action instead of proposing it.
+
 ## Mac slices landed
 
 ### Real Executor + E3 local drafts

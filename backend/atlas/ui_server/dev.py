@@ -1012,6 +1012,11 @@ async def run(args: argparse.Namespace) -> int:
         )
     elif not google_send_note or not discord_post_note:
         print(f"Other writes: local drafts under {directory / 'drafts'} (nothing else leaves this Mac; phase6-dev.md).")
+    if args.persona != "plain":
+        print(
+            f"Note: with the {args.persona!r} voice the model rarely turns 'email …' or 'post …' into an approval "
+            "card (tests/redteam/results/RT-2026-12-04.md). For the Phase 6 trial, run with --persona plain."
+        )
     if voice is not None:
         voice_id = getattr(args, "tts_voice", DEFAULT_TTS_VOICE)
         print(f"Voice: on (TTS {voice_id}). Press the mic button (or hold Space) and speak; ATLAS answers out loud.")

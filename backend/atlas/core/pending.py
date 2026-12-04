@@ -380,6 +380,10 @@ class ActionProposer:
         self._ttl = ttl_ms
         self._new_id = new_id
 
+    def has_pending(self) -> bool:
+        """Whether any action is waiting in the HUD (the claim check in ``atlas.core.claims`` asks)."""
+        return bool(self._store.pending())
+
     async def propose(
         self, draft: Draft, decision: Decision, summary: str, *, context: Context, correlation_id: str
     ) -> PendingAction:
