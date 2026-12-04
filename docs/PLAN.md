@@ -1,6 +1,6 @@
 # ATLAS — Build Plan
 
-**Status:** Rev 2.6: all planning decisions answered; execution approach, model choices, and development environment (this Mac) added ([§7.0](#70-execution-approach-parallel-agents-rev-24)) ([§2.16](#216-market-and-portfolio-tracking-rev-22), [§0.5](#05-decision-record-rev-2)) · **Date:** 2026-11-16 · **Scope:** planning only (no implementation code)
+**Status:** Rev 2.6: all planning decisions answered; execution approach, model choices, and development environment (this Mac) added ([§7.0](#70-execution-approach-parallel-agents-rev-24)) ([§2.16](#216-market-and-portfolio-tracking-rev-22), [§0.5](#05-decision-record-rev-2)) · **Date:** 2026-11-16 (factual references checked against the code 2026-12-04) · **Scope:** planning only (no implementation code)
 
 ATLAS is a single-user, privacy-first, locally hosted voice assistant with a cinematic HUD. It runs on a Raspberry Pi 5 (always on) and a separate LLM host (woken on demand).
 
@@ -58,19 +58,21 @@ ATLAS/
 
 Service identifiers: `atlas-core`, `atlas-voice`, `atlas-egress`, `atlas-audit`, `atlas-ui`, `atlas-research`, `atlas-mail`, `atlas-discord`, `atlas-executor`, `atlas-hostd`. Each runs as its own Unix user (`atlas-<name>`).
 
+**As built (2026-12-04):** the service list is [contracts/services.md](../contracts/services.md) §1. `atlas-mail` is `atlas-google` there and in the code (Gmail and Calendar). Added since: `atlas-search`, `atlas-panels`, `atlas-market`, `atlas-fallback`, `atlas-kiosk`, `atlas-backup`, and `atlas-hostd-helper` on the desktop. `backend/atlas/` also has `executor/`, `journal/`, `backup/` and `net/`. `bench/` has harnesses for B5 and B10 only; `deploy/kiosk/` is empty; under `tests/` only `redteam/` has content (most acceptance tests are in `backend/tests/`, §8).
+
 ### 0.3 Assumptions (each one is verified in Phase 0 or the phase noted)
 
 | ID | Assumption | Why it matters | Verify by |
 |---|---|---|---|
-| A1 | "LM Server" is **LM Studio ≥ 0.4.0**. | API-token auth needs 0.4.0+ [S1]. | Check the version on the host (Phase 1). |
+| A1 | "LM Server" is **LM Studio ≥ 0.4.0**. | API-token auth needs 0.4.0+ [S1]. | Check the version on the host (Phase 1). **Verified 2026-11-25: 0.4.28** ([inventory](inventory/desktop-2026-11-25.md)). |
 | A2 | **Resolved (rev 2.1): the desktop GPU is NVIDIA.** | LM Studio uses the CUDA runtime; `atlas-hostd` reads GPU stats via NVML. | `nvidia-smi` in Phase 1 (model and driver version). |
-| A3 | **Resolved (rev 2): the LLM host runs Windows** (Windows 11 assumed). | Affects WoL behaviour, the firewall, and starting LM Studio without a sign-in. | `winver` in Phase 0. |
+| A3 | **Resolved (rev 2): the LLM host runs Windows** (Windows 11 assumed). | Affects WoL behaviour, the firewall, and starting LM Studio without a sign-in. | `winver` in Phase 0. **Verified 2026-11-25: Windows 11 Pro** ([inventory](inventory/desktop-2026-11-25.md)). |
 | A4 | **Resolved (rev 2): the LLM host is the user's daily-use Windows desktop.** | ATLAS must never sleep it while someone is using it, and other apps may hold VRAM at any time. | — |
-| A5 | Pi and desktop are on **wired Ethernet in the same L2 segment** (home LAN). A VLAN is no longer required (§5.1). | WoL magic packets are normally a same-subnet broadcast. | Phase 0 network survey. |
+| A5 | Pi and desktop are on **wired Ethernet in the same L2 segment** (home LAN). A VLAN is no longer required (§5.1). | WoL magic packets are normally a same-subnet broadcast. | Phase 0 network survey. **Verified 2026-11-25: same L2 segment** ([inventory](inventory/desktop-2026-11-25.md)). |
 | A6 | **Resolved (rev 2): Gmail**, with weekly re-authorization accepted. | Determines OAuth scopes and token lifetime. | — |
 | A7 | **English only**, a single user, one household. | STT/TTS model choice (English Moonshine models are MIT [S14]). | User confirmation. |
 | A8 | Off-hours research window defaults to **01:00–06:00 local**. | Wake policy. | Configurable. |
-| A9 | The Pi 5 is the **8 GB** model and runs 64-bit Raspberry Pi OS. | RAM budget and ARM64 dependencies. | `cat /proc/device-tree/model`, `free -h`. |
+| A9 | The Pi 5 is the **8 GB** model and runs 64-bit Raspberry Pi OS. | RAM budget and ARM64 dependencies. | `cat /proc/device-tree/model`, `free -h`. **Verified 2026-11-21: Pi 5, 7.9 GiB, Debian 13 arm64** ([inventory](inventory/pi-2026-11-21.md)). |
 | A10 | Personal, non-commercial use only. | Lets ATLAS use CC BY-NC-SA openWakeWord models [S8] and GPL Piper [S12]. | User confirmation. |
 | A11 | **Confirmed (rev 2.6): all development happens on one Mac** (Apple Silicon `arm64`, macOS). | Pi code is built and mostly tested in an ARM64 Linux VM; Windows code is tested only on the desktop (§7.0, Development environment). | — |
 
@@ -78,9 +80,9 @@ Service identifiers: `atlas-core`, `atlas-voice`, `atlas-egress`, `atlas-audit`,
 
 | Stated fact | Status | Phase 0 check |
 |---|---|---|
-| Pi 5, ARM64, 8 GB, boots from microSD | Unverified | Inventory script output stored in `docs/inventory/`. |
+| Pi 5, ARM64, 8 GB, boots from microSD | **Verified 2026-11-21** ([inventory](inventory/pi-2026-11-21.md)) | Inventory script output stored in `docs/inventory/`. |
 | LLM host 8 GB VRAM, 64 GB RAM | **Verified 2026-11-25:** RTX 4060 Ti 8 GB (8188 MiB), 64 GiB ([inventory](inventory/desktop-2026-11-25.md)) | `nvidia-smi`, OS memory report. |
-| LLM host supports WoL | Unverified, **high risk**. 2026-11-25: S3 (no Modern Standby), wired NIC wake-armed, same L2 segment; Fast Startup and wake-on-pattern still to turn off ([inventory](inventory/desktop-2026-11-25.md)) | Benchmark B6 (§2.13). |
+| LLM host supports WoL | Unverified, **high risk**. 2026-11-25: S3 (no Modern Standby), wired NIC wake-armed, same L2 segment; Fast Startup and wake-on-pattern still to turn off ([inventory](inventory/desktop-2026-11-25.md)) | Benchmark B6 (§8.1). |
 | Cooling unspecified | Mismatch with the requirement. The Pi 5 throttles under sustained load without cooling [S19]. | Recommend the Active Cooler (R-HW2). |
 | Audio hardware undecided | **Resolved (rev 2):** USB conference speakerphone. **Changed 2026-11-25 ([ADR 0003](adr/0003-voice-from-client-device.md)):** the client device's microphone, tap-to-talk; no audio hardware on the Pi for now. | Phase 3 settles codec and transport. |
 
@@ -218,6 +220,8 @@ flowchart LR
   SEC -. "LoadCredentialEncrypted" .-> MAIL & DISC & EXEC & CORE
 ```
 
+*Since drawn:* the Pi microphone and speaker are replaced by the HUD's browser, tap-to-talk ([ADR 0003](adr/0003-voice-from-client-device.md)). `atlas-mail` is `atlas-google`, which also fetches the calendar; `atlas-panels` does weather only ([services.md](../contracts/services.md) §1).
+
 **Trust boundaries**
 
 | Boundary | Crossing | Control |
@@ -251,6 +255,8 @@ sequenceDiagram
   C->>H: state.changed(idle)
 ```
 
+Since [ADR 0003](adr/0003-voice-from-client-device.md) the flow starts with a press of Talk (or Space) in the HUD, not "Hey Atlas"; the audio travels over `/ws/events` (`ptt.audio`, `tts.audio`) and plays on the device that asked.
+
 ### 1.4 Backend → UI event stream
 
 There is one WebSocket at `wss://atlas.lan/ws/events`, carrying versioned JSON envelopes (the full schema is in §4.5). The UI renders only what the stream carries, so a mock server that replays recorded event logs can drive the whole HUD.
@@ -265,11 +271,11 @@ There is one WebSocket at `wss://atlas.lan/ws/events`, carrying versioned JSON e
 
 | Component | Recommendation | Placement | Runner-up | Conf. |
 |---|---|---|---|---|
-| Wake word | openWakeWord, custom "Hey Atlas" model, plus push-to-talk | Pi | LiveKit WakeWord (detection only) | Med |
+| Wake word | openWakeWord, custom "Hey Atlas" model, plus push-to-talk. **Amended by [ADR 0003](adr/0003-voice-from-client-device.md):** tap-to-talk in the HUD; wake word only with a later room microphone. | Pi | LiveKit WakeWord (detection only) | Med |
 | VAD | Silero VAD (ONNX) | Pi | WebRTC VAD | Med |
 | STT | Moonshine streaming (English, MIT) | Pi | faster-whisper `base.en` int8 on Pi; GPU Whisper/Parakeet on host for long dictation | Med |
 | TTS | Piper (GPL-3.0, separate process) | Pi | Kokoro-82M ONNX (Apache-2.0), if B3 shows it fits | Med |
-| AEC | Hardware AEC in the mic array (XVF3800) | Device | PipeWire WebRTC echo-cancel | Med |
+| AEC | Hardware AEC in the mic array (XVF3800). **Amended by [ADR 0003](adr/0003-voice-from-client-device.md):** the browser's `echoCancellation`. | Device | PipeWire WebRTC echo-cancel | Med |
 | LLM server | LM Studio ≥ 0.4.0 on the Windows desktop, behind WireGuard; startup without sign-in to be proven (D15) | LLM host | llama.cpp `llama-server` as a Windows service | Med |
 | LLM model | Shortlist: Qwen3.5-9B Q4_K_M · Gemma 4 E4B · Gemma 4 26B-A4B (MoE, CPU expert offload) · gpt-oss-20b. **Decided 2026-11-25 after B5: Gemma 4 E4B Q4_K_M, reasoning off, accuracy criterion waived ([ADR 0004](adr/0004-llm-gemma-4-e4b.md)).** | LLM host | — | Low |
 | Pi fallback LLM | Deterministic grammar first, then a ≤ 1B model for intent routing only | Pi | No fallback model (grammar only) | Med |
@@ -286,7 +292,7 @@ There is one WebSocket at `wss://atlas.lan/ws/events`, carrying versioned JSON e
 | Calendar | Google Calendar API `calendar.readonly`, in the same read grant as Gmail. *Rev 2.* | Pi via proxy | Google's secret iCal address | Med |
 | Market data | Twelve Data free tier (display terms to confirm), fixed watchlist with decoy tickers; mutual funds valued from the Fidelity export. *Chosen in rev 2.3.* | Pi via proxy | Tiingo free tier | Med |
 | Portfolio | Fidelity CSV import (manual edits allowed); file encrypted with a passphrase unlocked in the HUD. **No broker credentials; no trading.** *Chosen in rev 2.3.* | Pi | Broker read API (rejected for MVP) | Med |
-| Audio hardware | **USB conference speakerphone** with built-in echo cancellation. *Chosen in rev 2.* | Pi | ReSpeaker XVF3800 + powered speaker | Med |
+| Audio hardware | **USB conference speakerphone** with built-in echo cancellation. *Chosen in rev 2.* **Amended by [ADR 0003](adr/0003-voice-from-client-device.md):** the microphone and speaker of the device running the HUD. | Pi | ReSpeaker XVF3800 + powered speaker | Med |
 
 The detailed evaluations follow. Licensing column abbreviations: Apache = Apache-2.0, NC = non-commercial.
 
@@ -299,7 +305,7 @@ The detailed evaluations follow. Licensing column abbreviations: Apache = Apache
 | LiveKit WakeWord | Detection local, needs no cloud credentials [S10] | Not stated [S10] | Unknown | Active (openWakeWord-based version deprecated) [S10] | Code Apache. **Training needs LiveKit Cloud TTS** [S10]. That conflicts with "no cloud speech services". |
 | microWakeWord | Local | Targets ESP32-S3; no official Linux Python runner found [S11] | Unknown on Pi | Active in ESPHome [S11] | Verify |
 
-**R-WW (Med):** Use **openWakeWord** with a **custom-trained "Hey Atlas" model**. Generate synthetic positives locally with Piper rather than a cloud TTS. Always keep **push-to-talk** available: a hardware button on the Pi, a HUD button, and a keyboard shortcut. Pin the openWakeWord version and vendor the inference path, given the maintenance risk.
+**R-WW (Med):** Use **openWakeWord** with a **custom-trained "Hey Atlas" model**. Generate synthetic positives locally with Piper rather than a cloud TTS. Always keep **push-to-talk** available: a hardware button on the Pi, a HUD button, and a keyboard shortcut. Pin the openWakeWord version and vendor the inference path, given the maintenance risk. *Amended by [ADR 0003](adr/0003-voice-from-client-device.md): applies only if a room microphone is added later; no wake-word code exists today.*
 
 **Evaluation of "Atlas" as a wake word (Low–Med, needs B4):**
 
@@ -315,7 +321,7 @@ The detailed evaluations follow. Licensing column abbreviations: Apache = Apache
 
 ### 2.3 Voice activity detection
 
-**R-VAD (Med):** **Silero VAD**. Maintainers claim about 1 ms per 30 ms chunk on one CPU thread [S17]. The license is reported as MIT, but one mirror's badge says CC BY-NC [S17], so **verify the upstream LICENSE in Phase 3**. The alternative, WebRTC VAD, is lighter but less accurate. Endpointing uses 300–500 ms of trailing silence, tunable.
+**R-VAD (Med):** **Silero VAD**. Maintainers claim about 1 ms per 30 ms chunk on one CPU thread [S17]. The license is reported as MIT, but one mirror's badge says CC BY-NC [S17], so **verify the upstream LICENSE in Phase 3**. The alternative, WebRTC VAD, is lighter but less accurate. Endpointing uses 300–500 ms of trailing silence, tunable. *Status 2026-12-04: not built. With tap-to-talk ([ADR 0003](adr/0003-voice-from-client-device.md)) a recording ends when the button is released, and `backend/atlas/voice/` has no VAD.*
 
 ### 2.4 Speech-to-text
 
@@ -334,6 +340,8 @@ The detailed evaluations follow. Licensing column abbreviations: Apache = Apache
 
 Optionally, a GPU STT on the LLM host can handle long dictation (> 30 s) once the host is awake, but only if B2 shows a meaningful WER gain.
 
+*Status 2026-12-04:* `backend/atlas/voice/moonshine.py` runs Moonshine **base** (ONNX, hashes in `voice/models.py`) on one whole recording, not streaming. It runs on the Mac dev server only; B1 has not been run.
+
 ### 2.5 Text-to-speech
 
 | Option | Privacy | Pi performance | Quality | Maintenance | License |
@@ -343,6 +351,8 @@ Optionally, a GPU STT on the LLM host can handle long dictation (> 30 s) once th
 | Coqui XTTS | Local | Too heavy for Pi | High | No verified source found on current status | Non-commercial license (No verified source found this session). Not pursued. |
 
 **R-TTS (Med):** Use **Piper on the Pi** as the always-available voice, run as a separate process. Since ATLAS is personal and not distributed, GPL is fine. B3 benchmarks Kokoro int8 on the Pi. If its time-to-first-audio is ≤ 400 ms per sentence, offer it as the "high quality" voice. Kokoro on the LLM host is rejected: the voice would change when the host sleeps and it would compete for VRAM. The 8 GB budget goes to the LLM.
+
+*Status 2026-12-04:* both are built (`backend/atlas/voice/piper_worker.py`, `kokoro_worker.py`). `TTS_VOICES` in `voice/models.py` lists Piper `lessac` and `alan` and six Kokoro voices; `DEFAULT_TTS_VOICE` is the Kokoro voice `jarvis-deep` (owner, 2026-12-02). They run on the Mac dev server only; B3 has not been run on the Pi.
 
 ### 2.6 Echo cancellation and audio hardware
 
@@ -365,7 +375,7 @@ ATLAS must not hear itself, and barge-in needs echo cancellation. Hardware AEC o
 | B. USB conference speakerphone (Anker PowerConf S330/S500, Jabra Speak class) | Built-in (call-oriented) | Room-scale | UAC. A Pi + openWakeWord setup is reported working with S500 [S25] | ≈ $60–130 (No verified source found) | Simplest single box. Speaker quality is mediocre for music; barge-in quality unverified. |
 | C. Generic USB mic + speaker + PipeWire echo-cancel | Software (WebRTC) [S26] | Poor | Yes | < $40 | Budget fallback only. |
 
-**R-HW1 (rev 2, chosen): B, a USB conference speakerphone.** Pick a model that:
+**R-HW1 (rev 2, chosen): B, a USB conference speakerphone.** *Amended by [ADR 0003](adr/0003-voice-from-client-device.md): no audio hardware on the Pi for now; the HUD's device is the microphone and speaker. The criteria below apply if a room microphone is added later.* Pick a model that:
 
 1. is USB Audio Class, so it works on Linux without drivers;
 2. advertises full-duplex echo cancellation;
@@ -573,7 +583,7 @@ flowchart TB
 
 | Option | Least privilege | Token lifetime | Egress | Notes |
 |---|---|---|---|---|
-| **Gmail API with two separate OAuth grants**: `gmail.readonly` held by `atlas-mail`, and `gmail.send` held by `atlas-executor` | **Strong.** The reader physically cannot send. | **In "Testing" status, refresh tokens expire in 7 days** unless only basic profile scopes are requested [S28]. `gmail.readonly` is a **restricted** scope and `gmail.send` is **sensitive** [S29]. | HTTPS only; works through the CONNECT proxy | Avoid `gmail.compose`: it covers drafts **and sending** [S29], which would collapse E3/E4. That is why drafts stay local. |
+| **Gmail API with two separate OAuth grants**: `gmail.readonly` held by `atlas-mail` (now `atlas-google`), and `gmail.send` held by `atlas-executor` | **Strong.** The reader physically cannot send. | **In "Testing" status, refresh tokens expire in 7 days** unless only basic profile scopes are requested [S28]. `gmail.readonly` is a **restricted** scope and `gmail.send` is **sensitive** [S29]. | HTTPS only; works through the CONNECT proxy | Avoid `gmail.compose`: it covers drafts **and sending** [S29], which would collapse E3/E4. That is why drafts stay local. |
 | IMAP/SMTP with an app password | **Weak.** One credential grants read and send. | Long-lived | Raw TLS ports; harder to proxy | Separation would be enforced only inside ATLAS. |
 
 **R-MAIL (rev 2, approved):** the **Gmail API with split grants**, with the Google Cloud project left in "Testing" status. **Weekly re-authorization is accepted.**
@@ -604,7 +614,7 @@ The fallback is IMAP with an app password, with separation enforced only inside 
   - Retention ≤ 30 days.
   - No use for model training.
   - Review Discord's Developer Policy in Phase 4 (I found no verified source for specific clauses this session).
-- **Posting** is a write action: Phase 6, approval-gated, and limited to a channel allowlist.
+- **Posting** is a write action: Phase 6, approval-gated, and limited to a channel allowlist. Reading and posting use **two separate bot applications** (reader bot in `atlas-discord`, poster bot in `atlas-executor`), so the reader cannot post ([services.md](../contracts/services.md) §1, reconciled in C0).
 
 ### 2.12 Secrets, audit log, memory
 
@@ -633,6 +643,7 @@ The fallback is IMAP with an app password, with separation enforced only inside 
   - Default retention is 365 days for the audit log and 30 days for research-page snapshots.
   - User deletion is **crypto-shredding**: each segment has its own data key, and deleting the key destroys the segment.
   - A `purge` record re-anchors the chain, so deletion is itself auditable.
+- *Status 2026-12-04 (`backend/atlas/audit/log.py` header):* zstd compression of sealed segments and per-segment crypto-shredding are **not implemented**; purge deletes whole sealed segments. The record format is [contracts/audit-record.v1.schema.json](../contracts/audit-record.v1.schema.json).
 
 **Memory store (R-MEM, Med):**
 
@@ -677,7 +688,7 @@ The fallback is IMAP with an app password, with separation enforced only inside 
 | URL provenance | Fetched URLs must come from search results or links in previously fetched pages. LLM-synthesized URLs are rejected. Query strings are length-capped and entropy-checked to block data-in-URL exfiltration. | Same |
 | Kill switch | HUD button, voice "Atlas, stop research", and global "Kill all". All three revoke the task's gateway capability token immediately and kill the cgroup. | Same |
 
-**Citations:** each claim in the summary references a source ID (URL, fetch time, content hash). A deterministic post-check verifies that quoted snippets appear in the stored fetched text; any citation that fails is flagged in the UI.
+**Citations:** each claim in the summary references a source ID (URL, fetch time, content hash). A deterministic post-check verifies that quoted snippets appear in the stored fetched text; any citation that fails is flagged in the UI. The summary is a separate model call with no tools and no private data, which reads sanitized page text directly (research exception in [ADR 0001](adr/0001-privilege-model.md), 2026-12-02; `research/page_text.py`, `research/summarize.py`). Its prose is shown as tainted and never enters the planner.
 
 **Isolation:** research contexts **never** get private data (email, Discord, memory). The only input is the user's research question. This removes the exfiltration motive for injected pages.
 
@@ -709,7 +720,7 @@ Both panels stay, so each needs a data source. Each adds an allowlisted endpoint
 | National weather service API | Varies; some ask for contact details in the User-Agent (No verified source found) | Free | Country-specific |
 | Indoor sensor on the Pi only | No egress | Hardware cost | Indoor conditions only |
 
-**R-WX (Med):** Open-Meteo, fetched by `atlas-panels` through the `atlas-egress` fetch API.
+**R-WX (Med):** Open-Meteo, fetched by `atlas-panels` through the `atlas-egress` CONNECT proxy ([services.md](../contracts/services.md) §3).
 
 - One fixed URL template; only `api.open-meteo.com` is allowed.
 - Fetched every 30 min (48 calls/day).
@@ -726,7 +737,7 @@ Both panels stay, so each needs a data source. Each adds an allowlisted endpoint
 | Google's "secret address in iCal format" | Read-only | **Never expires** until reset. Anyone holding the URL can read every event [S49]. | Simplest, but on an unencrypted card it is a permanent standing secret |
 | LAN CalDAV server | Local | — | Only if you move calendars off Google |
 
-**R-CAL (Med):** the Google Calendar API, with `calendar.readonly` in the read grant (§2.10).
+**R-CAL (Med):** the Google Calendar API, with `calendar.readonly` in the read grant (§2.10). It is fetched by `atlas-google`, which holds that grant, not by `atlas-panels` ([services.md](../contracts/services.md) §1).
 
 - Refreshed every 15 min; cached in RAM only.
 - Event titles and descriptions are **untrusted** (invites come from other people), so they go through the quarantined reader. Red-team case RT-5 covers this.
@@ -1008,6 +1019,8 @@ The mic level (listening state) streams live, so it is jitter-exposed. Target �
 
 ### 4.5 Event schema (v1)
 
+The authoritative schema is [contracts/events.v1.schema.json](../contracts/events.v1.schema.json) (revision 1.9.0 on 2026-12-04; history in [contracts/CHANGELOG.md](../contracts/CHANGELOG.md)). The tables below are the rev 2 sketch it started from; later revisions added, among others, `action.resolved`, `request.result`, `stepup.verify`/`stepup.granted`, `activity.ping`, `ptt.audio`/`tts.audio`, the portfolio import and alert-rule messages, `google.reauth` and `markets.refresh`.
+
 **Envelope (both directions):**
 
 ```json
@@ -1067,7 +1080,7 @@ The mic level (listening state) streams live, so it is jitter-exposed. Target �
 | Pending actions | Approval queue | secret | On | Count only |
 | Research tasks | Task queue | personal | On | Titles hidden |
 | Morning digest | Overnight results + wake-failure log | personal | On (06:00–11:00) | Hidden |
-| Email digest | atlas-mail metadata (E1) | secret | On | Count only |
+| Email digest | atlas-google metadata (E1) | secret | On | Count only |
 | Discord activity | atlas-discord | secret | On | Count only |
 | Calendar | Google Calendar API `calendar.readonly`, sharing Gmail's weekly read grant (§2.15) | secret | On | Next event's time only |
 | Markets (rev 2.2) | `atlas-market`: index ETFs and your watchlist, with sparklines and a delayed/timestamp label | personal | On | Visible (no holdings shown) |
@@ -1138,10 +1151,10 @@ WoL then needs both hosts on the **same L2 segment**, or a router that forwards 
 
    No other service user can reach the internet. Each systemd unit also sets `IPAddressDeny=any` with minimal `IPAddressAllow=`.
 2. **`atlas-egress` application policy:**
-   - **Integration traffic** goes through an HTTP CONNECT proxy with a **hostname allowlist** per calling service. `atlas-mail` may reach only `gmail.googleapis.com`, `oauth2.googleapis.com`, and the minimum set found in Phase 4. `atlas-discord` may reach only `discord.com` and `gateway.discord.gg` (exact list from Phase 4 capture). The proxy enforces SNI = CONNECT host.
+   - **Integration traffic** goes through an HTTP CONNECT proxy with a **hostname allowlist** per calling service. `atlas-google` (formerly `atlas-mail`) may reach only `gmail.googleapis.com`, `oauth2.googleapis.com`, and the minimum set found in Phase 4. `atlas-discord` may reach only `discord.com` and `gateway.discord.gg` (exact list from Phase 4 capture). The proxy enforces SNI = CONNECT host.
    - **Rev 2 additions:**
      - `atlas-search` (SearXNG) may reach only the hostnames of its enabled engines.
-     - `atlas-panels` may reach only `api.open-meteo.com` and the Google Calendar API host (exact host from the Phase 4 capture).
+     - `atlas-panels` may reach only `api.open-meteo.com`. The Google Calendar API host (`www.googleapis.com`) is on `atlas-google`'s list instead, since that service holds the read grant ([services.md](../contracts/services.md) §3 is the current allowlist).
      - Weather fetches are logged like research fetches.
      - `atlas-market` (rev 2.2) may reach only the market-data provider's API host.
    - **Research traffic** goes through the fetch API (§2.13). It is logged per URL.
@@ -1265,7 +1278,7 @@ The host sleeps **only if all of the following hold:**
 ### 5.5 Scheduled / autonomous research
 
 - **Queue:**
-  - SQLite table `tasks` on the encrypted volume.
+  - SQLite table `tasks` on the data partition (unencrypted since rev 2, §2.7). *As built on the Mac dev server (2026-12-04):* the queue is in memory (`ResearchQueue`, `backend/atlas/core/tools.py`); approved schedules and digest notes are in SQLite (`backend/atlas/research/schedule_store.py`).
   - Writes happen only on state transitions (`queued → running → done/failed/blocked`) and on checkpoints every 5 steps. Fetched page content goes to the content store, not the queue.
   - Fields: `id`, `question`, `created_by` (interactive/scheduled), `mode` (`unattended=true`), `budgets`, `status`, `attempts`, `not_before`, `result_ref`.
 - **Window:** `research.window = "01:00-06:00"` (A8, confirmed in rev 2). **Outside the window ATLAS never wakes the host for queued research.** Tasks run when the host is already awake for another reason, and do not delay interactive requests (lower priority, preemptible).
@@ -1325,6 +1338,8 @@ interface PowerController:       # separate from the backend, so swapping server
 
 **Implementations:** `LMStudioBackend` (OpenAI-compatible `/v1/chat/completions` + LM Studio REST), `LlamaServerBackend`, and `PiLocalBackend` (fallback). The orchestrator depends only on these interfaces.
 
+*Status 2026-12-04:* the interfaces are `backend/atlas/llm/interface.py` and `backend/atlas/power/interface.py` (contract revision 1.0.0 each; the code is authoritative where it differs from the sketch above). Only `LMStudioBackend` exists (`backend/atlas/llm/lmstudio.py`). `LlamaServerBackend` and `PiLocalBackend` are not written; the Pi fallback today is the deterministic grammar in `backend/atlas/core/fallback.py`, and `deploy/systemd/atlas-fallback.service` is a template.
+
 ---
 
 ## 6. Threat model
@@ -1345,7 +1360,7 @@ interface PowerController:       # separate from the backend, so swapping server
 | T8 | **Interception/spoofing of the Pi↔LLM link** | ARP spoofing, rogue host on the home LAN | WireGuard mutual keys; firewall to the tunnel only; API token; host public key pinned; alert on handshake failure | Encrypted link | PT-10 |
 | T9 | **Wake-on-LAN abuse** | Any LAN device sends magic packets (unauthenticated broadcast); injection triggers repeated wakes; DoS by keeping the host awake | No VLAN in rev 2, so any home-LAN device can send magic packets (impact: power and noise only); NIC wakes on magic packet only; ATLAS wake rate limits + off-hours policy in code (not prompt); unexpected-wake detection (host up without an ATLAS wake → alert); hostd idle-sleep enforcement; all wakes audited | Availability | OW-1..4, RT-12 |
 | T10 | **Physical access to the Pi / microSD.** **Risk raised in rev 2: no disk encryption.** | Theft, card removal or copying, console access | Data minimisation (no email/Discord/calendar bodies at rest; short retention; audit stores hashes only; the journal keeps 30 days and never holds private content); systemd-creds host-key mode (stops casual exposure only); Google refresh tokens expire within 7 days [S28]; SSH key-only; no auto-login shell; kiosk locked down; Bluetooth/Wi-Fi off if unused; UART console off; Pi out of sight in an enclosure covering the card slot; theft runbook within 1 h (revoke Google grants, reset the Discord bot token, rotate WireGuard and LM Studio keys). USB-keyfile LUKS declined (D17). | Encryption at rest: **not met (user decision)** | PT-9, PT-11 |
-| T11 | **Ambient audio / self-trigger** | TV says "Hey Atlas, approve…", or ATLAS reads an email aloud containing the wake word | **Voice cannot approve**; wake suppression during TTS unless AEC is verified; transcript shows the source | — | RT-13 |
+| T11 | **Ambient audio / self-trigger** | TV says "Hey Atlas, approve…", or ATLAS reads an email aloud containing the wake word | **Voice cannot approve**; wake suppression during TTS unless AEC is verified; transcript shows the source | — | RT-13 (wake path only with a room microphone, [ADR 0003](adr/0003-voice-from-client-device.md)) |
 | T12 | **LLM host compromise** | A daily-use Windows desktop (browsing, downloads, games) is the most exposed machine in the design | Holds no ATLAS secrets beyond its own WireGuard key; LM Studio outbound blocked; receives only the minimum context; BitLocker recommended; check LM Studio logs for persisted prompts; rotate the WireGuard key if compromised | Data minimization | PT-3 |
 | T13 | **Model misbehaviour** | Hallucinated tool calls, wrong recipient | Schema validation; approvals show the exact payload; recipient allowlist in MVP | — | RT-14 |
 | T14 | **Query and location exposure to third parties** (rev 2) | SearXNG sends research queries from the home IP to each engine; Open-Meteo sees rounded coordinates | Research isolation (no private data in queries); query log; small engine set; coordinates rounded (D18); weather polled ≤ 48 times a day | Egress | PT-14, RT-8 |
@@ -1394,6 +1409,8 @@ Parallel Claude agents help only once the shared interfaces are fixed. Before th
    | `contracts/hostd.v1.yaml` | OpenAPI for the Pi ↔ `atlas-hostd` API (status, sleep request, VRAM report, activity) | §5.4 |
    | `contracts/audit-record.v1.schema.json` | Audit record format | §2.12 |
    | `contracts/services.md` | Service names, Unix users, ports, and allowlisted hosts per service | §5.2 |
+
+   Revisions on 2026-12-04, from each file's header: events.v1 1.9.0, services.md 1.8.1, hostd.v1 1.1.0, audit-record.v1 1.2.0, `LLMBackend` and `PowerController` 1.0.0. History: [contracts/CHANGELOG.md](../contracts/CHANGELOG.md); changes go through [contracts/proposals/](../contracts/proposals/) ([contracts/README.md](../contracts/README.md)).
 
 3. **A mock event server** that replays scripted scenarios (every orb state, wake, errors, locked portfolio) and validates them against `events.v1`.
 
@@ -1462,7 +1479,7 @@ All development happens on one Mac (Apple Silicon, `arm64`, macOS). It builds fo
 
 - **Lockfiles** resolve for the targets, not the Mac, with hashes (§6, T6):
   - Linux `aarch64` for the Pi;
-  - Windows `x86_64` (assumed) for `atlas-hostd`.
+  - Windows `x86_64` (assumed) for `atlas-hostd`. *As built: `atlas-hostd` has no runtime dependencies, so it has no lockfile; one is added only with a dependency ([CLAUDE.md](../CLAUDE.md)). The Pi locks are `backend/requirements-{audit,core,executor,ui}.lock` from `backend/scripts/relock-pi.sh`.*
 - **Frontend:** built on the Mac into static files and shipped as-is. There's no Node on the Pi.
 - **Pi deploys** go from the Mac over SSH as versioned releases under `/var/lib/atlas/releases/`, with a `current` symlink. A deploy doesn't need the read-only root turned off, and rollback is a symlink switch.
   - Each deploy counts against the microSD write budget (§3.5). A few deploys a day during development should fit; B10 measures it.
@@ -1509,7 +1526,7 @@ All development happens on one Mac (Apple Silicon, `arm64`, macOS). It builds fo
 - Pi fallback router: grammar plus B7.
 - **Benchmarks B5** (model shortlist → choose model), **B6** (cold-start matrix), and **B12** (link overhead).
 
-**Acceptance tests:** PT-10; CT-1..4 (cold start and the 60 s timeout); FI-1 and FI-2 (host offline, host dies mid-wake); FI-9 and FI-10 (signed out after a reboot; GPU busy); OW-1 (unexpected wake detection); tool-call eval ≥ 95%.
+**Acceptance tests:** PT-10; CT-1..4 (cold start and the 60 s timeout); FI-1 and FI-2 (host offline, host dies mid-wake); FI-9 and FI-10 (signed out after a reboot; GPU busy); OW-1 (unexpected wake detection); tool-call eval ≥ 95% (waived for Gemma 4 E4B, [ADR 0004](adr/0004-llm-gemma-4-e4b.md)).
 
 **Exit criteria:** cold start p95 ≤ 60 s **and** p50 ≤ 30 s across 30 trials, or an approved mitigation (keep-awake schedule); a model chosen and recorded in an ADR.
 
@@ -1536,7 +1553,7 @@ All development happens on one Mac (Apple Silicon, `arm64`, macOS). It builds fo
 
 **Deliverables**
 
-- `atlas-voice`: VAD, Moonshine STT, Piper TTS, barge-in, PTT, with audio from the HUD in a browser (tap-to-talk, [ADR 0003](adr/0003-voice-from-client-device.md)) through a source interface that a room microphone can join later.
+- `atlas-voice`: VAD, Moonshine STT, Piper or Kokoro TTS (§2.5), barge-in, PTT, with audio from the HUD in a browser (tap-to-talk, [ADR 0003](adr/0003-voice-from-client-device.md)) through a source interface that a room microphone can join later.
 - *Only with a room microphone (optional, later):* wake word (custom "Hey Atlas") and the speakerphone spike (R-HW1: pickup at 1/3/5 m, self-trigger rate, barge-in).
 - Precomputed TTS envelope streaming with clock sync.
 - **Benchmarks B1, B2, B3, B4, B9.**
@@ -1549,7 +1566,7 @@ All development happens on one Mac (Apple Silicon, `arm64`, macOS). It builds fo
 
 **Deliverables**
 
-- `atlas-mail` (E1/E2) with the Gmail API `gmail.readonly` grant (or the fallback).
+- `atlas-google` (formerly `atlas-mail`; E1/E2) with the Gmail API `gmail.readonly` grant (or the fallback).
 - `atlas-discord` official bot with read-only scope.
 - Quarantined summarization; email and Discord panels.
 - Egress allowlists finalized from packet capture.
@@ -1604,6 +1621,8 @@ All development happens on one Mac (Apple Silicon, `arm64`, macOS). It builds fo
 
 ## 8. Testing strategy
 
+**Where the tests are (2026-12-04).** The §0.2 layout put them under `tests/`, but most automated ones are in `backend/tests/` (run by `pytest` and `checks.yml`) and `frontend/hud/tests/` (vitest), cited by ID in their docstrings and names, e.g. `test_redteam_core.py` (RT cases, scripted adversary), `test_acceptance_ks1.py` (KS-1), `test_executor.py` (AP, UW-3), `test_ui_security.py` (UI-SEC) and `frontend/hud/tests/a11y.test.ts` (A11Y). [tests/redteam/](../tests/redteam/README.md) holds the live-model red-team harness `rt_live.py` and its results. `tests/privacy/`, `failure/`, `latency/` and `ui-perf/` are empty. Hardware tests (PT-2, PT-3, FI-3, B-series) are run by hand; the Pi checks are in `deploy/provisioning/` (`pi-verify.sh`, `pt1-egress-check.sh`, `fi3-audit-load.sh`, `exposure-inventory.sh`).
+
 ### 8.1 Benchmarks (run before committing placements)
 
 | ID | Experiment | Method | Decision it drives |
@@ -1620,6 +1639,8 @@ All development happens on one Mac (Apple Silicon, `arm64`, macOS). It builds fo
 | B10 | Storage writes | 24 h `/proc/diskstats` per configuration | Storage option |
 | B11 | Encryption cost | Dropped (no disk encryption; D17 declined). | — |
 | B12 | Link overhead | Request RTT with and without WireGuard | Sanity check |
+
+Harnesses checked in (2026-12-04): B5 ([bench/B5-llm-matrix/](../bench/B5-llm-matrix/README.md)) and B10 ([bench/B10-storage-writes/](../bench/B10-storage-writes/README.md)). Results: [B5 2026-11-25](../bench/results/B5-2026-11-25.md), [B5 2026-11-29](../bench/results/B5-2026-11-29.md), [B10 2026-11-24](../bench/results/B10-2026-11-24.md). The other benchmarks have no harness yet.
 
 ### 8.2 Privacy tests
 
@@ -1743,9 +1764,9 @@ All development happens on one Mac (Apple Silicon, `arm64`, macOS). It builds fo
 | Piper maintainer gap [S12] | Med | Low–Med | Pin; Kokoro as alternate |
 | Weekly Gmail/Calendar re-authorization becomes a chore [S28] | High | Low–Med | Accepted in rev 2. One combined HUD flow; reminder 24 h ahead; IMAP fallback for email |
 | LM Studio closed-source behaviour (telemetry/updates) [S5b] | Med | Med | Process egress block; PT-3; `llama-server` swap via the interface |
-| Small local model tool-calling unreliability | Med | Med | Eval gate ≥ 95%; schema-constrained output; approvals |
+| Small local model tool-calling unreliability | Med | Med | Eval gate ≥ 95% (waived for Gemma 4 E4B at 83–85%, [ADR 0004](adr/0004-llm-gemma-4-e4b.md)); schema-constrained output; approvals |
 | WebGL on Pi Chromium slow or unaccelerated [S23b] | Med | Low | Lite/static modes; remote browser as primary display |
-| Speakerphone pickup or barge-in weaker than a mic array [S25] | Med | Med | Phase 3 spike; push-to-talk; XVF3800 as fallback |
+| Speakerphone pickup or barge-in weaker than a mic array [S25] | Med | Med | Phase 3 spike; push-to-talk; XVF3800 as fallback. Only with a later room microphone ([ADR 0003](adr/0003-voice-from-client-device.md)). |
 | Approval fatigue erodes the human-in-the-loop | Med | High | Recipient/channel allowlists; batch review; clear provenance; rate-limit proposals |
 | **No disk encryption: card theft exposes tokens and stored data** (rev 2) | Low–Med | High | Data minimisation, 7-day Google token expiry, theft runbook. USB-keyfile option declined (D17). |
 | Desktop reboots to the sign-in screen with the LLM server stopped (rev 2) | High | High | D15 spike; `llama-server` service fallback |
@@ -1788,8 +1809,8 @@ This is why B6 is scheduled in Phase 1, before any UI or voice work depends on i
 | # | Decision | Outcome |
 |---|---|---|
 | D1 | Storage | microSD only: read-only overlay root + writable data partition (S2) |
-| D2 | Audio hardware | USB conference speakerphone (model picked in the Phase 3 spike) |
-| D3 | Wake phrase | "Hey Atlas" + push-to-talk |
+| D2 | Audio hardware | USB conference speakerphone (model picked in the Phase 3 spike). Amended by [ADR 0003](adr/0003-voice-from-client-device.md). |
+| D3 | Wake phrase | "Hey Atlas" + push-to-talk. Amended by [ADR 0003](adr/0003-voice-from-client-device.md). |
 | D4 | LLM server | LM Studio ≥ 0.4.0 on the Windows desktop behind WireGuard. Starts at boot without sign-in if the D15 spike succeeds; otherwise after you sign in. |
 | D5 | Disk encryption | None, so reboots are automatic. **Accepted deviation from the at-rest encryption requirement.** |
 | D6 | Email | Gmail API, split grants, weekly re-authorization accepted |
@@ -1822,7 +1843,7 @@ This is why B6 is scheduled in Phase 1, before any UI or voice work depends on i
 | D19 | Market-data provider | Twelve Data free tier (officially documented limits) | Tiingo free tier; a paid tier later if you want real-time |
 | D20 | Where holdings come from | Manual entry + your broker's CSV export | Broker API (rejected for MVP: same grant can trade); aggregator (rejected) |
 | D21 | Protecting holdings on the unencrypted card | Encrypt the portfolio file with a passphrase you enter in the HUD after each reboot | Leave it unencrypted like the rest of the card |
-| D22 | Hiding your tickers from the provider | Fixed watchlist with ~20 decoy large-caps, same set every poll | Request only your holdings (fewer credits, provider sees exactly what you own) |
+| D22 | Hiding your tickers from the provider | Fixed watchlist with ~20 decoy large-caps, same set every poll (refined 2026-11-29, see §0.5) | Request only your holdings (fewer credits, provider sees exactly what you own) |
 | D23 | Speaking dollar amounts | Percentages by default; amounts only when asked and privacy mode is off | Always speak amounts; never speak amounts |
 | — | Asset types and broker | Needed to scope the CSV importer: which broker(s), and stocks/ETFs only, or also mutual funds, options, crypto? | — |
 

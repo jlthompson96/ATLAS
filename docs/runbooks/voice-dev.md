@@ -13,11 +13,11 @@ brew install python@3.13                                              # once
 cd backend
 python3.13 -m venv .venv-voice
 .venv-voice/bin/pip install --require-hashes -r requirements-voice.lock
-.venv-voice/bin/python -m atlas.voice fetch --models .atlas-dev/models   # ~310 MB, SHA-256 checked
+.venv-voice/bin/python -m atlas.voice fetch --models .atlas-dev/models   # ~500 MB (every pinned voice), SHA-256 checked
 .venv-voice/bin/python -m atlas.voice selftest --models .atlas-dev/models
 ```
 
-The self-test has Piper say a sentence and Moonshine transcribe it. Expect something like `stt: 'The weather in Boston is sunny and 72 degrees.'` and `word overlap 80%` (Moonshine writes numbers as digits).
+The self-test has the default voice (`jarvis-deep`, Kokoro; `--tts-voice lessac` for Piper) say a sentence and Moonshine transcribe it. Expect something like `stt: 'The weather in Boston is sunny and 72 degrees.'` and `word overlap 80%` (Moonshine writes numbers as digits).
 
 What gets installed (`requirements-voice.lock`, hash-pinned, Mac only, never shipped):
 
@@ -159,8 +159,8 @@ browser (AudioWorklet → 16 kHz s16le, 100 ms ptt.audio frames)
   └─WSS─▶ atlas-ui  VoiceDesk: one recording at a time, ≤ 30 s, ≤ 1.5× real time, chunks in order
               ├─ voice.sock ─▶ atlas-voice: Moonshine STT → text
               ├─ core.sock: voice.start / voice.input / voice.cancel / voice.spoken ─▶ atlas-core (runs the turn, owns the orb)
-              └─ assistant transcript.final (source "voice") → voice.sock tts → Piper → tts.audio to that device only
-                                                                                   + audio.level (tts) to every device
+              └─ assistant transcript.final (source "voice") → voice.sock tts → Piper/Kokoro → tts.audio to that device only
+                                                                                         + audio.level (tts) to every device
 ```
 
 On the Mac, the dev runner starts atlas-voice itself (`.venv-voice/bin/python -m atlas.voice serve --dev-peers`) on a private `voice.sock` next to `core.sock`. `--dev-peers` accepts any process of your own user, because a Mac has no `atlas-ui` Unix user; the socket's directory is 0700.

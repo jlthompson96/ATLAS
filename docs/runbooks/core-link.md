@@ -60,12 +60,14 @@ ATLAS_CORE_ARGS="--backend lmstudio --model google/gemma-4-e4b --reasoning-effor
 
 ## 4. Pi: provision and deploy
 
+Put your admin user, LAN range and broadcast address in place of `admin`, `192.0.2.0/24` and `192.0.2.255`. Those are documentation placeholders (and `provision-pi.sh`'s defaults), not the real network.
+
 ```sh
 cd ~/atlas-deploy/provisioning
-sudo ATLAS_ADMIN_USER=joe ATLAS_LAN_CIDR=192.168.0.0/24 ATLAS_LAN_BROADCAST=192.168.0.255 \
+sudo ATLAS_ADMIN_USER=admin ATLAS_LAN_CIDR=192.0.2.0/24 ATLAS_LAN_BROADCAST=192.0.2.255 \
   ATLAS_LAN_PREFIX6=fd00::/8 ./provision-pi.sh --dry-run
 # read the plan: wg0 configured, "write /etc/systemd/system/atlas-core.service.d/link.conf", no "error:"
-sudo ATLAS_ADMIN_USER=joe ATLAS_LAN_CIDR=192.168.0.0/24 ATLAS_LAN_BROADCAST=192.168.0.255 \
+sudo ATLAS_ADMIN_USER=admin ATLAS_LAN_CIDR=192.0.2.0/24 ATLAS_LAN_BROADCAST=192.0.2.255 \
   ATLAS_LAN_PREFIX6=fd00::/8 ./provision-pi.sh
 ```
 

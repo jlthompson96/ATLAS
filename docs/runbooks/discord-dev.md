@@ -83,7 +83,7 @@ rm ~/atlas-poster-token.txt
 .venv/bin/python -m atlas.ui_server.dev --discord-notify ...
 ```
 
-When an action becomes pending, ATLAS posts a short notice (kind + approval-card summary only — never recipients, bodies, or `payload_canonical`). Approve or deny still happens in the HUD with the step-up PIN.
+When an action becomes pending, ATLAS posts one fixed sentence with the action kind (never the approval-card summary, recipients, bodies, or `payload_canonical`; `atlas/integrations/discord/notify.py`). Approve or deny still happens in the HUD with the step-up PIN.
 
 To **send** approved `discord.post` messages into that same channel, also pass `--discord-post` (phase6-dev.md). The reader bot still must not have Send Messages.
 

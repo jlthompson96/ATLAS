@@ -28,7 +28,7 @@ The planner never sees raw untrusted text (PLAN §2.9 rule 1). That's why planne
 
 ## Run
 
-Use the dev link from [llm-link-dev.md](../../docs/runbooks/llm-link-dev.md) until WireGuard is up. It has the same security caveats: plain HTTP on the home LAN, a token in a file, Serve on Local Network turned off afterwards. For each model in the matrix:
+Use the dev link from [llm-link-dev.md](../../docs/runbooks/llm-link-dev.md). The WireGuard tunnel carries only atlas-core's traffic ([wireguard.md](../../docs/runbooks/wireguard.md)), so `b5.py`'s default `--base-url` (`http://10.77.0.2:1234`) doesn't reach the desktop from the Mac. The dev link has the same security caveats: plain HTTP on the home LAN, a token in a file, Serve on Local Network turned off afterwards. For each model in the matrix:
 
 1. On the desktop, load the model in LM Studio with the context you want to test (16K for interactive use, PLAN §2.8). Unload everything else.
 2. Note the VRAM in use with the model loaded: `nvidia-smi --query-gpu=memory.used,memory.total --format=csv`.
@@ -49,7 +49,7 @@ A run makes 1 + 5 perf requests and 150 graded turns. With a 47 tok/s model that
 .venv/bin/python ../bench/B5-llm-matrix/b5.py report ../bench/B5-llm-matrix/raw/*.json
 ```
 
-Paste the output into `bench/results/B5-<date>.md`, with the hardware (RTX 4060 Ti 8 GB, 64 GiB RAM; [desktop inventory](../../docs/inventory/desktop-2026-11-25.md)) and the LM Studio version. The chosen model then goes into an ADR (Phase 1 exit criterion).
+Paste the output into `bench/results/B5-<date>.md`, with the hardware (RTX 4060 Ti 8 GB, 64 GiB RAM; [desktop inventory](../../docs/inventory/desktop-2026-11-25.md)) and the LM Studio version. The chosen model then goes into an ADR (Phase 1 exit criterion): [ADR 0004](../../docs/adr/0004-llm-gemma-4-e4b.md), Gemma 4 E4B.
 
 To check the plumbing without the desktop, run `b5.py run --backend oracle --repeat 1`. It should score 50/50.
 
@@ -69,5 +69,5 @@ Candidates from PLAN §2.8: Qwen3.5-9B Q4_K_M, Gemma 4 E4B, Gemma 4 26B-A4B (MoE
 
 ## Findings from building the harness
 
-- **No reply to a sender with a display name.** `read_index` binds the sender as `$FROM_n` holding the raw `From` header (`Dana <dana@example.org>`). `propose_action` then refuses it as `to` (`INVALID_RECIPIENT`), so ATLAS can't propose a reply to most real mail. Case N31 uses a bare-address sender for now. A fix belongs in `atlas.core.pending` (extract the angle-bracket address, as `ItemIndex.contact_name` does) and is security-relevant, so it goes in its own change.
-- **Discord channels by name.** The planner can't learn channel IDs. `channel_labels` exist but aren't shown in the tool spec, so case N16 gives the ID in the request.
+- **No reply to a sender with a display name** (fixed since). `read_index` binds the sender as `$FROM_n` holding the raw `From` header (`Dana <dana@example.org>`), and `propose_action` used to refuse it as `to` (`INVALID_RECIPIENT`). `atlas.core.pending` now takes the address out of a `$FROM_n` with `mailbox_address`; any other `$VAR` or literal must still be a bare address. Case N31 still uses a bare-address sender.
+- **Discord channels by name** (fixed since). The planner couldn't learn channel IDs. `ProposeAction` now lists the allowlisted channels in its description (`atlas.core.tools`), and `resolve_channel_id` in `atlas.core.pending` accepts a `#name`, or no `channel_id` when only one channel is allowlisted. Case N16 still gives the ID in the request.
