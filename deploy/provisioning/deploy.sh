@@ -55,7 +55,9 @@ if [ "$DRY_RUN" = "1" ]; then
   version="DRY-RUN"
   log "[dry-run] would reserve the next numeric release version from the Pi"
 else
-  version="$(remote "${release_cmd[@]}" allocate-version)"
+  # An atlas-release from before numbered releases prints its usage to stdout and exits 2: say so, don't exit silently.
+  version="$(remote "${release_cmd[@]}" allocate-version)" ||
+    die "the Pi could not reserve a release version: refresh atlas-release (runbook deploy-mac-to-pi.md, section 1)"
   [[ "$version" =~ ^[1-9][0-9]{0,14}$ ]] || die "Pi returned an invalid release version"
 fi
 work="$(mktemp -d)"

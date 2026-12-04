@@ -597,7 +597,7 @@ def test_scripts_exist() -> None:
     assert {p.name for p in SCRIPTS} >= {
         "lib.sh", "provision-pi.sh", "deploy.sh", "atlas-release.sh", "store-credential.sh", "gen-audit-keys.sh",
         "pt1-egress-check.sh", "exposure-inventory.sh", "fi3-audit-load.sh", "atlas-backup-mount.sh",
-        "gen-backup-key.sh",
+        "gen-backup-key.sh", "ship-to-pi.sh",
     }  # fmt: skip
 
 
