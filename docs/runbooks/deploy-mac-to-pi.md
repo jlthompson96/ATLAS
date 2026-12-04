@@ -268,7 +268,11 @@ ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$PI_USER@$PI_HOST" \
 
 The pattern covers every enabled service: `atlas-audit`, `atlas-egress`,
 `atlas-core`, `atlas-ui`, `atlas-google`, `atlas-discord`, `atlas-executor`,
-`atlas-panels` and `atlas-market` (`services.conf`). Then exercise the user-visible path affected by the change (for
+`atlas-panels` and `atlas-market` (`services.conf`). In the HUD, **Settings →
+Display → Release** shows the release number and commit the page was built for
+(for example `1 · 174b9df`). A tab opened before the deploy shows the old release
+until it is reloaded. Builds made outside `deploy.sh` show "development build".
+Then exercise the user-visible path affected by the change (for
 example, connect to the HUD and verify the updated behavior). For changes to
 Pi hardening, firewall, systemd or storage behavior, also run the checks in
 [pi-verification.md](pi-verification.md); a successful release health check

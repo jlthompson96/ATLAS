@@ -313,4 +313,11 @@ def test_atlas_ui_refuses_to_listen_on_every_address(tmp_path: Path) -> None:
 
 
 def test_deploy_builds_the_hud_in_a_clean_environment() -> None:
-    assert 'env -i PATH="$PATH" HOME="$HOME" npm run -s build' in text("deploy.sh")
+    deploy = text("deploy.sh")
+    build = (
+        'env -i PATH="$PATH" HOME="$HOME" VITE_ATLAS_RELEASE="$version" VITE_ATLAS_COMMIT="$commit" npm run -s build'
+    )
+    assert build in deploy
+    # The release number and the commit (Settings shows them) are the only VITE_* variables the bundle gets.
+    assert re.findall(r"VITE_[A-Z_]+=", deploy) == ["VITE_ATLAS_RELEASE=", "VITE_ATLAS_COMMIT="]
+    assert deploy.index('version="$(remote "${release_cmd[@]}" allocate-version)"') < deploy.index(build)

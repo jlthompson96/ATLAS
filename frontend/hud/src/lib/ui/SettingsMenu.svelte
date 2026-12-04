@@ -10,6 +10,7 @@
     type TemperatureSetting,
     type TtsVoiceSetting
   } from '../state/settings.svelte';
+  import { RELEASE_LABEL } from '../release';
   import ActivityJournal from './ActivityJournal.svelte';
   import LayoutEditor from './LayoutEditor.svelte';
   import Modal from './Modal.svelte';
@@ -113,6 +114,8 @@
       </div>
 
       <dl class="kv about">
+        <dt>Release</dt>
+        <dd>{RELEASE_LABEL}</dd>
         <dt>Device</dt>
         <dd>{store.device ? `${store.device.device_id} (${store.device.role})` : '—'}</dd>
         <dt>Approvals</dt>
