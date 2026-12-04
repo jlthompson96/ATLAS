@@ -259,6 +259,88 @@ def test_revoke_closes_the_device_at_once_and_cancels_its_codes() -> None:
     run(go())
 
 
+# --- review fixes (security review of this branch) --------------------------------------------------
+
+
+def test_a_device_revoked_from_the_cli_can_do_nothing_before_its_connection_closes() -> None:
+    """F1: in the seconds before the revocation sweep closes it, a revoked phone (PIN known) could make a code that
+    redeemed afterwards. Now every frame from it is refused, and such a code never redeems."""
+
+    async def go() -> None:
+        async with Stack() as s:
+            phone_cookie = await s.pair("remote")
+            phone = await s.ws(phone_cookie)
+            assert s.server.registry.revoke(device_id_of(phone_cookie))  # the CLI path: only flips the flag
+            result = await phone.request("stepup.verify", {"pin": "0000"})
+            assert (result["ok"], result["code"]) == (False, "FORBIDDEN_DEVICE")
+            result = await phone.request("pairing.create", {"role": "remote", "step_up_token": "t" * 32})
+            assert (result["ok"], result["code"]) == (False, "FORBIDDEN_DEVICE")
+            assert s.server.pairing.waiting() == 0
+
+    run(go())
+
+
+def test_a_code_from_a_device_revoked_since_never_redeems() -> None:
+    """F1: a code made just before a revoke that skipped ``cancel_by`` (another process's write, a race)."""
+
+    async def go() -> None:
+        async with Stack() as s:
+            phone_cookie = await s.pair("remote")
+            phone = await s.ws(phone_cookie)
+            _, ticket = await create(s, phone, "remote")
+            assert s.server.registry.revoke(device_id_of(phone_cookie))  # flag only, the code is still waiting
+            assert await redeem(s, ticket["pairing_code"]) == 401
+            assert sum(1 for _, revoked in s.server.registry.list() if not revoked) == 0
+
+    run(go())
+
+
+def test_revoking_closes_every_connection_of_the_device_together() -> None:
+    async def go() -> None:
+        async with Stack() as s:
+            owner = await s.ws(await s.pair("remote"))
+            phone_cookie = await s.pair("remote")
+            tabs = [await s.ws(phone_cookie), await s.ws(phone_cookie)]
+            token = await s.step_up(owner)
+            assert (
+                await owner.request("device.revoke", {"device_id": device_id_of(phone_cookie), "step_up_token": token})
+            )["ok"]
+            for tab in tabs:
+                with pytest.raises(ConnectionClosed):
+                    async with asyncio.timeout(2):
+                        while True:
+                            await tab.conn.recv()
+
+    run(go())
+
+
+def test_a_device_name_loses_control_characters(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """F2: the name ends up in the admin's terminal (``devices``): no escape sequences."""
+    store = PairingStore(tmp_path)
+    ticket = store.issue("remote", by="dev-aaaaaaaaaaaa", name="\x1b]0;pwned\x07iPad\x1b[2J\n")
+    assert ticket.name == "]0;pwnediPad[2J"
+    registry = DeviceRegistry(tmp_path, b"k" * 32)
+    registry.add("remote", "Old\x1b[31mname")  # a name stored before this fix
+    assert cli(["devices", "--state-dir", str(tmp_path)]) == 0
+    assert "\x1b" not in capsys.readouterr().out
+
+
+def test_waiting_codes_count_against_the_device_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """F3: with room for one more device, a second code would be used up by a full registry."""
+    from atlas.ui_server import app as ui_app
+
+    monkeypatch.setattr(ui_app, "MAX_DEVICES", 2)
+
+    async def go() -> None:
+        async with Stack() as s:
+            owner = await s.ws(await s.pair("remote"))
+            assert (await create(s, owner, "kiosk"))[0]["ok"]
+            result, _ = await create(s, owner, "kiosk")
+            assert (result["ok"], result["code"]) == (False, "DEVICE_LIMIT")
+
+    run(go())
+
+
 # --- never logged -----------------------------------------------------------------------------------
 
 

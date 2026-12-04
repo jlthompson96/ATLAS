@@ -25,7 +25,7 @@ from pathlib import Path
 
 from atlas.ui_server.app import build_server
 from atlas.ui_server.config import ConfigError, credentials_dir, load_config
-from atlas.ui_server.devices import PairingStore
+from atlas.ui_server.devices import PairingStore, printable
 
 DEFAULT_STATE = Path("/var/lib/atlas/ui")  # the unit's StateDirectory=atlas/ui
 
@@ -109,7 +109,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.cmd == "devices":
         for device, revoked in registry.list():
             talk = "voice on" if device.can_talk else "voice off"
-            name = f"  {device.label}" if device.label else ""
+            name = f"  {printable(device.label)}" if device.label else ""  # never raw escapes into a terminal
             print(f"{device.device_id}  {device.role:6}  {'REVOKED' if revoked else 'active':7}  {talk}{name}")
         return 0
     if args.cmd == "voice":

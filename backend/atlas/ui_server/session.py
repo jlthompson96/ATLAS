@@ -87,6 +87,10 @@ class Backend(Protocol):
         """Unpair a device and close its connections. False if it isn't paired."""
         ...
 
+    def device_is_live(self, device_id: str) -> bool:
+        """Still paired (read live, so a revoke from the HUD or the CLI applies to the very next frame)."""
+        ...
+
     def device_can_talk(self, device_id: str) -> bool:
         """The device's current voice permission (read live, so ``voice DEVICE off`` applies at once)."""
         ...
@@ -276,6 +280,11 @@ class Session:
             return
         if seq <= self._client_seq:
             await self._result(seq, False, "SEQ_NOT_INCREASING")
+            return
+        if not self._backend.device_is_live(self.device.device_id):
+            # Revoked (HUD or CLI) but not yet disconnected: the connection closes within seconds, and until then it
+            # may do nothing at all, above all not make a pairing code that would outlive the revoke (review F1).
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device was revoked")
             return
         self._client_seq = seq
         if frame["type"] not in NO_ACTIVITY:

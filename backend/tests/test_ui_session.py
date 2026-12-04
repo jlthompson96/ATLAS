@@ -36,6 +36,9 @@ class FakeBackend:
     def device_can_talk(self, device_id: str) -> bool:
         return self.talk
 
+    def device_is_live(self, device_id: str) -> bool:
+        return True
+
     async def portfolio_unlock(self, passphrase: str) -> str | None:
         self.calls.append(("portfolio.unlock", {"passphrase_len": len(passphrase)}))
         return "NOT_AVAILABLE"

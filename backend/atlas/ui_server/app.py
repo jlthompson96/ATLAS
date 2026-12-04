@@ -326,6 +326,11 @@ class UiServer:
         if self.pair_limiter.locked(key) or self.pair_global.locked("*"):
             return _text(HTTPStatus.TOO_MANY_REQUESTS, "Too many attempts")
         used = self.pairing.redeem_entry(code)
+        if used is not None and used.by is not None and not self.registry.is_live(used.by):
+            # Made in the HUD by a device revoked since (a race with the CLI's revoke, or the seconds before its
+            # connection closed): a revoked device's codes never let anyone in (review F1). Same answer as a bad code.
+            log.warning("refused a pairing code made by revoked %s", used.by)
+            return _text(HTTPStatus.UNAUTHORIZED, "Wrong or expired code")
         if used is None:
             self.pair_limiter.failure(key)
             self.pair_global.failure("*")
@@ -468,6 +473,9 @@ class UiServer:
 
     # --- voice: frames that go around the shared model (they are per turn, not state) ---------------
 
+    def device_is_live(self, device_id: str) -> bool:
+        return self.registry.is_live(device_id)
+
     def device_can_talk(self, device_id: str) -> bool:
         return self.registry.can_talk(device_id)
 
@@ -504,11 +512,14 @@ class UiServer:
     # --- devices from the HUD (events.v1 1.10.0) ----------------------------------------------------
 
     def pairing_create(self, role: str, name: str, by: str) -> tuple[str | None, str | None, Json | None]:
+        if not self.registry.is_live(by):
+            return "FORBIDDEN_DEVICE", "This device was revoked", None
         now = asyncio.get_running_loop().time()
         recent = [t for t in self._pair_creates.get(by, []) if now - t < PAIR_CREATE_WINDOW_S]
         if len(recent) >= PAIR_CREATES:
             return "RATE_LIMITED", "Too many pairing codes; try again in a few minutes", None
-        if sum(1 for _, revoked in self.registry.list() if not revoked) >= MAX_DEVICES:
+        paired = sum(1 for _, revoked in self.registry.list() if not revoked)
+        if paired + self.pairing.waiting() >= MAX_DEVICES:  # every waiting code may become a device (review F3)
             return "DEVICE_LIMIT", f"{MAX_DEVICES} devices are paired; revoke one first", None
         try:
             ticket = self.pairing.issue("kiosk" if role == "kiosk" else "remote", by=by, name=name)
@@ -554,10 +565,13 @@ class UiServer:
             return False
         cancelled = self.pairing.cancel_by(device_id)  # a revoked device's codes must not outlive it
         log.info("revoked %s from the HUD (%d waiting code(s) cancelled)", device_id, cancelled)
-        for slot in list(self._slots.values()):
-            if slot.session.device.device_id == device_id:
-                with contextlib.suppress(Exception):
-                    await slot.ws.close(1008, "revoked")
+        # All at once: a client that stalls one close handshake must not keep its other connections open (review F1).
+        closing = [
+            slot.ws.close(1008, "revoked")
+            for slot in self._slots.values()
+            if slot.session.device.device_id == device_id
+        ]
+        await asyncio.gather(*closing, return_exceptions=True)
         return True
 
     async def _tell_redeemed(self, by: str, code_id: str, device: Device) -> None:

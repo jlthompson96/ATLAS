@@ -219,6 +219,12 @@ def set_cookie_header(token: str) -> str:
     return f"{COOKIE_NAME}={token}; Path=/; Max-Age={COOKIE_MAX_AGE_S}; Secure; HttpOnly; SameSite=Strict"
 
 
+def printable(text: str) -> str:
+    """Without control or format characters, trimmed: a device name ends up in the admin's terminal (``devices``),
+    where escape sequences would be interpreted (review F2)."""
+    return "".join(c for c in text if c.isprintable()).strip()
+
+
 def _normalize_code(code: str) -> str:
     return "".join(c for c in code.upper() if c.isalnum())
 
@@ -271,7 +277,7 @@ class PairingStore:
         if len(live) >= MAX_PENDING_CODES:
             raise OverflowError("too many unredeemed pairing codes")
         raw = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
-        code_id, expires_at, name = "pc-" + secrets.token_hex(8), self._wall() + ttl_s * 1000, name[:40]
+        code_id, expires_at, name = "pc-" + secrets.token_hex(8), self._wall() + ttl_s * 1000, printable(name)[:40]
         entry: dict[str, Any] = {"hash": _code_hash(raw), "role": role, "expires_at": expires_at, "id": code_id}
         if by is not None:
             entry["by"] = by
@@ -279,6 +285,10 @@ class PairingStore:
             entry["name"] = name
         self._codes.write({"codes": [*live, entry]})
         return PairingTicket(code_id, f"{raw[:4]}-{raw[4:]}", role, name, expires_at)
+
+    def waiting(self) -> int:
+        """Codes not yet used or expired."""
+        return len(self._live())
 
     def cancel(self, code_id: str, by: str) -> bool:
         """Stop a waiting code from working. Only the device that made it may (False otherwise, or if it's gone)."""
