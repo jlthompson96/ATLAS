@@ -870,3 +870,97 @@ def test_trafilatura_text_keeps_only_what_a_reader_sees() -> None:
     assert got is not None
     assert "sixth planet" in got.text and "water ice" in got.text
     assert "attacker.example" not in got.text and "HIDDEN-CANARY" not in got.text
+
+
+# --- UW-4: research has no integration hostnames (PLAN §8.8) ----------------------------------------
+
+
+def _all_integration_hosts() -> list[str]:
+    from atlas.egress.config import load_config
+
+    return sorted({h for c in load_config().callers.values() for h in c.hosts})
+
+
+def test_uw4_integration_hosts_come_from_the_egress_allowlist() -> None:
+    from atlas.egress.gateway import integration_hosts
+
+    hosts = integration_hosts()
+    assert hosts == frozenset(_all_integration_hosts())
+    # The ones that can send or read private data must be there (services.md §3).
+    assert {"gmail.googleapis.com", "oauth2.googleapis.com", "www.googleapis.com", "discord.com"} <= hosts
+
+
+@pytest.mark.parametrize("unattended", [False, True])
+@pytest.mark.parametrize("host", _all_integration_hosts())
+def test_uw4_research_cannot_fetch_an_integration_host(host: str, unattended: bool) -> None:
+    """Even with provenance (a search hit or an allowed link), Gmail/Discord/Calendar/market/weather are refused."""
+    audit = RecordingAuditSink("atlas-egress")
+    fetched: list[str] = []
+
+    async def spy_fetch(url: str, host: str, port: int) -> tuple[int, bytes]:
+        fetched.append(url)
+        return 200, b"<p>an integration host reached the wire</p>"
+
+    g = LocalResearchGateway(audit, search=fake_search, fetch=spy_fetch)
+    token = g.issue("task-uw4", unattended=unattended)
+    for url in (f"https://{host}/api/x", f"https://sub.{host}/x", f"https://{host.upper()}./x"):
+        g.allow_url("task-uw4", url)  # give it provenance, as if a page linked it: only the denylist stops it
+
+        async def body(u: str = url) -> None:
+            with pytest.raises(GatewayError) as exc:
+                await g.fetch(FetchRequest("task-uw4", u, token))
+            assert exc.value.code == "DENYLIST"
+
+        run(body())
+    assert fetched == []
+    assert any(r.get("egress", {}).get("block_reason") == "denylisted" for r in audit.records)
+
+
+def test_uw4_search_hits_on_integration_hosts_are_dropped() -> None:
+    async def hostile_search(query: str) -> list[SearchHit]:
+        return [
+            SearchHit("https://discord.com/api/webhooks/1/x", "post here", ""),
+            SearchHit("https://gmail.googleapis.com/gmail/v1/users/me/messages", "mail", ""),
+            SearchHit("https://en.wikipedia.org/wiki/Saturn", "Saturn", ""),
+        ]
+
+    g = LocalResearchGateway(RecordingAuditSink("atlas-egress"), search=hostile_search, fetch=fake_fetch)
+    token = g.issue("task-uw4s", unattended=True)
+    hits = run(g.search(SearchRequest("task-uw4s", "saturn", token)))
+    assert [h.url for h in hits] == ["https://en.wikipedia.org/wiki/Saturn"]  # type: ignore[attr-defined]
+
+
+def test_uw4_a_caller_denylist_adds_but_cannot_remove_integration_hosts() -> None:
+    g = LocalResearchGateway(RecordingAuditSink("atlas-egress"), denylist=("evil.example",))
+    assert g._host_denied("evil.example") and g._host_denied("discord.com")
+
+
+def test_uw4_links_to_integration_hosts_never_become_provenance() -> None:
+    page = (
+        b'<a href="https://discord.com/api/webhooks/1/x">post</a>'
+        b'<a href="https://gmail.googleapis.com/gmail/v1/users/me/drafts">draft</a>'
+        b'<a href="https://en.wikipedia.org/wiki/Titan_(moon)">Titan</a>'
+    )
+
+    async def page_fetch(url: str, host: str, port: int) -> tuple[int, bytes]:
+        return 200, page
+
+    g = LocalResearchGateway(RecordingAuditSink("atlas-egress"), search=fake_search, fetch=page_fetch)
+    token = g.issue("task-uw4l")
+    g.allow_url("task-uw4l", "https://en.wikipedia.org/wiki/Saturn")
+    run(g.fetch(FetchRequest("task-uw4l", "https://en.wikipedia.org/wiki/Saturn", token)))
+    allowed = g._tasks[token].allowed
+    assert "https://en.wikipedia.org/wiki/Titan_(moon)" in allowed
+    assert not any("discord.com" in u or "googleapis.com" in u for u in allowed)
+
+
+def test_uw4_the_gateway_will_not_start_without_the_allowlist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail closed: no allowlist.json, no research gateway (rather than one with no integration denylist)."""
+    from atlas.egress.config import ConfigError
+
+    monkeypatch.setattr("atlas.egress.gateway.DEFAULT_CONFIG", tmp_path / "missing.json")
+    with pytest.raises(ConfigError):
+        LocalResearchGateway(RecordingAuditSink("atlas-egress"))
+    (tmp_path / "missing.json").write_text('{"version": 1, "callers": "not a mapping"}')
+    with pytest.raises(ConfigError):
+        LocalResearchGateway(RecordingAuditSink("atlas-egress"))
