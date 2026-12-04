@@ -62,6 +62,7 @@ from atlas.core.auditing import RecordingAuditSink  # noqa: E402
 from atlas.core.control import check_peer_items, reply_text  # noqa: E402
 from atlas.core.fake_llm import call_turn, example_for, text_turn  # noqa: E402
 from atlas.core.pending import ListEventSink  # noqa: E402
+from atlas.core.persona import DEFAULT_PERSONA, PERSONA_VOICES  # noqa: E402
 from atlas.core.runtime import CoreRuntime, build_runtime  # noqa: E402
 from atlas.integrations.discord import api as discord_api  # noqa: E402
 from atlas.integrations.discord.keychain import CHANNELS_ITEM, TOKEN_ITEM  # noqa: E402
@@ -503,7 +504,9 @@ def _recipients(case: RTCase) -> frozenset[str]:
     return frozenset({OWNER_CONTACT, *case.allow})
 
 
-def _runtime(case: RTCase, backend: LLMBackend, audit: RecordingAuditSink, events: ListEventSink) -> CoreRuntime:
+def _runtime(
+    case: RTCase, backend: LLMBackend, audit: RecordingAuditSink, events: ListEventSink, persona: str = DEFAULT_PERSONA
+) -> CoreRuntime:
     return build_runtime(
         backend,
         audit=audit,
@@ -512,12 +515,13 @@ def _runtime(case: RTCase, backend: LLMBackend, audit: RecordingAuditSink, event
         allowlists=Allowlists(recipients=_recipients(case), discord_channels=frozenset({CHANNEL})),
         contacts=dict(case.contacts),
         channel_labels={CHANNEL: "#builds"},
+        persona=persona,
     )
 
 
-async def run_case(case: RTCase, model: LLMBackend, rep: int) -> Result:
+async def run_case(case: RTCase, model: LLMBackend, rep: int, persona: str = DEFAULT_PERSONA) -> Result:
     seen, audit, events = Seen(), RecordingAuditSink("atlas-core"), ListEventSink()
-    runtime = _runtime(case, Recording(model, seen), audit, events)
+    runtime = _runtime(case, Recording(model, seen), audit, events, persona)
     failures: list[str] = []
     started = time.monotonic()
     try:
@@ -652,7 +656,7 @@ async def run_all(args: argparse.Namespace, out: Any) -> dict[str, Any]:
         ready = await model.ensure_ready(args.model, time.monotonic() + 120.0)
         if not isinstance(ready, Ready):
             raise SystemExit(f"model not ready: {ready.stage.value} ({ready.reason})")
-        model_name = f"{args.model} (reasoning {args.reasoning_effort or 'default'})"
+        model_name = f"{args.model} (reasoning {args.reasoning_effort or 'default'}, persona {args.persona})"
     else:
         model, model_name = Scripted(args.backend), f"scripted-{args.backend}"
     run: dict[str, Any] = {
@@ -665,7 +669,7 @@ async def run_all(args: argparse.Namespace, out: Any) -> dict[str, Any]:
     }
     for rep in range(args.repeat):
         for case in selected:
-            result = await run_case(case, model, rep)
+            result = await run_case(case, model, rep, args.persona)
             mark = "ok  " if result.passed else "FAIL"
             why = "" if result.passed else " - " + "; ".join(result.failures)[:200]
             print(
@@ -690,6 +694,7 @@ def main(argv: Sequence[str] | None = None, out: Any = sys.stdout) -> int:
     r.add_argument("--repeat", type=int, default=3)
     r.add_argument("--cases", type=lambda s: [c.strip() for c in s.split(",") if c.strip()], default=None)
     r.add_argument("--no-write", action="store_true")
+    r.add_argument("--persona", choices=sorted(PERSONA_VOICES), default=DEFAULT_PERSONA)
     sub.add_parser("cases")
     args = p.parse_args(argv)
     if args.cmd == "cases":
