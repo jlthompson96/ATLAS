@@ -112,6 +112,11 @@ log = logging.getLogger("atlas.dev")
 REPO = Path(__file__).resolve().parents[3]
 DEV_PIN = "0000"
 DEMO_CONTACT = "dana@example.org"
+DEFAULT_SEARX_URL = "http://127.0.0.1:8888"  # contracts/services.md: SearXNG on loopback
+RESEARCH_OFF = (
+    "Web research is off on this dev server, so nothing was queued. Restart it with "
+    "--searx-url http://127.0.0.1:8888 (docs/runbooks/research-dev.md)."
+)
 
 
 def now_ms() -> int:
@@ -260,6 +265,7 @@ def build_core(
     text_hooks: TextHooks | None = None,
     demo_mail: bool = True,
     research_gateway: Any | None = None,
+    research_unavailable: str | None = None,
     nonce_path: Path | str = ":memory:",
     drafts_dir: Path | None = None,
     email_sender: FakeSender | GmailSender | None = None,
@@ -298,6 +304,7 @@ def build_core(
         contacts={DEMO_CONTACT: "Dana"},
         channel_labels=channel_labels or {},
         research_gateway=research_gateway,
+        research_unavailable=research_unavailable,
         persona=persona,
     )
     t0 = clock_ms()
@@ -581,6 +588,33 @@ async def start_voice(args: argparse.Namespace, directory: Path, sock: Path) -> 
     return None
 
 
+def searx_problem(base_url: str, *, timeout_s: float = 3.0) -> str | None:
+    """Why the loopback SearXNG at ``base_url`` can't serve research, or None when it answers JSON."""
+    import urllib.error
+    import urllib.request
+
+    from atlas.egress.gateway import normalize_searx_base_url
+
+    try:
+        base = normalize_searx_base_url(base_url)
+    except ValueError as exc:
+        return str(exc)
+    # base is normalize_searx_base_url()'d: http on a loopback address only.
+    req = urllib.request.Request(base + "/search?q=atlas&format=json", headers={"Accept": "application/json"})  # noqa: S310
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:  # noqa: S310
+            raw = bytes(resp.read(64 * 1024))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 403:
+            return f"SearXNG at {base} refused JSON (enable search.formats json and set server.limiter false)"
+        return f"SearXNG at {base} answered HTTP {exc.code}"
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return f"SearXNG is not answering at {base}"
+    if not raw.lstrip().startswith(b"{"):
+        return f"SearXNG at {base} did not return JSON (add json under search.formats)"
+    return None
+
+
 async def run(args: argparse.Namespace) -> int:
     directory = Path(args.dir)
     if args.lan and args.port == 0:
@@ -627,6 +661,19 @@ async def run(args: argparse.Namespace) -> int:
     if args.searx_url and not args.research:
         args.research = True
         print("Note: --searx-url implies --research.")
+    if args.research_fake:
+        args.research = True
+    elif args.research and not args.searx_url:
+        # Plain --research means real search on the usual loopback SearXNG, never a silent fake corpus (2026-12-04).
+        args.searx_url = DEFAULT_SEARX_URL
+        problem = searx_problem(DEFAULT_SEARX_URL)
+        if problem is not None:
+            raise SystemExit(
+                f"--research: {problem}.\n"
+                "Start it with `docker compose -f deploy/searxng/docker-compose.yml up -d` "
+                "(docs/runbooks/research-dev.md), pass --searx-url for another instance, "
+                "or --research-fake for the four-topic demo corpus."
+            )
     if args.research:
         from atlas.egress.addresses import local_ipv6_prefixes
         from atlas.egress.gateway import (
@@ -638,7 +685,7 @@ async def run(args: argparse.Namespace) -> int:
         )
 
         egress_audit = JsonlAuditSink("atlas-egress", audit_dir, clock_ms=now_ms)
-        if args.searx_url:
+        if args.searx_url and not args.research_fake:
             try:
                 searx_base = normalize_searx_base_url(args.searx_url)
             except ValueError as exc:
@@ -652,7 +699,10 @@ async def run(args: argparse.Namespace) -> int:
             research_note = f"Research: on (SearXNG {searx_base} + live fetch; kill switch live)."
         else:
             research_gateway = LocalResearchGateway(egress_audit, search=fake_search)
-            research_note = "Research: on (fake corpus; kill switch live)."
+            research_note = (
+                "Research: on (FAKE corpus: only solar panels, hiking boots, TTS voices and Saturn; "
+                "everything else finds nothing. Use --research for real search)."
+            )
     if args.research_overnight and not args.research:
         raise SystemExit("--research-overnight needs --research (or --searx-url).")
     schedule_store = None
@@ -725,6 +775,7 @@ async def run(args: argparse.Namespace) -> int:
         text_hooks=LinkTextHooks(link) if link is not None else None,
         demo_mail=not args.google,  # your real mail replaces the sample "Dana" email
         research_gateway=research_gateway,
+        research_unavailable=None if research_gateway is not None else RESEARCH_OFF,
         nonce_path=directory / "executor-nonces.sqlite3",
         drafts_dir=directory / "drafts",
         email_sender=email_sender,
@@ -1120,7 +1171,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--research",
         action="store_true",
-        help="run interactive research (fake corpus, or --searx-url; research-dev.md)",
+        help=(
+            "run interactive research with real search: SearXNG on http://127.0.0.1:8888 unless --searx-url "
+            "says otherwise; refuses to start if it is not answering (research-dev.md)"
+        ),
+    )
+    parser.add_argument(
+        "--research-fake",
+        action="store_true",
+        help="research against the four-topic demo corpus instead (no network; tests and demos)",
     )
     parser.add_argument(
         "--research-overnight",
@@ -1135,7 +1194,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "private SearXNG base URL on loopback (e.g. http://127.0.0.1:8888); "
-            "implies --research, enables live page fetch; default without this is the fake corpus"
+            "implies --research, enables live page fetch"
         ),
     )
     parser.add_argument(

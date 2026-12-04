@@ -32,10 +32,41 @@ from atlas.research.summarize import SUMMARIZE_DEADLINE_S, short_fallback, summa
 
 log = logging.getLogger("atlas.research")
 
-MAX_FETCHES: Final = 4
+MAX_FETCHES: Final = 4  # usable pages to gather
+MAX_TRIES: Final = 8  # search hits to try for them: many pages refuse a script (403), redirect or are too big
 LOW_COVERAGE_HITS: Final = 2
 
 ProgressFn = Callable[[Mapping[str, Any]], Awaitable[None]]
+FailureFn = Callable[[str], None]
+
+# Why a task failed, for the chat line. Codes come from the gateway; no page text is ever in these.
+_SEARCH_FAILURE: Final = {
+    "SEARCH_FAILED": "the search engine (SearXNG) did not answer or refused the query",
+    "SEARCH_UNCONFIGURED": "no search engine is configured for research",
+    "BAD_QUERY": "the question could not be used as a search query",
+}
+_SKIP_LABELS: Final = {
+    "refused": "refused the request",
+    "redirect": "redirected elsewhere (not followed)",
+    "failed": "could not be downloaded",
+    "unreadable": "had no readable text",
+}
+
+
+def search_failure_line(code: str) -> str:
+    if code.startswith("BUDGET_"):
+        return "Research stopped: the task's budget ran out before the search."
+    return "Research could not search: " + _SEARCH_FAILURE.get(code, f"the search failed ({code})") + "."
+
+
+def fetch_failure_line(n_hits: int, skipped: Mapping[str, int]) -> str:
+    if n_hits == 0:
+        return "The search returned no results for that question."
+    parts = [f"{n} {_SKIP_LABELS[k]}" for k, n in skipped.items() if n and k in _SKIP_LABELS]
+    detail = ": " + ", ".join(parts) if parts else ""
+    return f"The search found {n_hits} page(s), but none could be used{detail}."
+
+
 SummarizerFn = Callable[[str, Sequence[Claim], Sequence[Source], Sequence[str]], Awaitable[str | None]]
 
 
@@ -57,8 +88,12 @@ async def run_task(
     clock_ms: Callable[[], int],
     llm: LLMBackend | None = None,
     summarizer: SummarizerFn | None = None,
+    on_failure: FailureFn | None = None,
 ) -> str:
-    """Drive one task to ``done``, ``failed`` or ``killed``. Returns that final status."""
+    """Drive one task to ``done``, ``failed`` or ``killed``. Returns that final status.
+
+    On ``failed``, ``on_failure`` (if given) gets one plain line saying why, for the chat.
+    """
     budget = dict(BUDGET_UNATTENDED if spec.unattended else BUDGET_INTERACTIVE)
     # task.progress Budget has steps/time_s/tokens/bytes — drop pages before emitting.
     emit_budget = {k: budget[k] for k in ("steps", "time_s", "tokens", "bytes")}
@@ -101,6 +136,8 @@ async def run_task(
             await emit("killed", step=1)
             return "killed"
         log.warning("research search failed: %s", exc.code)
+        if on_failure is not None:
+            on_failure(search_failure_line(exc.code))
         await emit("failed", step=1)
         return "failed"
 
@@ -110,8 +147,11 @@ async def run_task(
     await emit("running", step=1)
 
     sources: list[Source] = []
+    skipped = {"refused": 0, "redirect": 0, "failed": 0, "unreadable": 0}
     step = 1
-    for hit in hits[:MAX_FETCHES]:
+    for hit in hits[:MAX_TRIES]:
+        if len(sources) >= MAX_FETCHES:
+            break
         if stop.is_set():
             await emit("killed", step=step)
             return "killed"
@@ -123,17 +163,22 @@ async def run_task(
                 await emit("killed", step=step)
                 return "killed"
             log.info("research fetch skipped %s: %s", hit.url.split("?", 1)[0][:60], exc.code)
+            if exc.code.startswith("BUDGET_"):
+                break  # the gateway will refuse every further fetch too
+            skipped["redirect" if exc.code == "REDIRECT" else "failed"] += 1
             await emit("running", step=step)
             continue
         used["bytes"] = min(emit_budget["bytes"], used["bytes"] + len(page.body))
         extracted = extract_research_text(page.body, status=page.status)
         if extracted is None:
             log.info("research fetch skipped %s: non_content", hit.url.split("?", 1)[0][:60])
+            skipped["refused" if 400 <= page.status < 500 else "unreadable"] += 1
             await emit("running", step=step)
             continue
         text = collapse_ws(extracted.text)
         if not text:
             log.info("research fetch skipped %s: empty_text", hit.url.split("?", 1)[0][:60])
+            skipped["unreadable"] += 1
             await emit("running", step=step)
             continue
         sid = f"src-{len(sources) + 1}"
@@ -151,6 +196,8 @@ async def run_task(
     if len(sources) < LOW_COVERAGE_HITS:
         flags.append("low_source_coverage")
     if not sources:
+        if on_failure is not None:
+            on_failure(fetch_failure_line(len(hits), skipped))
         await emit("failed", step=step, extra_flags=flags)
         return "failed"
 

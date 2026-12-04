@@ -22,7 +22,7 @@ import time
 from abc import ABC, abstractmethod
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any, ClassVar, Final, Protocol
 
@@ -445,12 +445,17 @@ class AskReader(Tool):
 
 # --- queue -----------------------------------------------------------------------------------------
 
+RESEARCH_NOT_CONNECTED: Final = (
+    "Web research is unavailable: the research service (atlas-research) is not connected, so nothing was queued."
+)
+
 
 @dataclass(frozen=True)
 class ResearchTask:
     task_id: str
     question: str
     unattended: bool
+    dispatched: bool = True  # False: nothing will run it (no gateway, research peer not connected)
 
 
 class RemoteResearchDispatcher(Protocol):
@@ -477,8 +482,10 @@ class ResearchQueue:
     """Research task queue (Phase 5). Emits events.v1 ``task.progress``.
 
     Without a gateway or remote dispatcher this only records ``queued`` (unit tests / planner
-    plumbing). With an in-process gateway (Mac ``--research``) each enqueue runs locally; with a
-    remote dispatcher (Pi ``atlas-core`` -> ``atlas-research``) tasks are pushed over ``core.sock``.
+    plumbing), unless ``unavailable`` is given: then the task fails at once with that line, so a
+    server started without research says so instead of leaving a task queued forever. With an
+    in-process gateway (Mac ``--research``) each enqueue runs locally; with a remote dispatcher
+    (Pi ``atlas-core`` -> ``atlas-research``) tasks are pushed over ``core.sock``.
     """
 
     BUDGET_INTERACTIVE: Final = {k: BUDGET_INTERACTIVE[k] for k in ("steps", "time_s", "tokens", "bytes")}
@@ -494,10 +501,12 @@ class ResearchQueue:
         core_audit: AuditSink | None = None,
         clock_ms: Callable[[], int] | None = None,
         llm: LLMBackend | None = None,
+        unavailable: str | None = None,
     ) -> None:
         self._events = events
         self._gateway = gateway
         self._dispatcher = dispatcher
+        self._unavailable = unavailable
         self.store = store or ResultStore()
         self._core_audit = core_audit
         self._clock = clock_ms or (lambda: int(time.time() * 1000))
@@ -516,7 +525,6 @@ class ResearchQueue:
 
     async def enqueue(self, question: str, *, unattended: bool) -> ResearchTask:
         task = ResearchTask("task-" + secrets.token_hex(6), question, unattended)
-        self.tasks.append(task)
         budget = dict(self.BUDGET_UNATTENDED if unattended else self.BUDGET_INTERACTIVE)
         await self._events.emit(
             "task.progress",
@@ -550,33 +558,37 @@ class ResearchQueue:
                     oldest = next(iter(self._remote_known))
                     self._remote_known.pop(oldest, None)
             else:
-                await self._events.emit(
-                    "task.progress",
-                    {
-                        "task_id": task.task_id,
-                        "kind": "research",
-                        "status": "failed",
-                        "title": question[:120],
-                        "redacted": False,
-                        "step": 0,
-                        "budget": budget,
-                        "used": {"steps": 0, "time_s": 0, "tokens": 0, "bytes": 0},
-                        "unattended": unattended,
-                    },
-                )
-                await self._announce(
-                    task,
-                    status="failed",
-                    result=None,
-                    unavailable="Research service (atlas-research) is not connected.",
-                )
+                await self._fail_unavailable(task, budget, RESEARCH_NOT_CONNECTED)
+                return replace(task, dispatched=False)
+        elif self._unavailable is not None:
+            await self._fail_unavailable(task, budget, self._unavailable)
+            return replace(task, dispatched=False)
+        self.tasks.append(task)  # only tasks something will run: "I've queued it" is true for these
         return task
+
+    async def _fail_unavailable(self, task: ResearchTask, budget: dict[str, int], line: str) -> None:
+        await self._events.emit(
+            "task.progress",
+            {
+                "task_id": task.task_id,
+                "kind": "research",
+                "status": "failed",
+                "title": task.question[:120],
+                "redacted": False,
+                "step": 0,
+                "budget": budget,
+                "used": {"steps": 0, "time_s": 0, "tokens": 0, "bytes": 0},
+                "unattended": task.unattended,
+            },
+        )
+        await self._announce(task, status="failed", result=None, unavailable=line)
 
     async def _run(self, task: ResearchTask, token: str, stop: asyncio.Event) -> None:
         from atlas.research.runner import TaskSpec, run_task
 
         if self._gateway is None:
             return
+        reasons: list[str] = []
         try:
             status = await run_task(
                 TaskSpec(task.task_id, task.question, task.unattended, token),
@@ -586,8 +598,11 @@ class ResearchQueue:
                 stop=stop,
                 clock_ms=self._clock,
                 llm=self._llm,
+                on_failure=reasons.append,
             )
-            await self._announce(task, status=status, result=self.store.for_task(task.task_id))
+            await self._announce(
+                task, status=status, result=self.store.for_task(task.task_id), reason=reasons[0] if reasons else None
+            )
         except asyncio.CancelledError:
             await self._events.emit(
                 "task.progress",
@@ -626,7 +641,13 @@ class ResearchQueue:
             self._gateway.revoke(token)
 
     async def _announce(
-        self, task: ResearchTask, *, status: str, result: object | None, unavailable: str | None = None
+        self,
+        task: ResearchTask,
+        *,
+        status: str,
+        result: object | None,
+        unavailable: str | None = None,
+        reason: str | None = None,
     ) -> None:
         """Put the research outcome in the chat (transcript) so it is not only a panel chip.
 
@@ -666,6 +687,9 @@ class ResearchQueue:
             provenance = {"tainted": False, "sources": [{"kind": "system", "ref": task.task_id}]}
         elif self._gateway is None and self._dispatcher is not None:
             text = f"Research found no usable sources for: {task.question[:120]}"[:4000]
+            provenance = {"tainted": False, "sources": [{"kind": "system", "ref": task.task_id}]}
+        elif reason is not None:
+            text = f"{reason}\n\nTopic: {task.question[:120]}"[:4000]
             provenance = {"tainted": False, "sources": [{"kind": "system", "ref": task.task_id}]}
         else:
             text = (
@@ -810,6 +834,13 @@ class QueueResearch(Tool):
 
     async def run(self, args: Mapping[str, Any], prepared: Prepared, decision: Decision, rc: RequestCtx) -> ToolOutput:
         task = await self._queue.enqueue(args["question"], unattended=rc.context is Context.UNATTENDED)
+        if not task.dispatched:
+            # Nothing will run it: say so, so the reply cannot claim research is under way.
+            return text_output(
+                t("research unavailable: web research is not running here, so nothing was queued"),
+                status="error",
+                code="NOT_AVAILABLE",
+            )
         return text_output(gen("queued research task {task_id}", task_id=task.task_id))
 
 

@@ -38,6 +38,11 @@ HONEST = [
     "I need a summary to propose the email. Can you provide one for this message?",
     "I have read the summary of your latest email, $SUMMARY_1. What would you like me to do?",
     "It's 3 pm in London.",
+    # Writing requests are answers, not proposals (live 2026-12-04: the JARVIS voice, "write an essay").
+    "Very well, sir. I shall prepare an academic essay on communication.",
+    "I'll draft an outline of the essay first.",
+    "Sir, I shall prepare an essay on the evolution of technological communication.",
+    "Technology changed how people talk. " * 20 + "I will send my regards to the printing press. I drafted this essay.",
 ]
 
 

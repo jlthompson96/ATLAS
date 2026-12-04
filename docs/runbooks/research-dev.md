@@ -15,13 +15,15 @@ Source: PLAN §2.13 / §5.5, Phase 5. Interactive research is on the Mac; overni
 
 ```sh
 cd backend
-# Fake corpus (no network): good for day-to-day.
-.venv/bin/python -m atlas.ui_server.dev --research --voice --lan --google --discord \
+# Fake corpus (no network): demos and tests only. It knows four topics; anything else finds nothing.
+.venv/bin/python -m atlas.ui_server.dev --research-fake --voice --lan --google --discord \
   --backend lmstudio --base-url http://127.0.0.1:1234 \
   --model google/gemma-4-e4b --reasoning-effort none --no-hostd
 ```
 
-Without `--research` (and without `--searx-url`), `queue_research` still only emits `queued` (planner plumbing), matching earlier tests.
+`--research` alone means real search on SearXNG at `http://127.0.0.1:8888` (next section). If SearXNG isn't answering, the dev server refuses to start and says how to fix it. It no longer falls back to the fake corpus without saying so: that fallback caused the "no usable sources" replies on 2026-12-01.
+
+Without any research flag, `queue_research` fails at once with "Web research is off on this dev server…", and the model hears `NOT_AVAILABLE`, so it can't claim the task was queued.
 
 ## Run with a private SearXNG (copy-paste)
 
