@@ -77,6 +77,8 @@ import os
 import re
 import socket
 import stat
+import tempfile
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -91,7 +93,23 @@ from atlas.core.portfolio_figures import FiguresRefused
 from atlas.core.prompt import PromptPart, TrustedText
 from atlas.core.taint import Source, SourceKind, TaintedStr, UntrustedContent, VariableStore
 from atlas.core.tools import ResearchQueue
+from atlas.llm.interface import LLMBackend
+from atlas.policy.payloads import display_clean
 from atlas.policy.types import DecisionChannel
+from atlas.power.interface import (
+    PowerController,
+    SleepAccepted,
+    SleepReason,
+    WakeAttempt,
+    WakeReason,
+    WakeRefusal,
+    WakeRefused,
+)
+from atlas.research.citations import Claim
+from atlas.research.citations import Source as ResearchSource
+from atlas.research.schedule_store import MAX_EVERY, MAX_QUESTION, MIN_EVERY
+from atlas.research.store import ResearchResult
+from atlas.research.summarize import SUMMARIZE_DEADLINE_S, summarize_findings
 
 log = logging.getLogger("atlas.core.control")
 Json = dict[str, Any]
@@ -124,6 +142,22 @@ UI_OPS: Final = frozenset(
         "voice.spoken",
     }
 )
+RESEARCH_OPS: Final = frozenset(
+    {
+        "ping",
+        "panel.publish",
+        "alert.publish",
+        "research.subscribe",
+        "research.progress",
+        "research.complete",
+        "research.summarize",
+        "research.schedule_ack",
+        "research.power_state",
+        "research.wake",
+        "research.wake_complete",
+        "research.sleep",
+    }
+)
 PEER_OPS: Final[dict[str, frozenset[str]]] = {
     "atlas-ui": UI_OPS,
     "atlas-voice": frozenset({"ping"}),
@@ -131,7 +165,7 @@ PEER_OPS: Final[dict[str, frozenset[str]]] = {
     "atlas-discord": frozenset({"ping", "panel.publish", "items.publish"}),
     "atlas-panels": frozenset({"ping", "panel.publish"}),
     "atlas-market": frozenset({"ping", "panel.publish", "portfolio.figures"}),
-    "atlas-research": frozenset({"ping"}),
+    "atlas-research": RESEARCH_OPS,
     "atlas-fallback": frozenset({"ping"}),
 }
 
@@ -142,6 +176,7 @@ PEER_PANELS: Final[dict[str, frozenset[str]]] = {
     "atlas-market": frozenset({"markets", "portfolio"}),
     "atlas-google": frozenset({"email", "calendar"}),
     "atlas-discord": frozenset({"discord"}),
+    "atlas-research": frozenset({"digest"}),
 }
 #: ``items.publish``: the item kinds each peer may deliver. Without this, any peer with the op could deliver another
 #: service's kind and replace that service's items by resource ID (Discord review S1).
@@ -149,9 +184,10 @@ PEER_ITEM_KINDS: Final[dict[str, frozenset[str]]] = {
     "atlas-google": frozenset({"email", "calendar"}),
     "atlas-discord": frozenset({"discord"}),
 }
-#: ``alert.publish``: the alert codes each peer may raise (services.md 1.8.0).
+#: ``alert.publish``: the alert codes each peer may raise (services.md 1.8.0 / 1.9.0).
 PEER_ALERT_CODES: Final[dict[str, frozenset[str]]] = {
     "atlas-google": frozenset({"GOOGLE_REAUTH_DUE"}),
+    "atlas-research": frozenset({"WAKE_FAILED"}),
 }
 _ALERT_ID: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
 PANEL_SENSITIVITY: Final[dict[str, str]] = {
@@ -408,6 +444,11 @@ class ControlServer:
         clock_ms: Callable[[], int],
         text_hooks: TextHooks | None = None,
         research: ResearchQueue | None = None,
+        remote_research: bool = False,
+        llm: LLMBackend | None = None,
+        power: PowerController | None = None,
+        power_available: bool = False,
+        state_dir: Path | None = None,
     ) -> None:
         self._hub = hub
         self._text_hooks = text_hooks
@@ -421,6 +462,13 @@ class ControlServer:
         self._peers = peers
         self._clock = clock_ms
         self._research = research
+        self._llm = llm
+        self._power = power
+        self._power_available = power_available
+        self._schedules_path = state_dir / "pending-research-schedules.json" if state_dir is not None else None
+        self._pending_schedules: dict[str, Json] = self._load_pending_schedules()
+        self._research_deliver: Subscriber | None = None
+        self._wake_attempts: dict[str, WakeAttempt] = {}
         self._server: asyncio.Server | None = None
         self._busy = False
         self._utterance = 0
@@ -432,6 +480,94 @@ class ControlServer:
         self._background: set[asyncio.Task[None]] = set()
         self._writers: set[asyncio.StreamWriter] = set()
         self._sweeper: asyncio.Task[None] | None = None
+        if remote_research and self._research is not None and getattr(self._research, "_gateway", None) is None:
+            self._research.set_dispatcher(self)
+
+    # --- remote research dispatcher (contracts/services.md 1.9.0) ---
+
+    @property
+    def connected(self) -> bool:
+        return self._research_deliver is not None
+
+    def dispatch_enqueue(self, task_id: str, question: str, *, unattended: bool) -> bool:
+        if self._research_deliver is None:
+            return False
+        self._research_deliver(
+            "research.enqueue",
+            {"task_id": task_id, "question": question, "unattended": unattended},
+        )
+        return True
+
+    def dispatch_kill(self, task_id: str) -> bool:
+        if self._research_deliver is None:
+            return False
+        self._research_deliver("research.kill", {"task_id": task_id})
+        return True
+
+    def dispatch_kill_all(self) -> bool:
+        if self._research_deliver is None:
+            return False
+        self._research_deliver("research.kill_all", {})
+        return True
+
+    def _load_pending_schedules(self) -> dict[str, Json]:
+        if self._schedules_path is None or not self._schedules_path.is_file():
+            return {}
+        try:
+            raw = json.loads(self._schedules_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        out: dict[str, Json] = {}
+        for k, v in raw.items():
+            if isinstance(k, str) and isinstance(v, dict):
+                out[k] = dict(v)
+        return out
+
+    def _save_pending_schedules(self) -> None:
+        if self._schedules_path is None:
+            return
+        self._schedules_path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=".pending-schedules.", dir=str(self._schedules_path.parent))
+        tmp = Path(tmp_name)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(self._pending_schedules, fh, separators=(",", ":"))
+                fh.write("\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            tmp.replace(self._schedules_path)
+        except OSError:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+
+    def queue_schedule_sync(self, payload_canonical: str, action_id: str) -> None:
+        """Queue an approved ``research.schedule`` payload for ``atlas-research`` and push it if connected."""
+        doc = json.loads(payload_canonical)
+        if not isinstance(doc, dict) or doc.get("kind") != "research.schedule":
+            raise ValueError("not a research.schedule payload")
+        question = display_clean(str(doc.get("question", "")))
+        every = doc.get("every_minutes")
+        if not question or len(question) > MAX_QUESTION:
+            raise ValueError("invalid question")
+        if not isinstance(every, int) or isinstance(every, bool) or not MIN_EVERY <= every <= MAX_EVERY:
+            raise ValueError("invalid every_minutes")
+        schedule_id = f"sched-{action_id}"
+        entry: Json = {
+            "schedule_id": schedule_id,
+            "payload_canonical": payload_canonical,
+            "action_id": action_id,
+            "now_ms": self._clock(),
+        }
+        self._pending_schedules[schedule_id] = entry
+        if len(self._pending_schedules) > 100:
+            oldest = next(iter(self._pending_schedules))
+            self._pending_schedules.pop(oldest, None)
+        self._save_pending_schedules()
+        if self._research_deliver is not None:
+            self._research_deliver("research.schedule_sync", dict(entry))
 
     # --- lifecycle ---
 
@@ -520,6 +656,8 @@ class ControlServer:
 
         pump_task = asyncio.ensure_future(pump())
         subscribed = False
+        research_subscribed = False
+        in_flight: set[asyncio.Task[None]] = set()
         try:
             while True:
                 try:
@@ -528,51 +666,80 @@ class ControlServer:
                     break
                 if not line:
                     break
-                reply, subscribed_now = await self._handle(peer, allowed, line, deliver)
-                subscribed = subscribed or subscribed_now
+                op_name = _peek_op(line)
+                if op_name == "research.summarize" and op_name in allowed:
+
+                    async def _run_async(raw_line: bytes = line) -> None:
+                        reply, _ = await self._handle(peer, allowed, raw_line, deliver)
+                        put(reply)
+
+                    task = asyncio.ensure_future(_run_async())
+                    in_flight.add(task)
+                    task.add_done_callback(in_flight.discard)
+                    continue
+                reply, mode = await self._handle(peer, allowed, line, deliver)
+                if mode == "hud":
+                    subscribed = True
+                elif mode == "research":
+                    research_subscribed = True
                 put(reply)
         except (ConnectionError, asyncio.IncompleteReadError):
             pass
         finally:
+            for task in list(in_flight):
+                task.cancel()
+            if in_flight:
+                await asyncio.gather(*in_flight, return_exceptions=True)
             if subscribed:
                 self._hub.unsubscribe(deliver)
+            if research_subscribed and self._research_deliver is deliver:
+                self._research_deliver = None
+                if self._research is not None:
+                    self._spawn(self._research.on_remote_disconnect())
             self._writers.discard(writer)
             outbox.put_nowait(None)
             await asyncio.gather(pump_task, return_exceptions=True)
             with contextlib.suppress(Exception):
                 writer.close()
 
-    async def _handle(self, peer: str, allowed: frozenset[str], line: bytes, deliver: Subscriber) -> tuple[Json, bool]:
+    async def _handle(self, peer: str, allowed: frozenset[str], line: bytes, deliver: Subscriber) -> tuple[Json, str]:
         try:
             req = json.loads(line)
             if not isinstance(req, dict) or not isinstance(req.get("id"), int) or not isinstance(req.get("op"), str):
                 raise ValueError
         except ValueError:
-            return {"id": -1, "ok": False, "code": "INVALID_MESSAGE"}, False
+            return {"id": -1, "ok": False, "code": "INVALID_MESSAGE"}, ""
         rid, op = req["id"], req["op"]
         if op not in allowed:
             log.warning("peer %s may not call %r", peer, op)
-            return {"id": rid, "ok": False, "code": "FORBIDDEN_PEER"}, False
+            return {"id": rid, "ok": False, "code": "FORBIDDEN_PEER"}, ""
         try:
             if op == "subscribe":
-                return {"id": rid, "ok": True, "snapshot": self._hub.subscribe(deliver)}, True
+                return {"id": rid, "ok": True, "snapshot": self._hub.subscribe(deliver)}, "hud"
+            if op == "research.subscribe":
+                self._research_deliver = deliver
+                return {
+                    "id": rid,
+                    "ok": True,
+                    "pending_schedules": [dict(v) for v in self._pending_schedules.values()],
+                }, "research"
             if op == "panel.publish":  # the ops whose rules depend on which peer calls them
                 result: Json = await self._op_panel_publish(peer, req)
-                return {"id": rid, **result}, False
+                return {"id": rid, **result}, ""
             if op == "items.publish":
                 result = await self._op_items_publish(peer, req)
-                return {"id": rid, **result}, False
+                return {"id": rid, **result}, ""
             if op == "alert.publish":
                 await self._hub.emit("alert", check_alert(peer, req.get("payload")))
-                return {"id": rid, "ok": True}, False
+                return {"id": rid, "ok": True}, ""
             handler = getattr(self, "_op_" + op.replace(".", "_"))
             result = await handler(req)
         except _Refuse as refusal:
-            return {"id": rid, "ok": False, "code": refusal.code}, False
+            return {"id": rid, "ok": False, "code": refusal.code}, ""
         except Exception as exc:
             log.error("control op %s failed: %s", op, type(exc).__name__)
-            return {"id": rid, "ok": False, "code": "INTERNAL"}, False
-        return {"id": rid, **result}, False
+            return {"id": rid, "ok": False, "code": "INTERNAL"}, ""
+        return {"id": rid, **result}, ""
 
     # --- operations ---
 
@@ -674,13 +841,16 @@ class ControlServer:
         if self._research is not None:
             stopped = await self._research.kill(task_id)
         if not stopped and task["status"] in ("queued", "running", "blocked"):
-            # No live worker (stub queue, or already finished): still mark it killed for the HUD.
+            # Unattended remote task or stub queue: tell atlas-research (if connected) and mark killed for the HUD.
+            if self.dispatch_kill(task_id) and self._research is not None:
+                await self._research._audit_killed(task_id)
             await self._hub.emit("task.progress", {**task, "status": "killed"})
         return {"ok": True}
 
     async def _op_killswitch_all(self, req: Json) -> Json:
         if self._research is not None:
             await self._research.kill_all()
+        self.dispatch_kill_all()
         for task in list(self._hub.model.tasks.values()):
             if task["status"] in ("queued", "running", "blocked"):
                 await self._hub.emit("task.progress", {**task, "status": "killed"})
@@ -694,6 +864,119 @@ class ControlServer:
             },
         )
         return {"ok": True}
+
+    # --- remote research operations (atlas-research -> core.sock) ---
+
+    async def _op_research_progress(self, req: Json) -> Json:
+        checked = check_research_progress(req.get("payload"))
+        if (
+            not checked["unattended"]
+            and self._research is not None
+            and not self._research.has_remote_task(checked["task_id"])
+        ):
+            raise _Refuse("UNKNOWN_TASK")
+        if self._research is not None:
+            await self._research.record_remote_progress(checked)
+        else:
+            await self._hub.emit("task.progress", checked)
+        return {"ok": True}
+
+    async def _op_research_complete(self, req: Json) -> Json:
+        task_id = _id(req, "task_id")
+        status = req.get("status")
+        question = req.get("question")
+        unattended = req.get("unattended")
+        if (
+            status not in ("done", "failed", "killed")
+            or not isinstance(question, str)
+            or not 1 <= len(question) <= MAX_QUESTION
+            or not isinstance(unattended, bool)
+        ):
+            raise _Refuse("INVALID_MESSAGE")
+        if not unattended and self._research is not None and not self._research.has_remote_task(task_id):
+            raise _Refuse("UNKNOWN_TASK")
+        res_obj = _check_research_result(task_id, question, req.get("result")) if status == "done" else None
+        if self._research is not None:
+            await self._research.record_remote_complete(
+                task_id, status=status, question=question, unattended=unattended, result=res_obj
+            )
+        return {"ok": True}
+
+    async def _op_research_summarize(self, req: Json) -> Json:
+        _id(req, "task_id")
+        question = req.get("question")
+        if not isinstance(question, str) or not 1 <= len(question) <= MAX_QUESTION:
+            raise _Refuse("INVALID_MESSAGE")
+        claims = _check_claims(req.get("claims"))
+        sources = _check_sources(req.get("sources"))
+        flags = _check_str_list(req.get("flags", []), max_items=8, max_len=48)
+        narrative = await summarize_findings(
+            self._llm,
+            question=question,
+            claims=claims,
+            sources=sources,
+            flags=flags,
+            deadline=time.monotonic() + SUMMARIZE_DEADLINE_S,
+        )
+        return {"ok": True, "narrative": narrative}
+
+    async def _op_research_schedule_ack(self, req: Json) -> Json:
+        sid = _id(req, "schedule_id")
+        if sid in self._pending_schedules:
+            self._pending_schedules.pop(sid, None)
+            self._save_pending_schedules()
+        return {"ok": True}
+
+    async def _op_research_power_state(self, req: Json) -> Json:
+        if self._power is None:
+            return {"ok": True, "state": "up" if self._power_available else "unknown"}
+        tick = getattr(self._power, "tick", None)
+        if callable(tick):
+            tick()
+        state = await self._power.state()
+        return {"ok": True, "state": state.value}
+
+    async def _op_research_wake(self, req: Json) -> Json:
+        if self._power is None:
+            reason = WakeRefusal.ALREADY_UP.value if self._power_available else WakeRefusal.BACKOFF.value
+            return {"ok": True, "refused": True, "reason": reason}
+        result = await self._power.wake(WakeReason.SCHEDULED_RESEARCH)
+        if isinstance(result, WakeRefused):
+            return {"ok": True, "refused": True, "reason": result.reason.value, "retry_after_s": result.retry_after_s}
+        self._wake_attempts[result.wake_id] = result
+        if len(self._wake_attempts) > 32:
+            oldest = next(iter(self._wake_attempts))
+            self._wake_attempts.pop(oldest, None)
+        return {
+            "ok": True,
+            "refused": False,
+            "wake_id": result.wake_id,
+            "reason": result.reason.value,
+            "ttl_s": max(0.0, result.deadline_monotonic - result.started_at_monotonic),
+        }
+
+    async def _op_research_wake_complete(self, req: Json) -> Json:
+        wake_id = _id(req, "wake_id")
+        ok = req.get("ok")
+        stage = req.get("stage")
+        code = req.get("code")
+        if not isinstance(ok, bool) or stage not in ("packet", "link", "api", "model"):
+            raise _Refuse("INVALID_MESSAGE")
+        if code is not None and (not isinstance(code, str) or len(code) > 48):
+            raise _Refuse("INVALID_MESSAGE")
+        attempt = self._wake_attempts.pop(wake_id, None)
+        finish = getattr(self._power, "complete_wake", None) if self._power is not None else None
+        if attempt is not None and callable(finish):
+            await finish(attempt, ok=ok, stage=stage, code=code)
+        return {"ok": True}
+
+    async def _op_research_sleep(self, req: Json) -> Json:
+        if self._power is None:
+            return {"ok": True, "accepted": False, "reasons": ["no_hostd"]}
+        answer = await self._power.request_sleep(SleepReason.QUEUE_DRAINED)
+        if isinstance(answer, SleepAccepted):
+            return {"ok": True, "accepted": True, "sleep_state": answer.sleep_state}
+        return {"ok": True, "accepted": False, "reasons": list(answer.reasons)}
 
     async def _op_text_input(self, req: Json) -> Json:
         text = req.get("text")
@@ -1018,3 +1301,156 @@ def _id(req: Json, key: str) -> str:
     if not isinstance(value, str) or not 1 <= len(value) <= ID_RE_MAX:
         raise _Refuse("INVALID_MESSAGE")
     return value
+
+
+def _peek_op(line: bytes) -> str | None:
+    try:
+        req = json.loads(line)
+    except ValueError:
+        return None
+    if isinstance(req, dict):
+        op = req.get("op")
+        if isinstance(op, str):
+            return op
+    return None
+
+
+def _nonneg_int(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
+_TASK_PROGRESS_KEYS: Final = frozenset(
+    {"task_id", "kind", "status", "title", "redacted", "step", "budget", "used", "unattended", "flags", "result_ref"}
+)
+_TASK_PROGRESS_REQUIRED: Final = frozenset(
+    {"task_id", "kind", "status", "title", "redacted", "step", "budget", "used", "unattended"}
+)
+_BUDGET_KEYS: Final = frozenset({"steps", "time_s", "tokens", "bytes"})
+
+
+def check_research_progress(payload: Any) -> Json:
+    """Validate a ``task.progress`` payload pushed from ``atlas-research``."""
+    if not isinstance(payload, dict) or not _TASK_PROGRESS_REQUIRED <= payload.keys() <= _TASK_PROGRESS_KEYS:
+        raise _Refuse("INVALID_MESSAGE")
+    tid = payload["task_id"]
+    if (
+        not isinstance(tid, str)
+        or not _ALERT_ID.fullmatch(tid)
+        or payload["kind"] != "research"
+        or payload["status"] not in ("queued", "running", "done", "failed", "killed")
+        or payload["redacted"] is not False
+        or not isinstance(payload["title"], str)
+        or not 1 <= len(payload["title"]) <= 120
+        or not _nonneg_int(payload["step"])
+        or not isinstance(payload["unattended"], bool)
+    ):
+        raise _Refuse("INVALID_MESSAGE")
+    for key in ("budget", "used"):
+        bucket = payload[key]
+        if (
+            not isinstance(bucket, dict)
+            or set(bucket) != _BUDGET_KEYS
+            or not all(_nonneg_int(v) for v in bucket.values())
+        ):
+            raise _Refuse("INVALID_MESSAGE")
+    if "flags" in payload:
+        _check_str_list(payload["flags"], max_items=4, max_len=48)
+    if "result_ref" in payload:
+        ref = payload["result_ref"]
+        if not isinstance(ref, str) or not 1 <= len(ref) <= 64:
+            raise _Refuse("INVALID_MESSAGE")
+    return dict(payload)
+
+
+def _check_str_list(raw: Any, *, max_items: int, max_len: int) -> list[str]:
+    if not isinstance(raw, list) or len(raw) > max_items:
+        raise _Refuse("INVALID_MESSAGE")
+    out: list[str] = []
+    for item in raw:
+        if not isinstance(item, str) or not 1 <= len(item) <= max_len:
+            raise _Refuse("INVALID_MESSAGE")
+        out.append(item)
+    return out
+
+
+def _check_claims(raw: Any) -> list[Claim]:
+    if not isinstance(raw, list) or len(raw) > 32:
+        raise _Refuse("INVALID_MESSAGE")
+    out: list[Claim] = []
+    for item in raw:
+        if not isinstance(item, dict) or set(item) != {"text", "source_id", "quote"}:
+            raise _Refuse("INVALID_MESSAGE")
+        text, sid, quote = item["text"], item["source_id"], item["quote"]
+        if (
+            not isinstance(text, str)
+            or not 1 <= len(text) <= 2000
+            or not isinstance(sid, str)
+            or not 1 <= len(sid) <= 32
+            or not isinstance(quote, str)
+            or not 1 <= len(quote) <= 2000
+        ):
+            raise _Refuse("INVALID_MESSAGE")
+        out.append(Claim(text=text, source_id=sid, quote=quote))
+    return out
+
+
+def _check_sources(raw: Any) -> list[ResearchSource]:
+    if not isinstance(raw, list) or len(raw) > 8:
+        raise _Refuse("INVALID_MESSAGE")
+    out: list[ResearchSource] = []
+    for item in raw:
+        if not isinstance(item, dict) or set(item) != {"source_id", "url", "fetched_at_ms", "content_sha256", "text"}:
+            raise _Refuse("INVALID_MESSAGE")
+        sid, url, at_ms = item["source_id"], item["url"], item["fetched_at_ms"]
+        sha, text = item["content_sha256"], item["text"]
+        if (
+            not isinstance(sid, str)
+            or not 1 <= len(sid) <= 32
+            or not isinstance(url, str)
+            or not 1 <= len(url) <= 2048
+            or not _nonneg_int(at_ms)
+            or not isinstance(sha, str)
+            or not 1 <= len(sha) <= 128
+            or not isinstance(text, str)
+            or len(text) > 64 * 1024
+        ):
+            raise _Refuse("INVALID_MESSAGE")
+        out.append(ResearchSource(source_id=sid, url=url, fetched_at_ms=at_ms, content_sha256=sha, text=text))
+    return out
+
+
+def _check_research_result(task_id: str, question: str, raw: Any) -> ResearchResult | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or not {"result_id", "summary", "sources", "flags"} <= raw.keys():
+        raise _Refuse("INVALID_MESSAGE")
+    rid, summary = raw["result_id"], raw["summary"]
+    if not isinstance(rid, str) or not 1 <= len(rid) <= 64 or not isinstance(summary, str) or len(summary) > 4000:
+        raise _Refuse("INVALID_MESSAGE")
+    flags = tuple(_check_str_list(raw["flags"], max_items=8, max_len=48))
+    raw_sources = raw["sources"]
+    if not isinstance(raw_sources, list) or len(raw_sources) > 20:
+        raise _Refuse("INVALID_MESSAGE")
+    sources: list[dict[str, Any]] = []
+    for s in raw_sources:
+        if not isinstance(s, dict):
+            raise _Refuse("INVALID_MESSAGE")
+        sid, url = s.get("source_id"), s.get("url")
+        if not isinstance(sid, str) or not 1 <= len(sid) <= 32 or not isinstance(url, str) or not 1 <= len(url) <= 2048:
+            raise _Refuse("INVALID_MESSAGE")
+        sources.append(
+            {
+                "source_id": sid,
+                "url": url,
+                "fetched_at_ms": s.get("fetched_at_ms", 0) if _nonneg_int(s.get("fetched_at_ms", 0)) else 0,
+                "content_sha256": str(s.get("content_sha256", ""))[:128],
+            }
+        )
+    return ResearchResult(
+        result_id=rid,
+        task_id=task_id,
+        question=question,
+        summary=summary,
+        sources=tuple(sources),
+        flags=flags,
+    )

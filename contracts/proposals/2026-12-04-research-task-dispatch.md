@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-04
 **Targets:** `contracts/services.md` (§2)
-**Status:** Proposed (required for Phase 5 `atlas-research` on the Pi; `contracts/services.md` left untouched per `CLAUDE.md`)
+**Status:** Approved 2026-12-04 (applied in `contracts/services.md` 1.9.0 using `core.sock`, extending `PEER_OPS["atlas-research"]`)
 
 ## Motivation
 

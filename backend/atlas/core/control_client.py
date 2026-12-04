@@ -57,7 +57,7 @@ class ControlClient:
             self._waiters.clear()
             self.closed.set()
 
-    async def call(self, op: str, **fields: Any) -> Json:
+    async def call(self, op: str, *, timeout_s: float = CALL_TIMEOUT_S, **fields: Any) -> Json:
         if self._writer is None or self.closed.is_set():
             raise ControlError("not connected")
         self._next_id += 1
@@ -67,7 +67,7 @@ class ControlClient:
         try:
             self._writer.write(json.dumps({"id": rid, "op": op, **fields}, separators=(",", ":")).encode() + b"\n")
             await self._writer.drain()
-            async with asyncio.timeout(CALL_TIMEOUT_S):
+            async with asyncio.timeout(timeout_s):
                 return await fut
         except (TimeoutError, ConnectionError) as exc:
             raise ControlError(type(exc).__name__) from None

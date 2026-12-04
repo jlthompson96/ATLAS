@@ -24,7 +24,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, tzinfo
-from typing import Any, ClassVar, Final
+from typing import Any, ClassVar, Final, Protocol
 
 from atlas.core.auditing import AuditSink, DataRef, tool_call_record
 from atlas.core.index import ItemIndex
@@ -56,7 +56,7 @@ from atlas.llm.interface import LLMBackend, ToolSpec
 from atlas.memory.store import MemoryStore
 from atlas.policy.engine import Allowlists, ArgTaint, Decision, ProposedAction
 from atlas.policy.types import Context, ToolTag
-from atlas.research.store import ResultStore
+from atlas.research.store import ResearchResult, ResultStore
 
 log = logging.getLogger("atlas.core.tools")
 
@@ -446,11 +446,24 @@ class AskReader(Tool):
 # --- queue -----------------------------------------------------------------------------------------
 
 
-@dataclass
+@dataclass(frozen=True)
 class ResearchTask:
     task_id: str
     question: str
     unattended: bool
+
+
+class RemoteResearchDispatcher(Protocol):
+    """Dispatches research tasks and kills to the ``atlas-research`` peer over ``core.sock``."""
+
+    @property
+    def connected(self) -> bool: ...
+
+    def dispatch_enqueue(self, task_id: str, question: str, *, unattended: bool) -> bool: ...
+
+    def dispatch_kill(self, task_id: str) -> bool: ...
+
+    def dispatch_kill_all(self) -> bool: ...
 
 
 @dataclass
@@ -463,9 +476,9 @@ class _ActiveResearch:
 class ResearchQueue:
     """Research task queue (Phase 5). Emits events.v1 ``task.progress``.
 
-    Without a gateway this only records ``queued`` (unit tests / planner plumbing). With a gateway
-    (Mac ``--research``) each enqueue starts an interactive run and ``kill`` / ``kill_all`` revoke the
-    capability token and cancel the worker.
+    Without a gateway or remote dispatcher this only records ``queued`` (unit tests / planner
+    plumbing). With an in-process gateway (Mac ``--research``) each enqueue runs locally; with a
+    remote dispatcher (Pi ``atlas-core`` -> ``atlas-research``) tasks are pushed over ``core.sock``.
     """
 
     BUDGET_INTERACTIVE: Final = {k: BUDGET_INTERACTIVE[k] for k in ("steps", "time_s", "tokens", "bytes")}
@@ -476,6 +489,7 @@ class ResearchQueue:
         events: EventSink,
         *,
         gateway: ResearchGateway | None = None,
+        dispatcher: RemoteResearchDispatcher | None = None,
         store: ResultStore | None = None,
         core_audit: AuditSink | None = None,
         clock_ms: Callable[[], int] | None = None,
@@ -483,12 +497,22 @@ class ResearchQueue:
     ) -> None:
         self._events = events
         self._gateway = gateway
+        self._dispatcher = dispatcher
         self.store = store or ResultStore()
         self._core_audit = core_audit
         self._clock = clock_ms or (lambda: int(time.time() * 1000))
         self._llm = llm
         self.tasks: list[ResearchTask] = []
         self._active: dict[str, _ActiveResearch] = {}
+        self._remote_active: dict[str, ResearchTask] = {}
+        self._remote_known: dict[str, ResearchTask] = {}
+        self._announced: set[str] = set()
+
+    def set_dispatcher(self, dispatcher: RemoteResearchDispatcher | None) -> None:
+        self._dispatcher = dispatcher
+
+    def has_remote_task(self, task_id: str) -> bool:
+        return task_id in self._remote_active or task_id in self._remote_known
 
     async def enqueue(self, question: str, *, unattended: bool) -> ResearchTask:
         task = ResearchTask("task-" + secrets.token_hex(6), question, unattended)
@@ -518,6 +542,34 @@ class ResearchQueue:
                 self._active.pop(tid, None)
 
             worker.add_done_callback(_done)
+        elif self._dispatcher is not None:
+            if self._dispatcher.dispatch_enqueue(task.task_id, task.question, unattended=task.unattended):
+                self._remote_active[task.task_id] = task
+                self._remote_known[task.task_id] = task
+                if len(self._remote_known) > 512:
+                    oldest = next(iter(self._remote_known))
+                    self._remote_known.pop(oldest, None)
+            else:
+                await self._events.emit(
+                    "task.progress",
+                    {
+                        "task_id": task.task_id,
+                        "kind": "research",
+                        "status": "failed",
+                        "title": question[:120],
+                        "redacted": False,
+                        "step": 0,
+                        "budget": budget,
+                        "used": {"steps": 0, "time_s": 0, "tokens": 0, "bytes": 0},
+                        "unattended": unattended,
+                    },
+                )
+                await self._announce(
+                    task,
+                    status="failed",
+                    result=None,
+                    unavailable="Research service (atlas-research) is not connected.",
+                )
         return task
 
     async def _run(self, task: ResearchTask, token: str, stop: asyncio.Event) -> None:
@@ -573,13 +625,19 @@ class ResearchQueue:
         finally:
             self._gateway.revoke(token)
 
-    async def _announce(self, task: ResearchTask, *, status: str, result: object | None) -> None:
+    async def _announce(
+        self, task: ResearchTask, *, status: str, result: object | None, unavailable: str | None = None
+    ) -> None:
         """Put the research outcome in the chat (transcript) so it is not only a panel chip.
 
         On success ``result.summary`` is already an LLM narrative (or a short non-raw fallback)
         from the runner — never the extractive host/snippet bullet list.
         """
-        from atlas.research.store import ResearchResult
+        if task.task_id in self._announced:
+            return
+        self._announced.add(task.task_id)
+        if len(self._announced) > 512:
+            self._announced.clear()
 
         uid = "utt-res-" + secrets.token_hex(6)
         if isinstance(result, ResearchResult) and status == "done":
@@ -603,6 +661,12 @@ class ResearchQueue:
         elif status == "killed":
             text = f"Research stopped: {task.question[:120]}"
             provenance = {"tainted": False, "sources": [{"kind": "system", "ref": task.task_id}]}
+        elif unavailable is not None:
+            text = f"{unavailable}\n\nTopic: {task.question[:120]}"[:4000]
+            provenance = {"tainted": False, "sources": [{"kind": "system", "ref": task.task_id}]}
+        elif self._gateway is None and self._dispatcher is not None:
+            text = f"Research found no usable sources for: {task.question[:120]}"[:4000]
+            provenance = {"tainted": False, "sources": [{"kind": "system", "ref": task.task_id}]}
         else:
             text = (
                 f"Research found no usable sources for: {task.question[:120]}\n\n"
@@ -623,25 +687,100 @@ class ResearchQueue:
             },
         )
 
+    async def record_remote_progress(self, payload: Mapping[str, Any]) -> None:
+        task_id = str(payload["task_id"])
+        if payload["status"] in ("done", "failed", "killed"):
+            self._remote_active.pop(task_id, None)
+        await self._events.emit("task.progress", payload)
+
+    async def record_remote_complete(
+        self,
+        task_id: str,
+        *,
+        status: str,
+        question: str,
+        unattended: bool,
+        result: ResearchResult | None,
+    ) -> None:
+        known = self._remote_active.pop(task_id, None) or self._remote_known.get(task_id)
+        if result is not None:
+            self.store.put(result)
+        task = known or ResearchTask(task_id, question, unattended)
+        await self._announce(task, status=status, result=result)
+
+    async def on_remote_disconnect(self) -> None:
+        for task_id, task in list(self._remote_active.items()):
+            self._remote_active.pop(task_id, None)
+            budget = dict(self.BUDGET_UNATTENDED if task.unattended else self.BUDGET_INTERACTIVE)
+            await self._events.emit(
+                "task.progress",
+                {
+                    "task_id": task_id,
+                    "kind": "research",
+                    "status": "failed",
+                    "title": task.question[:120],
+                    "redacted": False,
+                    "step": 0,
+                    "budget": budget,
+                    "used": {"steps": 0, "time_s": 0, "tokens": 0, "bytes": 0},
+                    "unattended": task.unattended,
+                },
+            )
+            await self._announce(
+                task,
+                status="failed",
+                result=None,
+                unavailable="Research service (atlas-research) disconnected before finishing.",
+            )
+
+    async def _emit_remote_killed(self, remote: ResearchTask) -> None:
+        budget = dict(self.BUDGET_UNATTENDED if remote.unattended else self.BUDGET_INTERACTIVE)
+        await self._events.emit(
+            "task.progress",
+            {
+                "task_id": remote.task_id,
+                "kind": "research",
+                "status": "killed",
+                "title": remote.question[:120],
+                "redacted": False,
+                "step": 0,
+                "budget": budget,
+                "used": {"steps": 0, "time_s": 0, "tokens": 0, "bytes": 0},
+                "unattended": remote.unattended,
+            },
+        )
+        await self._audit_killed(remote.task_id)
+
     async def kill(self, task_id: str) -> bool:
         """Stop one task. Returns False if it is unknown to the runner (hub may still know it)."""
         active = self._active.get(task_id)
-        if active is None:
-            return False
-        if self._gateway is not None:
-            self._gateway.revoke(active.token)
-        active.stop.set()
-        active.task.cancel()
-        with contextlib.suppress(asyncio.CancelledError, Exception):
-            await active.task
-        await self._audit_killed(task_id)
-        return True
+        if active is not None:
+            if self._gateway is not None:
+                self._gateway.revoke(active.token)
+            active.stop.set()
+            active.task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await active.task
+            await self._audit_killed(task_id)
+            return True
+        remote = self._remote_active.pop(task_id, None)
+        if remote is not None and self._dispatcher is not None:
+            self._dispatcher.dispatch_kill(task_id)
+            await self._emit_remote_killed(remote)
+            return True
+        return False
 
     async def kill_all(self) -> int:
         ids = list(self._active)
         n = 0
         for task_id in ids:
             if await self.kill(task_id):
+                n += 1
+        if self._remote_active and self._dispatcher is not None:
+            self._dispatcher.dispatch_kill_all()
+            for task_id, remote in list(self._remote_active.items()):
+                self._remote_active.pop(task_id, None)
+                await self._emit_remote_killed(remote)
                 n += 1
         return n
 

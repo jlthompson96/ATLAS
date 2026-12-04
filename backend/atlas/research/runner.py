@@ -12,7 +12,7 @@ import asyncio
 import logging
 import secrets
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -25,7 +25,7 @@ from atlas.egress.research_api import (
     SearchRequest,
 )
 from atlas.llm.interface import LLMBackend
-from atlas.research.citations import Source, check_summary_citations, collapse_ws, extractive_claims, verify
+from atlas.research.citations import Claim, Source, check_summary_citations, collapse_ws, extractive_claims, verify
 from atlas.research.page_text import extract_research_text
 from atlas.research.store import ResearchResult, ResultStore
 from atlas.research.summarize import SUMMARIZE_DEADLINE_S, short_fallback, summarize_findings
@@ -36,6 +36,7 @@ MAX_FETCHES: Final = 4
 LOW_COVERAGE_HITS: Final = 2
 
 ProgressFn = Callable[[Mapping[str, Any]], Awaitable[None]]
+SummarizerFn = Callable[[str, Sequence[Claim], Sequence[Source], Sequence[str]], Awaitable[str | None]]
 
 
 @dataclass
@@ -55,6 +56,7 @@ async def run_task(
     stop: asyncio.Event,
     clock_ms: Callable[[], int],
     llm: LLMBackend | None = None,
+    summarizer: SummarizerFn | None = None,
 ) -> str:
     """Drive one task to ``done``, ``failed`` or ``killed``. Returns that final status."""
     budget = dict(BUDGET_UNATTENDED if spec.unattended else BUDGET_INTERACTIVE)
@@ -162,14 +164,17 @@ async def run_task(
         return "killed"
 
     # Chat-facing body: LLM narrative over verified quotes, else a short non-raw fallback.
-    narrative = await summarize_findings(
-        llm,
-        question=spec.question,
-        claims=report.claims,
-        sources=sources,
-        flags=flags,
-        deadline=time.monotonic() + SUMMARIZE_DEADLINE_S,
-    )
+    if summarizer is not None:
+        narrative = await summarizer(spec.question, report.claims, sources, flags)
+    else:
+        narrative = await summarize_findings(
+            llm,
+            question=spec.question,
+            claims=report.claims,
+            sources=sources,
+            flags=flags,
+            deadline=time.monotonic() + SUMMARIZE_DEADLINE_S,
+        )
     if stop.is_set():
         await emit("killed", step=step)
         return "killed"
