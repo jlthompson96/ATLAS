@@ -34,7 +34,13 @@ def fake(**overrides: Any) -> MacMetrics:
 def test_figures_are_this_machines_own_measurements() -> None:
     m = fake(cpu=lambda: (100, 1000))
     assert m.available()
-    assert m.read() == {"cpu_pct": 10.0, "ram_pct": 25.0, "temp_c": 41.3, "disk_write_mb_24h": 2500.0}
+    assert m.read() == {
+        "cpu_pct": 10.0,
+        "ram_pct": 25.0,
+        "temp_c": 41.3,
+        "disk_write_mb_24h": 2500.0,
+        "disk_write_window": "since_boot",
+    }
 
 
 def test_cpu_is_the_busy_share_between_reads() -> None:

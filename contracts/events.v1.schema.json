@@ -3,7 +3,7 @@
   "$id": "urn:atlas:contracts:events:v1",
   "title": "ATLAS backend <-> HUD event stream, v1",
   "description": "Every WebSocket text frame on /ws/events is one JSON envelope. Validate server->client frames against #/$defs/ServerMessage and client->server frames against #/$defs/ClientMessage. Source: PLAN.md §4.5. Versioning rules: contracts/README.md.",
-  "x-atlas-schema-revision": "1.10.0",
+  "x-atlas-schema-revision": "1.11.0",
   "oneOf": [
     { "$ref": "#/$defs/ServerMessage" },
     { "$ref": "#/$defs/ClientMessage" }
@@ -663,7 +663,11 @@
             "cpu_pct": { "$ref": "#/$defs/Pct" },
             "ram_pct": { "$ref": "#/$defs/Pct" },
             "temp_c": { "type": "number" },
-            "disk_write_mb_24h": { "type": "number", "minimum": 0, "description": "Compared against the 100 MB/day microSD budget (§3.5)." },
+            "disk_write_mb_24h": { "type": "number", "minimum": 0, "description": "Compared against the 100 MB/day microSD budget (§3.5). disk_write_window says what it covers." },
+            "disk_write_window": {
+              "enum": ["since_boot", "last_24h", "daily_average"],
+              "description": "Since 1.11.0 (proposal 2026-12-04-disk-write-window). What disk_write_mb_24h covers. since_boot: up under a day, so every write since boot. last_24h: the change over the last 24 h. daily_average: atlas-core restarted within the last day on a machine up longer, so the average daily rate since boot. Absent: treat as last_24h."
+            },
             "throttled": { "type": "boolean" }
           }
         },

@@ -285,12 +285,13 @@ class MacMetrics:
         last, self._last_cpu = self._last_cpu, cpu
         busy, total = (cpu[0] - last[0], cpu[1] - last[1]) if last else cpu
         used, mem_total = self._memory()
-        written = self._writes.observe(self._write_bytes(), self._uptime(), self._clock())
+        written, window = self._writes.observe(self._write_bytes(), self._uptime(), self._clock())
         return {
             "cpu_pct": round(100.0 * busy / total, 1) if total > 0 else 0.0,
             "ram_pct": round(min(100.0, 100.0 * used / mem_total), 1),
             "temp_c": round(self._temp(), 1),
             "disk_write_mb_24h": round(written / 1e6, 1),
+            "disk_write_window": window,
         }
 
     def _temp(self) -> float:

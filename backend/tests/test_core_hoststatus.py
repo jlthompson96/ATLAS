@@ -85,12 +85,16 @@ def test_reads_cpu_memory_and_temperature(box: Box) -> None:
 
 def test_card_writes_are_since_boot_during_the_first_day(box: Box) -> None:
     box.set(sectors=36 * MB, uptime=DAY_S - 1)
-    assert box.metrics().read()["disk_write_mb_24h"] == pytest.approx(36.0, abs=0.1)
+    reading = box.metrics().read()
+    assert reading["disk_write_mb_24h"] == pytest.approx(36.0, abs=0.1)
+    assert reading["disk_write_window"] == "since_boot"
 
 
 def test_card_writes_after_a_restart_are_the_average_since_boot(box: Box) -> None:
     box.set(sectors=72 * MB, uptime=2 * DAY_S)  # core started now, the Pi two days ago
-    assert box.metrics().read()["disk_write_mb_24h"] == pytest.approx(36.0, abs=0.1)
+    reading = box.metrics().read()
+    assert reading["disk_write_mb_24h"] == pytest.approx(36.0, abs=0.1)
+    assert reading["disk_write_window"] == "daily_average"
 
 
 def test_card_writes_over_a_full_day_are_the_real_delta(box: Box) -> None:
@@ -100,8 +104,9 @@ def test_card_writes_over_a_full_day_are_the_real_delta(box: Box) -> None:
     for step in range(1, 145):  # a day of 10-minute rounds, 1 MB each
         box.t += 600
         box.set(sectors=(500 + step) * MB, uptime=5 * DAY_S + 600 * step)
-        reading = pi.read()["disk_write_mb_24h"]
-    assert reading == pytest.approx(144.0, abs=0.5)
+        reading = pi.read()
+    assert reading["disk_write_mb_24h"] == pytest.approx(144.0, abs=0.5)
+    assert reading["disk_write_window"] == "last_24h"
     box.t += 600  # one round later the window slides: still a day's worth
     box.set(sectors=645 * MB, uptime=6 * DAY_S + 600)
     assert pi.read()["disk_write_mb_24h"] == pytest.approx(144.0, abs=0.5)

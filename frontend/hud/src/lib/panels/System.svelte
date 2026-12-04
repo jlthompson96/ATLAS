@@ -4,7 +4,7 @@
   import { safeText } from '../format/text';
   import { onMount } from 'svelte';
   import { known } from './data';
-  import { systemLabels, voiceBadge, type HostMachine } from './hostview';
+  import { systemLabels, voiceBadge, writesLabel, type HostMachine } from './hostview';
   import { hostMachine } from '../state/hostprofile';
 
   let { collapsible = false }: { collapsible?: boolean } = $props();
@@ -13,6 +13,7 @@
   const gpu = $derived(host?.llm.gpu);
   const asleep = $derived(known(host?.llm.power, ['asleep', 'waking', 'up', 'unknown'] as const, 'unknown') === 'asleep');
   const voice = $derived(voiceBadge(host));
+  const writes = $derived(writesLabel(host?.pi));
   let machine = $state<HostMachine>('pi');
   const labels = $derived(systemLabels(machine));
   onMount(() => {
@@ -37,10 +38,10 @@
       <dt>Temp</dt>
       <dd class:neg={host.pi.temp_c > 75}>{host.pi.temp_c.toFixed(0)}°C{host.pi.temp_c > 75 ? ' ▲' : ''}</dd>
       {#if labels.budgetMb !== null}
-        <dt><label for="m-disk">Writes 24 h</label></dt>
+        <dt><label for="m-disk">{writes}</label></dt>
         <dd>{host.pi.disk_write_mb_24h.toFixed(0)} / {labels.budgetMb} MB</dd>
       {:else}
-        <dt>Writes 24 h</dt>
+        <dt>{writes}</dt>
         <dd>{host.pi.disk_write_mb_24h.toFixed(0)} MB</dd>
       {/if}
     </dl>
