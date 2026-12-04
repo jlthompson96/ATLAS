@@ -332,6 +332,16 @@ def test_budgeted_services_set_memory_max() -> None:
     assert unit("atlas-market").one("MemoryMax") == "192M"  # 160 MB budget, ~100 MB peak on unlock, PLAN 3.1
 
 
+def test_voice_gives_up_after_repeated_failed_starts() -> None:
+    """A voice service that can't start (no models, 2026-12-04) must stop retrying instead of looping every RestartSec."""
+    u = unit("atlas-voice")
+    assert u.one("Restart") == "on-failure"
+    assert u.one("StartLimitBurst", "Unit") == "5"
+    assert u.one("StartLimitIntervalSec", "Unit") == "60"
+    # The limit only trips if all the starts fit in the interval.
+    assert int(u.one("StartLimitBurst", "Unit") or 0) * int(u.one("RestartSec") or 0) < 60
+
+
 def test_audit_unit_specifics() -> None:
     u = unit("atlas-audit")
     assert u.values("Requires", "Unit").count("atlas-audit.socket") == 1
