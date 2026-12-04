@@ -20,6 +20,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
+from pathlib import Path
 from typing import Any, Final
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote_plus, urlparse
@@ -27,6 +28,7 @@ from urllib.request import Request, urlopen
 
 from atlas.core.auditing import AuditSink
 from atlas.egress.addresses import IPNetwork, is_public_address, normalize
+from atlas.egress.config import DEFAULT_CONFIG, load_config
 from atlas.egress.proxy import audit_host
 from atlas.egress.research_api import (
     BUDGET_INTERACTIVE,
@@ -49,6 +51,19 @@ FETCH_TIMEOUT_S: Final = 15.0  # per socket operation
 FETCH_TOTAL_S: Final = 30.0  # the whole request, connect to last byte (a slow drip can't hold a fetch longer)
 SEARCH_TOTAL_S: Final = 25.0
 _DENY_HOST_SUFFIXES: Final = (".onion", ".i2p", ".local")
+
+
+def integration_hosts(path: Path | None = None) -> frozenset[str]:
+    """Every host another service may reach through the CONNECT proxy (``allowlist.json``, = services.md §3).
+
+    Research never may (UW-4, PLAN §8.8): ``atlas-research`` has no integration hostnames, so an unattended or
+    injected task cannot reach the Gmail, Discord, Calendar, weather or market APIs through the research gateway.
+    A malformed allowlist raises ``ConfigError``, so the gateway fails closed instead of starting without it.
+    """
+    config = load_config(path or DEFAULT_CONFIG)
+    return frozenset(host for caller in config.callers.values() for host in caller.hosts)
+
+
 _LOOPBACK_SEARX_HOSTS: Final = frozenset({"127.0.0.1", "::1", "localhost"})
 
 SearchFn = Callable[[str], Awaitable[list[SearchHit]]]
@@ -400,7 +415,8 @@ class LocalResearchGateway(ResearchGateway):
         self._audit = audit
         self._search = search
         self._fetch = fetch or fake_fetch
-        self._denylist = tuple(h.lower().rstrip(".") for h in denylist)
+        # Integration hosts are always denied (UW-4); ``denylist`` adds to them and cannot remove any.
+        self._denylist = tuple(sorted({h.lower().rstrip(".") for h in denylist} | integration_hosts()))
         self._monotonic = monotonic
         self._query_log = query_log  # (task_id, query) for tests; never audited as text
         self._tasks: dict[str, _TaskState] = {}  # token → state

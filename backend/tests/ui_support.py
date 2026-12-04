@@ -115,6 +115,7 @@ class Stack:
         start_core: bool = True,
         max_connections: int = 16,
         real_executor: bool = False,
+        research_gateway: Any | None = None,
     ) -> None:
         self._owns_dir = base is None
         # Unix socket paths are short on macOS (104 bytes): use a short directory of our own.
@@ -129,10 +130,13 @@ class Stack:
                 nonce_path=self.dir / "executor-nonces.sqlite3",
                 drafts_dir=self.dir / "drafts",
                 audit_dir=self.dir / "audit",
+                research_gateway=research_gateway,
             )
         else:
             self.executor = InstantExecutor()
-            self.core = build_core(peers=peers or SameUserPeers(), executor=self.executor)
+            self.core = build_core(
+                peers=peers or SameUserPeers(), executor=self.executor, research_gateway=research_gateway
+            )
         self.sock = self.dir / "core.sock"
         self._start_core = start_core
         self.static = self.dir / "hud"
