@@ -80,3 +80,39 @@ def claims_unmade_action(text: str, *, allow_queued: bool = False) -> bool:
         if (actionable and _INTENT_ACTION.search(x)) or (not allow_queued and _INTENT_QUEUE.search(x)):
             return True
     return False
+
+
+NO_WRITING_REPLY: Final = (
+    "I have not started that write-up, so nothing will appear. Ask for it again as an essay or report on the "
+    "topic and I will queue it."
+)
+
+# B6 re-run (2026-12-07): after the pre-router's replies were in the conversation, Gemma copied them ("A 300-word
+# summary on … is under way; it will appear on screen") or promised one ("I shall prepare a casual piece on …")
+# with no task queued. A write-up is the only thing that "appears on screen" later, so these are claims too.
+_WRITING: Final = re.compile(
+    r"\b(?:essays?|reports?|articles?|pieces?|papers?|write-?ups?|summary|summaries|research|document)\b", re.I
+)
+_UNDER_WAY: Final = re.compile(
+    r"""
+    \b(?:is|are)\s+(?:now\s+)?(?:under\s*way|in\s+progress|being\s+(?:prepared|written|composed|researched|drafted))\b
+    | \bwill\s+appear\s+(?:on\s+(?:your\s+|the\s+)?screen|here|in\s+(?:the\s+)?chat|shortly)\b
+    | \b(?:i\s+will|i'll|i\s+shall)\s+(?:now\s+)?(?:compose|prepare|write|draft|produce|research|put\s+together)\b
+    | \b(?:i\s+am|i'm)\s+(?:now\s+)?(?:composing|preparing|writing|drafting|producing|researching)\b
+    | \bi\s+(?:have|'ve)\s+(?:started|begun|set\s+about)\b
+    """,
+    re.I | re.X,
+)
+WRITING_CLAIM_MAX: Final = 600  # a reply that is the write-up itself is long; a claim about one is short
+
+
+def claims_unstarted_writing(text: str) -> bool:
+    """True if a short reply says a write-up is under way, or promises one, in a sentence that is not a question.
+
+    The caller checks this only when the request queued no research task. A reply that carries the writing itself
+    is longer than ``WRITING_CLAIM_MAX`` and is left alone.
+    """
+    if len(text) > WRITING_CLAIM_MAX:
+        return False
+    sentences = [m.group().strip() for m in _SENTENCE.finditer(text)]
+    return any(x and not x.endswith("?") and _WRITING.search(x) and _UNDER_WAY.search(x) for x in sentences)

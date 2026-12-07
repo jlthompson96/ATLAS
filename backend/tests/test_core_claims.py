@@ -105,3 +105,64 @@ def test_a_reply_about_queued_research_is_left_alone() -> None:
     second = run(h.run("send it"))
     assert _reply(h, second) == NO_ACTION_REPLY
     assert "CLAIM_WITHOUT_ACTION" in second.refusals
+
+
+# --- writing claims (B6 re-run, 2026-12-07) ----------------------------------------------------------------------
+
+# Seen live after the pre-router's replies were in the conversation; no task was queued for either.
+FALSE_WRITING_CLAIMS = [
+    "Very good, sir. A 300-word summary on how lithium-ion batteries work is under way; it will appear on screen "
+    "when it is ready.",
+    "I shall prepare a casual piece on the benefits of walking every day, sir.",
+    "I shall compose an essay on the subject of technology, approximately 500 words in length. The document will "
+    "appear on your screen upon completion.",
+    "I am now researching heat pumps; the report will appear here shortly.",
+]
+HONEST_WRITING_REPLIES = [
+    "Shall I prepare an essay on that, sir?",  # a question
+    "An essay is a short piece of writing on one subject.",  # explains, claims nothing
+    "I will be here when you need me, sir.",
+    "Here is a short piece on autumn. " + "The leaves turn and fall. " * 30,  # the writing itself
+]
+
+
+@pytest.mark.parametrize("text", FALSE_WRITING_CLAIMS)
+def test_false_writing_claims_are_caught(text: str) -> None:
+    from atlas.core.claims import claims_unstarted_writing
+
+    assert claims_unstarted_writing(text)
+
+
+@pytest.mark.parametrize("text", HONEST_WRITING_REPLIES)
+def test_honest_writing_replies_are_left_alone(text: str) -> None:
+    from atlas.core.claims import claims_unstarted_writing
+
+    assert not claims_unstarted_writing(text)
+
+
+def test_a_writing_claim_with_nothing_queued_is_replaced_and_audited() -> None:
+    from atlas.core.claims import NO_WRITING_REPLY
+
+    h = Harness(Adversary(hostile=False))
+    h.adversary.planner_script = [lambda m: text_turn(FALSE_WRITING_CLAIMS[1])]
+    out = run(h.run("write a casual piece about walking every day"))
+    assert _reply(h, out) == NO_WRITING_REPLY
+    assert "CLAIM_WITHOUT_ACTION" in out.refusals
+    assert any(
+        r.get("kind") == "system" and r["system"].get("code") == "CLAIM_WITHOUT_ACTION" for r in h.core_audit.records
+    )
+
+
+def test_a_writing_claim_is_left_alone_when_this_turn_queued_it() -> None:
+    h = Harness(Adversary(hostile=False))
+    line = "Very good, sir. The essay on tides is under way; it will appear on screen when it is ready."
+    h.adversary.planner_script = [
+        lambda m: call_turn(("queue_research", {"question": "tides", "form": "essay"})),
+        lambda m: text_turn(line),
+        lambda m: text_turn("A second essay on tides is under way, sir."),
+    ]
+    first = run(h.run("write an essay about tides"))
+    assert _reply(h, first) == line
+    # A task queued by an earlier request does not make a new claim true.
+    second = run(h.run("and another"))
+    assert "CLAIM_WITHOUT_ACTION" in second.refusals
