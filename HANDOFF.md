@@ -1,97 +1,64 @@
-# ATLAS — Session Handoff (2026-12-04)
+# ATLAS — Session Handoff (2026-12-07)
 
 Start a new chat with: **"Read `HANDOFF.md` and let's pick up from Next Steps."**
 
 ## Branch & Working Tree
 
-- **Active branch:** `main` (merged PR #11 `feat/pi-stage2-services` at `3b8d7f5` and PR #12 `feat/phase5-research` at `4a314e2`, GitHub Actions CI green).
-- **Research work in progress (not merged; see [Research fixes](#research-fixes-in-progress-2026-12-04)):**
-  - `fix/research-writing` (worktree `.worktrees/research`): `149366d`, `0ae42b7`. All four backend checks pass (2,451 tests).
-  - `deploy/pi-research` (worktree `.worktrees/pi-research`): `4fa763a`, ADR 0005 draft only.
+- **Active branch:** `main` at `860686b`, pushed. All four backend checks pass on the Mac (2,550 tests).
+- **Merged 2026-12-07:**
+  - `fix/research-egress` (`b64065a`): egress review fixes for Phase C (see [Research on the Pi](#research-on-the-pi-2026-12-07)).
+  - `feat/research-prerouter` (`340d8f9`, `59a32b8`): writing requests go to `queue_research`, and replies can't claim a write-up that wasn't queued.
+  - `feat/link-recovery` (`1486054`): the HUD leaves "link down" on its own when the model answers again.
+- **Merged 2026-12-04:** `fix/research-writing` (Phases A and B), `deploy/pi-research` (ADR 0005, Phase C build).
+- **Old worktrees** under `.worktrees/` (`research`, `pi-research`, `research-egress`, `research-router`, `link-recovery`) are all merged and can be removed.
 - **Note for Windows `git`:** `core.autocrlf = true` is set locally. Do not include real LAN IPs, MAC addresses, WireGuard public keys, local usernames, or secrets in any committed file (`CLAUDE.md` public-repo rule).
 
-## Live System State (2026-12-04)
+## Live System State (2026-12-07)
 
 ### Raspberry Pi (Debian Bookworm `aarch64`, read-only root overlay enabled)
 
 - **Enabled & `active` (Stage 1 + Stage 2):**
   - Stage 1: `atlas-audit`, `atlas-egress`, `atlas-core`, `atlas-ui` (HTTPS/WSS HUD on `:443`)
   - Stage 2: `atlas-panels`, `atlas-google` (`serve` + `google.sock`), `atlas-discord` (`serve`), `atlas-market` (`market.sock`, `requirements-market.lock`), `atlas-executor` (`executor.sock`)
-  - Verification: all 9 services report `active`; `base-os.sh apply` applied R2 (`dev.tty.legacy_tiocsti = 0`); `pi-verify.sh` printed `all checks passed` after rebooting back into the read-only overlay.
+  - The Pi still runs the release from 2026-12-04. Nothing merged since then is deployed.
+- **On `main` but not yet on the Pi:** `atlas-research` and `atlas-search` are `yes` in `deploy/provisioning/services.conf`, with the SearXNG venv (ADR 0005), `requirements-search.lock`, `settings.pi.yml`, the engine hosts in the egress allowlist (services.md 1.9.1), and `atlas-egress-research.socket`. They go live in the [Pi research window](#next-steps-priority-order).
 - **Disabled / Pending Future Phases:**
-  - `atlas-voice` (socket unit updated with `systemd_socket()`, service remains `no` in `deploy/provisioning/services.conf`)
-  - `atlas-research`, `atlas-search` (`ResearchEgressServer` / `egress-research.sock`, `RemoteResearchGateway`, and `atlas-core` ↔ `atlas-research` dispatch/summary RPC/schedule sync/`RemotePowerController` per `contracts/services.md` `1.9.0` are merged on `main`; services remain `no` in `deploy/provisioning/services.conf` pending SearXNG Pi setup + `allowlist.json` + `atlas-egress-research.socket` activation)
+  - `atlas-voice` (service remains `no` in `services.conf`)
   - `atlas-fallback` (local `<1B` GGUF model on Pi)
   - `atlas-kiosk` (Chromium display kiosk on Pi HDMI)
   - `atlas-backup` (unit/timer installed; awaits two USB drives + console `gen-backup-key.sh` + `/etc/atlas/backup.conf`)
+- **Checked 2026-12-07 (read-only, over SSH):** `wg0` is up and the desktop answers through it; `atlas-core` has run since 2026-12-04 with no errors.
 
 ### Windows 11 Desktop (`10.77.0.2` on WireGuard `wg0` ↔ Pi `10.77.0.1`)
 
-- **LM Studio:** Headless server on `127.0.0.1:1234` serving `google/gemma-4-e4b`.
-- **`atlas-hostd` (`ATLAS-hostd` scheduled task):** Launched via `hostd/scripts/desktop-hostd.ps1`, listening on `10.77.0.2:8770`. Verified `403 FORBIDDEN_SOURCE` from localhost and `200 OK` from Pi `atlas-core` over `wg0`.
-- **`atlas-hostd-helper` (`ATLAS-hostd-helper` scheduled task):** Launched via `hostd/scripts/run_task.py` at logon, posting idle/fullscreen status (`204`) to `127.0.0.1:8771`.
+- **LM Studio:** serves `google/gemma-4-e4b` on port 1234. "Serve on Local Network" is on, so it listens on every interface; the ATLAS firewall rules (`hostd/scripts/desktop-firewall.ps1`) admit ports 1234 and 8770 only from the Pi's tunnel address. **If the HUD says the link is down, first check that the model is loaded:** on 2026-12-07 the server was up with no model, and every request failed.
+- **Firewall:** a temporary rule for a Mac test was added and should have been removed on 2026-12-07. Confirm with the script's check mode that the three ATLAS rules match and that no `ATLAS-TEMP` rule is left.
+- **`atlas-hostd` (`ATLAS-hostd` scheduled task):** Launched via `hostd/scripts/desktop-hostd.ps1`, listening on `10.77.0.2:8770`.
+- **`atlas-hostd-helper` (`ATLAS-hostd-helper` scheduled task):** Launched via `hostd/scripts/run_task.py` at logon, posting idle/fullscreen status to `127.0.0.1:8771`.
+- **Testing from the Mac:** the desktop's firewall blocks the Mac, so Mac runs use the Mac's own LM Studio (`lms server start`, `lms load google/gemma-4-e4b --context-length 16384`, then `--base-url http://127.0.0.1:1234`).
 
-## Research fixes in progress (2026-12-04)
+## Research on the Pi (2026-12-07)
 
-**Why research "always fails":**
-- **On the Pi:** `atlas-research` and `atlas-search` are `enable=no`, and SearXNG has never been installed there (`atlas-search.service` is a placeholder). `atlas-core` sends every task to a research service that isn't running. Until this branch, the model was still told "queued research task", so it said so.
-- **On the Mac:** research works with SearXNG. 5 of 6 journaled runs finished, and a live probe found 22 of 40 pages usable. The one failure (Dec 1) was plain `--research`, which quietly used the four-topic fake corpus.
-- **The essay transcript** ("write a 500 word essay about technology"): the JARVIS voice's "one to three sentences" rule made the model deflect and ask questions. Then the claims guard swapped "I shall prepare an essay…" for the "Nothing was proposed, so there is no approval card" line.
+**Done and merged:**
+- Phase A (honest failures) and Phase B (research, then write), 2026-12-04.
+- Phase C build, 2026-12-04. ADR 0005 accepted: SearXNG as a native venv from a pinned commit, `requirements-search.lock` (35 deps, aarch64 cp313 wheels), the `atlas-search` unit and settings, engine hosts in the allowlist with services.md 1.9.1, the Wikipedia denylist exemption, `atlas-egress-research.socket`, and KS-1 and PT-14 tests.
+- **Egress review of Phase C (2026-12-07): nothing blocking.** Fixed:
+  - research can no longer fetch any search engine directly (FI-11), only SearXNG's four;
+  - the plain-text query log (`/var/lib/atlas/egress/research-queries.jsonl*`) keeps one file per UTC day and deletes it after 30 days;
+  - `general.debug: false` is stated in `settings.pi.yml`.
 
-Full plan, with file references: `~/.claude/plans/please-do-some-research-lazy-quiche-of-d6303729-388e-4681-a66a-ecafb77b2dc9.md` (on the Mac).
+  The rest is PC-3 to PC-8 in `docs/known-issues.md`. PC-5 (drop `atlas-search` from the audit writers) needs a services.md proposal.
+- **Routing check (2026-12-07, Mac dev server, Mac LM Studio, Gemma 4 E4B, JARVIS voice, real SearXNG).** The plan called this "B6"; it is not the PLAN's B6 sleep/WoL benchmark.
+  - Without help, the model called `queue_research` for **0 of 10** writing requests: it wrote the call out as prose or claimed an essay was under way.
+  - With the pre-router (`atlas/core/writing_route.py`): **8 of 10**, all through the normal dispatch (taint check, schema, policy, audit).
+  - The other two ("a 300-word summary of …", "… walking every day") now get "I have not started that write-up …" from the writing-claim guard (`claims_unstarted_writing`) instead of a false claim.
+  - Write-ups were cited (1–3 sources, no `[unverified]`), but came out short: 191–378 words for 500/700 asked.
+  - The harness is not in the repo. It paired with the dev server and sent `text.input` frames, and the dev server does not write `tool_call` records to `.atlas-dev/audit`.
 
-### Done on `fix/research-writing`
-
-- **`149366d`, Phase A (honest failures):**
-  - `queue_research` returns `NOT_AVAILABLE` when nothing will run the task: peer not connected, or a dev server started without research. Only started tasks count for "I've queued it" in the claims guard.
-  - The runner tries up to 8 search hits until 4 pages are usable. Mac runs now say why they failed: search engine down, no results, or pages refused, redirected or unreadable.
-  - `--research` means real search on SearXNG at `127.0.0.1:8888`, and refuses to start if it isn't answering. `--research-fake` is the demo corpus.
-  - The claims guard only counts replies about email, messages, Discord, the HUD, approvals or schedules, in the first 600 characters.
-- **`0ae42b7`, Phase B (research, then write):**
-  - `queue_research` takes optional `form` (`summary`, `essay`, `report`), `words` (150–1000) and `tone` (`neutral`, `academic`, `casual`). The JARVIS voice sends long writing there, with 500 words and neutral as defaults.
-  - The summarizer has a writing prompt (`WriteStyle`, `atlas/research/summarize.py`), and essays and reports gather up to 6 pages.
-  - Long writing is split into transcript entries of at most 4,000 characters. On the Pi, `atlas-core` keeps the full piece it wrote, keyed by `task_id`.
-  - No contract change.
-- Runbook updated: `docs/runbooks/research-dev.md` (flags and "Writing from research").
-
-### Pick up here
-
-1. **Owner decision: approve ADR 0005** (`docs/adr/0005-searxng-on-the-pi.md` on `deploy/pi-research`, status Proposed). It covers:
-   - a native SearXNG venv on the Pi, built from a pinned upstream commit
-   - `backend/requirements-search.lock`: 35 deps, all with `aarch64` cp313 wheels, checked 2026-12-04, 36 MB
-   - Pi settings shipped in the release, and a secret key generated in `StateDirectory`
-   - engine hosts in the egress allowlist
-   - Wikipedia exempt from the research fetch denylist, while search engines stay denied (FI-11)
-2. **Live routing check (B6), desktop needed.**
-   - Run the Mac dev server against the desktop's LM Studio with `--research`, and send 10 writing requests.
-   - If Gemma calls `queue_research` fewer than 8 times out of 10 with the JARVIS voice, add a deterministic pre-router in `ControlServer._run_text`. It should match only the user's own typed text and go through the same policy and audit path.
-   - Also confirm an essay arrives cited, split across messages, with no "no approval card" line.
-3. **Merge `fix/research-writing`** (owner approval). It's useful on its own: the Pi then says plainly that research is off.
-4. **Phase C on `deploy/pi-research`, after ADR 0005 is approved:**
-   - **Build (Lima `atlas` VM):** build the SearXNG wheel there, write `requirements-search.lock` with `relock-pi.sh`, and fix `atlas-search.service` (`ExecStart=venv/atlas-search/bin/python -m searx.webapp`; `current/searxng/` can't exist because of `atlas-release.sh:47`).
-   - **Ship the settings:** add `deploy/searxng/settings.pi.yml` to the archive list in `deploy.sh:79`.
-   - **Egress (reviewer agent needed):**
-     - Add the engine hosts to `egress/allowlist.json`, with a services.md §3 proposal and a bump.
-     - Exempt the Wikipedia hosts in `integration_hosts()` (`gateway.py:56-64`).
-     - Set `ATLAS_SEARX_URL` and `Wants=`/`After=atlas-egress-research.socket` in `atlas-egress.service`.
-     - Make `provision-pi.sh` enable `atlas-egress-research.socket`.
-   - **Tests that pin today's state:**
-     - `test_deploy_structure.py:140-150, 407, 514-516, 648`
-     - `test_egress_config.py:48-50`
-     - UW-4 in `test_research.py`
-   - **Safety gaps:**
-     - KS-1 over sockets: a revoked token doesn't cancel an in-flight fetch inside `atlas-egress`, which can take up to 30 s.
-     - PT-14 has no query log or test.
-     - Known issues PR-F5b and PR-N8.
-   - **Measure in the VM:**
-     - `MemoryDenyWriteExecute` with curl_cffi and lxml
-     - SearXNG RAM against 300 MB
-     - the proxy's 2 tunnels/s limit (burst 30) when one search fans out to 4 engines
-   - **Then:**
-     - Set `atlas-search` and `atlas-research` to `enable=yes` in the same release that ships the venv; otherwise `atlas-release` rolls back.
-     - Re-run `provision-pi.sh`, then ship.
-     - Run `pi-verify.sh`, KS-1, and "research heat pumps" plus an essay request from the Pi HUD.
-   - `atlas-research` itself needs no lock: it imports only the standard library, and trafilatura is optional.
+**Open follow-ups (not blocking the window):**
+- Write-ups are shorter than asked (summarizer prompt or token budget).
+- A broad topic ("technology") can end with no usable sources: SearXNG returns index and dictionary pages, which the fetcher skips.
+- The HUD badge says "CORE: READY" when LM Studio answers with no model loaded.
 
 ## Next Steps (Priority Order)
 
@@ -100,9 +67,15 @@ Full plan, with file references: `~/.claude/plans/please-do-some-research-lazy-q
    - *(Optional, maintenance window with overlay off)*: Install `/etc/atlas/allowlists.json` on the Pi if `atlas-core` should propose outbound `email.send` and `discord.post` actions to `atlas-executor`.
 2. **Complete Windows `hostd` / B6 Sleep & WoL checks (`hostd/README.md`):**
    - Verify remaining unchecked items in `hostd/README.md`: `fullscreen_app` detection with a fullscreen app, `PUT /v1/leases`, `POST /v1/sleep`, Wake-on-LAN (`hostd/atlas_hostd/wol.py` + `mac` in `/etc/atlas/core-link.conf` on Pi), `last_resume_at` / `last_wake_source` recovery, FI-9 behavior at the Windows sign-in screen, and the 30-trial cold-start latency matrix (B6).
-3. **Finish Phase 5: turn research on on the Pi.** See [Research fixes: Pick up here](#pick-up-here) above. It starts with approving ADR 0005; the step list there replaces the old one here.
-   - The engine choice is already measured: brave, google cse, bing and wikipedia (2026-11-30, re-checked 2026-12-04).
-   - Leave TCP 80 closed until the Phase A failure reasons show that `http://` pages matter.
+3. **Pi research window (finishes Phase 5).** One window, overlay off. Have the owner's tmux session and `sudo -v` ready first:
+   - `provision-pi.sh`: creates the `atlas-search` user, installs the unit changes, and enables `atlas-egress-research.socket`.
+   - `deploy.sh`: ships `main`. The release builds the `atlas-search` venv from the pinned SearXNG wheel and `requirements-search.lock`.
+   - `pi-verify.sh` must pass. Then check that `atlas-search` and `atlas-research` are `active`.
+   - KS-1: kill a research task while it is fetching. It must stop within 2 s.
+   - From the Pi HUD, ask "research heat pumps", then "write a 500 word essay about heat pumps". The essay must arrive cited.
+   - Check link recovery: unload the model on the desktop, send a chat (the orb shows LINK DOWN), load the model. Within 30 s the orb must return to idle with "The core is back."
+   - Turn the overlay back on and re-run `pi-verify.sh`.
+   - Leave TCP 80 closed (PC-8) until the failure reasons show that `http://` pages matter.
 4. **Phase 3 — `atlas-voice` on Pi:**
    - Build an `aarch64` lock for `onnxruntime` / voice packages in the Lima ARM64 VM and reconcile `requirements-voice.lock` in `deploy/provisioning/deploy.sh` (`mac_only_locks`) and `backend/tests/test_core_deps.py`.
    - Measure whether `onnxruntime` requires dropping `MemoryDenyWriteExecute` in the VM (`docs/runbooks/pi-verification.md`).
