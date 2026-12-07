@@ -149,7 +149,6 @@ def test_services_conf_lists_exactly_the_pi_services() -> None:
         "atlas-research",
         "atlas-search",
         "atlas-panels",
-        "atlas-mcp",
         "atlas-market",
     }
 
@@ -701,8 +700,7 @@ def test_provision_dry_run_changes_nothing_and_lists_every_service() -> None:
     assert (
         "systemctl enable atlas-egress.service atlas-voice.service atlas-voice.socket "
         "atlas-research.service atlas-egress-research.socket "
-        "atlas-search.service atlas-panels.service atlas-mcp.service atlas-mcp.socket "
-        "atlas-audit.socket"
+        "atlas-search.service atlas-panels.service atlas-audit.socket"
     ) in result.stderr
     for name in (
         "atlas-audit",
