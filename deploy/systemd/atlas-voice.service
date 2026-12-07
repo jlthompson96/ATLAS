@@ -75,6 +75,9 @@ MemoryMax=1300M
 # --- environment ---
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
+# onnxruntime >= 1.2x on Linux queues telemetry (a device id, OS and process path) in ~/.cache/Microsoft for upload.
+# The sandbox already stops the write and any upload; this stops the attempt. atlas/voice/__init__.py sets it too.
+Environment=ORT_DISABLE_TELEMETRY=1
 Environment=PYTHONPATH=/var/lib/atlas/current/backend
 
 # --- code runs from the active release through the symlink, never a versioned path (services.md section 6) ---
