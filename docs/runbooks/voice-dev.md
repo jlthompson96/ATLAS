@@ -167,11 +167,15 @@ browser (AudioWorklet → 16 kHz s16le, 100 ms ptt.audio frames)
 
 On the Mac, the dev runner starts atlas-voice itself (`.venv-voice/bin/python -m atlas.voice serve --dev-peers`) on a private `voice.sock` next to `core.sock`. `--dev-peers` accepts any process of your own user, because a Mac has no `atlas-ui` Unix user; the socket's directory is 0700.
 
-## Not done yet (Phase 3 on the Pi)
+## Pi status (live since 2026-12-07, Release 10)
 
-- **atlas-voice on the Pi:** the Linux aarch64 lock is `requirements-voice.lock` (same pins as the Mac lock, from `scripts/relock-pi.sh voice`; cross-check in the VM as in [vm.md](vm.md)). `MemoryDenyWriteExecute=yes` works under the unit's sandbox (VM, 2026-12-07; peak 620 MB). Still to do: models placed at deploy with their SHA-256, `MemoryMax=` re-measured on the Pi, and `atlas-voice yes` in `services.conf`. Only then does `provision-pi.sh` write `atlas-ui.service.d/voice.conf`, which pulls in `atlas-voice.socket` and sets `ATLAS_UI_VOICE_SOCKET`. While it is `no`, provisioning removes that drop-in and stops the socket, so a Pi without models never starts the service (on 2026-12-04 it looped every 2 s; with the start limit it ended as a failed unit).
-- **Voice health on the Pi:** atlas-core still can't open `voice.sock` (atlas-ui only), so its own `host.status.voice` stays `unavailable`. atlas-ui pings the socket every few seconds and overwrites `voice.status` on the frames it sends to the HUD (so the badge shows TAP TO TALK when the service is up).
-- **Benchmarks:** B1 (STT on the Pi, utterances recorded through the browser), B3 (Piper vs Kokoro on the Pi), B9 (A/V sync on the client device), LT-1..4 over 100 utterances.
+- **Enabled:** `atlas-voice yes` in `services.conf`; SHA-verified ONNX models under `/var/lib/atlas/voice/models`; `provision-pi.sh` writes `atlas-ui.service.d/voice.conf` (`ATLAS_UI_VOICE_SOCKET`, pulls in `atlas-voice.socket`). Lock: `requirements-voice.lock` (same pins as the Mac lock, from `scripts/relock-pi.sh voice`; [vm.md](vm.md)). `MemoryDenyWriteExecute=yes` under the unit sandbox (VM peak ~620 MB). Selftest passed on the Pi.
+- **Voice health badge:** atlas-core cannot open `voice.sock` (atlas-ui only), so its own `host.status.voice` stays `unavailable`. atlas-ui pings the socket and overwrites `voice.status` on frames to the HUD (TAP TO TALK when up). That patch shipped in Release 10.
+- If you set `atlas-voice` back to `no`, provisioning removes the drop-in and stops the socket (without models the unit used to restart-loop; start limit now fails the unit cleanly).
+
+## Still open (Phase 3 exit)
+
+- **Benchmarks:** B1 (STT on the Pi, utterances recorded through the browser), B3 (Piper vs Kokoro on the Pi), `MemoryMax=` re-measure on the real Pi, B9 (A/V sync on the client device), LT-1..4 over 100 utterances.
 - **Streaming STT** (Moonshine streaming, `transcript.partial`). End of turn on silence is energy-based in the HUD (above); a model VAD (Silero) on atlas-voice could come later if it cuts people off.
 - **iOS Safari:** worked end to end on the owner's iPhone over `--lan` on 2026-11-30 (Talk, speak, answer played on the phone). Not measured yet: latency from the phone, how often Talk ends too early or too late, and what happens when the screen locks mid-turn.
 - **Review:** the new atlas-ui and atlas-voice surface (audio limits, the socket, `can_talk`) hasn't had the reviewer pass yet.

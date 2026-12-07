@@ -1,6 +1,6 @@
-# Runbook: interactive research on your Mac
+# Runbook: interactive research (Mac + Pi)
 
-Source: PLAN §2.13 / §5.5, Phase 5. Interactive research is on the Mac; overnight schedule + window policy are on the Mac with optional hostd wake. Pi `atlas-research` sandbox / egress socket / nftables still later.
+Source: PLAN §2.13 / §5.5, Phase 5. **Interactive research is live on the Pi** (`atlas-research` + `atlas-search` / SearXNG + `egress-research.sock`, 2026-12-07; KS-1 verified). This runbook is the Mac/dev path (`--research` / `--research-fake` / `--searx-url`). Overnight schedule + window policy work on the Mac with optional hostd wake; Pi overnight + 7-night trial still open.
 
 ## What this gives you
 

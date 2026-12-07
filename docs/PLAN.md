@@ -340,7 +340,7 @@ The detailed evaluations follow. Licensing column abbreviations: Apache = Apache
 
 Optionally, a GPU STT on the LLM host can handle long dictation (> 30 s) once the host is awake, but only if B2 shows a meaningful WER gain.
 
-*Status 2026-12-04:* `backend/atlas/voice/moonshine.py` runs Moonshine **base** (ONNX, hashes in `voice/models.py`) on one whole recording, not streaming. It runs on the Mac dev server only; B1 has not been run.
+*Status 2026-12-07:* `backend/atlas/voice/moonshine.py` runs Moonshine **base** (ONNX, hashes in `voice/models.py`) on one whole recording, not streaming. Live on the Pi (`atlas-voice`, Release 10) and the Mac; B1 has not been run on the Pi.
 
 ### 2.5 Text-to-speech
 
@@ -352,7 +352,7 @@ Optionally, a GPU STT on the LLM host can handle long dictation (> 30 s) once th
 
 **R-TTS (Med):** Use **Piper on the Pi** as the always-available voice, run as a separate process. Since ATLAS is personal and not distributed, GPL is fine. B3 benchmarks Kokoro int8 on the Pi. If its time-to-first-audio is ≤ 400 ms per sentence, offer it as the "high quality" voice. Kokoro on the LLM host is rejected: the voice would change when the host sleeps and it would compete for VRAM. The 8 GB budget goes to the LLM.
 
-*Status 2026-12-04:* both are built (`backend/atlas/voice/piper_worker.py`, `kokoro_worker.py`). `TTS_VOICES` in `voice/models.py` lists Piper `lessac` and `alan` and six Kokoro voices; `DEFAULT_TTS_VOICE` is the Kokoro voice `jarvis-deep` (owner, 2026-12-02). They run on the Mac dev server only; B3 has not been run on the Pi.
+*Status 2026-12-07:* both are built (`backend/atlas/voice/piper_worker.py`, `kokoro_worker.py`). `TTS_VOICES` in `voice/models.py` lists Piper `lessac` and `alan` and six Kokoro voices; `DEFAULT_TTS_VOICE` is the Kokoro voice `jarvis-deep` (owner, 2026-12-02). Live on the Pi (`atlas-voice`, Release 10) and the Mac; B3 has not been run on the Pi.
 
 ### 2.6 Echo cancellation and audio hardware
 

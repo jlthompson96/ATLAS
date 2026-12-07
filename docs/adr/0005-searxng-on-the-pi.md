@@ -1,6 +1,6 @@
 # ADR 0005: SearXNG on the Pi is a native, hash-locked venv built from a pinned commit
 
-- **Status:** Accepted 2026-12-04 (owner approved).
+- **Status:** Accepted 2026-12-04 (owner approved). **Applied on the Pi 2026-12-07:** `atlas-search` and `atlas-research` are `enable=yes` and active (interactive research live; overnight still open).
 - **Date:** 2026-12-04
 - **Decision record:** fills in "SearXNG self-hosted" (PLAN §2.13, option B, already chosen) for the Pi. It does not reopen that choice.
 - **Contract change:** one, through a proposal. The engine hosts row of `contracts/services.md` §3 must list the hosts as literals.
