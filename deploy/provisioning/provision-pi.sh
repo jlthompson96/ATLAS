@@ -173,9 +173,12 @@ if enabled_services "$SERVICES_CONF" | grep -qx atlas-voice; then
 else
   remove_file "$UI_VOICE_DROPIN"
   run systemctl stop atlas-voice.socket atlas-voice.service
-  if [ "$DRY_RUN" != "1" ] && systemctl is-failed --quiet atlas-voice.service atlas-voice.socket; then
-    systemctl reset-failed atlas-voice.service atlas-voice.socket
-  fi
+  # One unit at a time: a stopped socket is unloaded, and reset-failed on an unloaded unit is an error (2026-12-07).
+  for unit in atlas-voice.service atlas-voice.socket; do
+    if [ "$DRY_RUN" != "1" ] && systemctl is-failed --quiet "$unit"; then
+      systemctl reset-failed "$unit"
+    fi
+  done
 fi
 
 log "== enable units"

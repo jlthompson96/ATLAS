@@ -370,7 +370,11 @@ def test_provision_wires_voice_to_atlas_ui_only_while_it_is_enabled(tmp_path: Pa
     for line in ("[Unit]", "Wants=atlas-voice.socket", "After=atlas-voice.socket", "[Service]",
                  "Environment=ATLAS_UI_VOICE_SOCKET=/run/atlas/voice.sock"):  # fmt: skip
         assert f'"{line}"' in body, line
-    assert 'remove_file "$UI_VOICE_DROPIN"' in body and "reset-failed atlas-voice.service atlas-voice.socket" in body
+    assert 'remove_file "$UI_VOICE_DROPIN"' in body
+    # Per unit, each only if failed: a stopped socket is unloaded and reset-failed on it aborted provisioning (2026-12-07).
+    assert "for unit in atlas-voice.service atlas-voice.socket; do" in body
+    assert 'systemctl is-failed --quiet "$unit"; then\n      systemctl reset-failed "$unit"' in body
+    assert "reset-failed atlas-voice" not in body
 
 
 def test_remove_file_deletes_only_what_exists(tmp_path: Path) -> None:
