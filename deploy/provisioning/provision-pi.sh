@@ -161,6 +161,22 @@ if [ -n "$ui_ip" ]; then
 Environment=ATLAS_UI_LAN_IP=$ui_ip"
 fi
 write_file /etc/systemd/system/atlas-ui.service.d/lan.conf 644 "$ui_conf"
+# Voice only once atlas-voice is "yes": the drop-in pulls in its socket and tells atlas-ui where it is. While it is "no",
+# nothing may start the socket (a service without models fails until its start limit, then shows in --failed), so
+# stop it and clear what an earlier provisioning left.
+UI_VOICE_DROPIN=/etc/systemd/system/atlas-ui.service.d/voice.conf
+if enabled_services "$SERVICES_CONF" | grep -qx atlas-voice; then
+  write_file "$UI_VOICE_DROPIN" 644 "$(printf '%s\n' \
+    "# Managed by provision-pi.sh while atlas-voice is \"yes\" in services.conf." \
+    "[Unit]" "Wants=atlas-voice.socket" "After=atlas-voice.socket" \
+    "[Service]" "Environment=ATLAS_UI_VOICE_SOCKET=/run/atlas/voice.sock")"
+else
+  remove_file "$UI_VOICE_DROPIN"
+  run systemctl stop atlas-voice.socket atlas-voice.service
+  if [ "$DRY_RUN" != "1" ] && systemctl is-failed --quiet atlas-voice.service atlas-voice.socket; then
+    systemctl reset-failed atlas-voice.service atlas-voice.socket
+  fi
+fi
 
 log "== enable units"
 run systemctl daemon-reload
