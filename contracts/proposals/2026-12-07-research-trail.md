@@ -3,7 +3,7 @@
 - **Date:** 2026-12-07
 - **Author:** Claude Code session with the owner (branch `feat/research-trail`)
 - **Contracts:** `contracts/events.v1.schema.json` (now 1.11.0), `contracts/services.md` (now 1.9.1), and a new "Research trail" rule in `contracts/README.md`
-- **Bumps:** events.v1 MINOR to **1.12.0** (one client message, one server message, one definition, one code; all additive). services.md MINOR to **1.10.0** (one new `core.sock` operation for `atlas-research`, one for `atlas-ui`; a new file in `atlas-core`'s state directory).
+- **Bumps:** events.v1 MINOR to **1.12.0** (one client message, one server message, one definition; all additive; no new code). services.md MINOR to **1.10.0** (one new `core.sock` operation for `atlas-research`, one for `atlas-ui`; a new file in `atlas-core`'s state directory).
 - **Status:** Draft, for the owner's review.
 
 ## What
@@ -70,7 +70,7 @@ A running task's trail grows while the dialog is open. A failed task's trail sho
 | `unattended` | boolean | `started` |
 | `fallback` | boolean | `summarized`: true when the model gave no usable summary and the short fallback was used |
 
-**Code.** New: `UNKNOWN_TASK`. Reused: `FORBIDDEN_DEVICE`, `PRIVACY_MODE`, `RATE_LIMITED`.
+**Codes.** None new. Reused: `UNKNOWN_TASK` (already `task.kill`'s), `FORBIDDEN_DEVICE`, `PRIVACY_MODE`, `RATE_LIMITED`.
 
 ### 4. The HUD
 
