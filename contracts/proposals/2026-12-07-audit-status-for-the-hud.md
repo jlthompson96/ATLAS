@@ -1,7 +1,7 @@
 # Proposal: a read-only audit status for the HUD's Egress / audit panel
 
 **Date:** 2026-12-07
-**Target:** `contracts/services.md` §2 (the `atlas-audit` socket row). **Bump:** MINOR (1.9.1 → 1.10.0): two new operations, nothing removed or changed.
+**Target:** `contracts/services.md` §2 (the `atlas-audit` socket row). **Bump:** MINOR (1.10.0 → 1.11.0): two new operations, nothing removed or changed.
 **Not changed:** events.v1 (`EgressAuditData`, the alert codes `AUDIT_CHAIN_BROKEN` and `EGRESS_DOWN` already exist), audit-record.v1 (the `system` events `chain_verified` and `chain_broken` already exist, pinned to `atlas-audit`), sockets, groups, units.
 **Affected:** `atlas-audit` and `atlas-egress` (both security-critical: reviewer agent required), `atlas-core`.
 **Status:** proposed.
