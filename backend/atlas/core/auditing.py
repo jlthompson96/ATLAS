@@ -21,6 +21,8 @@ from typing import Any, Final, Protocol
 
 from atlas.audit.client import AppendReply, AuditError
 from atlas.audit.record import ZERO_HASH, is_durable, record_hash, validate_record, validate_submission
+from atlas.audit.segments import iter_lines, parse_record_line
+from atlas.audit.status import DAY_MS, AuditStatus, ChainState, ProxyState, Tally, tally_one
 from atlas.core.taint import VAR_NAME_RE
 from atlas.policy.types import Context
 
@@ -201,3 +203,68 @@ class JsonlAuditSink(RecordingAuditSink):
             self._seq, self._prev = seq, prev  # the chain head stays at the last record on disk
             raise AuditError("AUDIT_UNAVAILABLE") from exc
         return reply
+
+
+_JSONL_NAME: Final = re.compile(r"(atlas-[a-z]+)-[0-9]+\.jsonl")
+
+
+def check_jsonl_chain(path: Path, actor: str, since_ms: int) -> tuple[ChainState, Tally]:
+    """Re-check one ``JsonlAuditSink`` file from disk, and count its records from ``since_ms`` on.
+
+    "broken" for anything the sink would not have written: a record that doesn't parse strictly or fails
+    audit-record.v1, a hash that doesn't match, a ``prev_hash`` or ``seq`` out of order, or another actor.
+    An unterminated last line is a write in progress (or torn) and is ignored, as on the Pi. "unverified" when
+    the file can't be read. There is no signed checkpoint on the Mac, so a chain rewritten as a whole, or cut
+    short, still checks out (the Pi's checkpoints and an off-box head catch those; docs/runbooks/audit.md).
+    """
+    prev, seq, total = ZERO_HASH, 0, Tally()
+    try:
+        for line in iter_lines(path):
+            if not line.endswith(b"\n"):
+                break
+            record = parse_record_line(line[:-1])
+            seq += 1
+            if (
+                record.get("actor") != actor
+                or record.get("seq") != seq
+                or record.get("prev_hash") != prev
+                or record.get("hash") != record_hash(record)
+                or validate_record(record)
+            ):
+                return "broken", total
+            prev = record["hash"]
+            total += tally_one(record, since_ms)
+    except ValueError:  # unparseable, or a line longer than any record
+        return "broken", total
+    except OSError:
+        return "unverified", total
+    return "ok", total
+
+
+def jsonl_status(directory: Path, now_ms: int, *, proxy: ProxyState = "down") -> AuditStatus:
+    """The Egress / audit panel's status from every ``JsonlAuditSink`` file in ``directory``, all re-read.
+
+    Every file is checked on every call, not only the last day's, so an edit to an old file still shows as broken.
+    A file whose name is not ``<actor>-<ms>.jsonl``, a symlink or anything not a regular file is broken: the sink
+    writes none of those. Dotfiles are skipped. Without the directory (nothing written yet) the answer is ``ok`` with no records.
+    ``proxy`` is "down" by default: the Mac has no egress proxy, and nothing confines this process's traffic.
+    """
+    since = now_ms - DAY_MS
+    chain: ChainState = "ok"
+    total = Tally()
+    try:
+        entries = sorted(directory.iterdir()) if directory.exists() else []
+    except OSError:
+        return AuditStatus("unverified", proxy, total)
+    for path in entries:
+        if path.name.startswith("."):
+            continue  # Finder's .DS_Store; the sink never writes a dotfile, and none is part of a chain
+        match = _JSONL_NAME.fullmatch(path.name)
+        if match is None or path.is_symlink() or not path.is_file():
+            state: ChainState = "broken"
+        else:
+            state, counted = check_jsonl_chain(path, match.group(1), since)
+            total += counted
+        if state == "broken" or (state == "unverified" and chain == "ok"):
+            chain = state
+    return AuditStatus(chain, proxy, total, last_verified_at=None if chain == "unverified" else now_ms)

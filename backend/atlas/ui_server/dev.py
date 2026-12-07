@@ -15,7 +15,9 @@ status (it would say the desktop is asleep while it answers), and sample panels 
 on a Mac, ``host.status`` is real: this Mac's own CPU, RAM, temperature and disk writes in the ``pi`` fields
 (``atlas.core.macmetrics``, owner's decision 2026-11-28) and the model server's health in ``llm`` (``link`` stays
 "down": there is no WireGuard tunnel on the Mac). The orb, transcript, pending actions and approvals are real
-atlas-core.
+atlas-core, and so is the Egress / audit panel: every minute it re-checks the hash chains of the JSONL audit files
+under ``--dir``/audit and counts the last day's records and research egress decisions (``jsonl_status``). Its proxy
+chip says DOWN because the Mac has no egress proxy.
 
 Real weather (Open-Meteo, atlas-panels' code): ``--weather LAT,LON [--weather-label "Town"]``. The location is saved
 in ``--dir`` (``weather.json``, gitignored: the repository is public) and reused on the next start; ``--weather off``
@@ -57,8 +59,10 @@ from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
+from atlas.audit.status import AuditStatus
 from atlas.core.approvals import ApprovalService, DeviceDirectory, ExecutorLink, StepUpRegistry
-from atlas.core.auditing import JsonlAuditSink, RecordingAuditSink
+from atlas.core.audit_panel import AuditPanelPoller
+from atlas.core.auditing import JsonlAuditSink, RecordingAuditSink, jsonl_status
 from atlas.core.control import (
     ControlServer,
     EventHub,
@@ -437,7 +441,8 @@ def demo_frames(*, real_model: bool, demo_panels: bool | None) -> list[tuple[str
 
     Samples are never passed off as real (found 2026-11-25: with LM Studio answering, the sample said the desktop
     was asleep). With a real model the sample host status is never sent, and the sample panels only on request
-    (``demo_panels``; by default only with the scripted model). The sample weather is labelled.
+    (``demo_panels``; by default only with the scripted model). The sample weather is labelled. The sample
+    Egress / audit panel is never sent: the dev server always publishes the real one (``AuditPanelPoller``).
     """
     show_panels = (not real_model) if demo_panels is None else demo_panels
     frames: list[tuple[str, dict[str, Any]]] = []
@@ -446,6 +451,8 @@ def demo_frames(*, real_model: bool, demo_panels: bool | None) -> list[tuple[str
             frames.append((step.type, sc.resolve(step.payload, now_ms(), 1.0)))
         elif step.type == "panel.update" and show_panels:
             payload = sc.resolve(step.payload, now_ms(), 1.0)
+            if payload["panel_id"] == "egress_audit":
+                continue
             if payload["panel_id"] == "weather":
                 payload = {**payload, "data": {**payload["data"], "location_label": DEMO_LABEL}}
             frames.append((step.type, payload))
@@ -822,6 +829,20 @@ async def run(args: argparse.Namespace) -> int:
 
     weather = asyncio.ensure_future(WeatherPoller(location, publish_weather).run()) if location is not None else None
 
+    # --- the Egress / audit panel: atlas-core's own, from the dev JSONL chains (PT-13 on the Mac) ---
+    async def check_audit() -> AuditStatus:
+        return await asyncio.to_thread(jsonl_status, audit_dir, now_ms())
+
+    async def publish_audit(payload: dict[str, Any]) -> None:
+        await hub.emit("panel.update", payload)
+
+    async def alert_audit(payload: dict[str, Any]) -> None:
+        await hub.emit("alert", payload)
+
+    audit_panel = asyncio.ensure_future(
+        AuditPanelPoller(check_audit, publish_audit, clock_ms=now_ms, alert=alert_audit).run()
+    )
+
     # --- atlas-google's reader (read grant only; docs/runbooks/google-dev.md), through the same checks as core.sock ---
     google, google_note, google_server = None, "", None
     if args.google:
@@ -1033,7 +1054,9 @@ async def run(args: argparse.Namespace) -> int:
     elif any(type_ == "panel.update" for type_, _ in frames):
         print("Panels: sample data (--demo-panels).")
     else:
-        print("Panels: none yet except weather; they need real sources. --demo-panels shows samples.")
+        print(
+            "Panels: none yet except weather and Egress / audit; they need real sources. --demo-panels shows samples."
+        )
     if link is not None:
         print(
             "System status: this Mac's own CPU, RAM, temperature and disk writes (in the panel's Pi fields)."
@@ -1056,6 +1079,10 @@ async def run(args: argparse.Namespace) -> int:
     if overnight_note:
         print(overnight_note)
     print(journal_note)
+    print(
+        "  Egress / audit panel: re-checks those chains every minute (an edited record shows CHAIN BROKEN). "
+        "EGRESS PROXY shows DOWN: the Mac has no egress proxy."
+    )
     print("  Re-read later: .venv/bin/python -m atlas.journal show")
     if google_send_note:
         print(google_send_note)
@@ -1086,7 +1113,18 @@ async def run(args: argparse.Namespace) -> int:
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, stop.set)
     await stop.wait()
-    for task in (sleeper, weather, host_status, markets, google, discord, retention, digest_task, overnight_task):
+    for task in (
+        sleeper,
+        weather,
+        audit_panel,
+        host_status,
+        markets,
+        google,
+        discord,
+        retention,
+        digest_task,
+        overnight_task,
+    ):
         if task is not None:
             task.cancel()
     await server.stop()
