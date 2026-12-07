@@ -4,7 +4,7 @@
 **Target:** `contracts/services.md` §2 (the `atlas-audit` socket row). **Bump:** MINOR (1.10.0 → 1.11.0): two new operations, nothing removed or changed.
 **Not changed:** events.v1 (`EgressAuditData`, the alert codes `AUDIT_CHAIN_BROKEN` and `EGRESS_DOWN` already exist), audit-record.v1 (the `system` events `chain_verified` and `chain_broken` already exist, pinned to `atlas-audit`), sockets, groups, units.
 **Affected:** `atlas-audit` and `atlas-egress` (both security-critical: reviewer agent required), `atlas-core`.
-**Status:** proposed.
+**Status:** Approved by the owner 2026-12-07, as written. Applied in services.md 1.11.0. The open questions keep the proposal's defaults until the Pi is measured: hourly full `verify_dir` (`--verify-every 3600`), and `heartbeat` carries no payload.
 
 ## Why
 

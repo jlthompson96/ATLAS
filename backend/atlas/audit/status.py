@@ -2,7 +2,7 @@
 
 Counts and timestamps only, never record content. The Mac dev server counts its JSONL files with this
 (``atlas.core.auditing.jsonl_status``). On the Pi, atlas-audit would count its own chain with it to answer
-the read-only ``status`` operation in contracts/proposals/2026-12-07-audit-status-for-the-hud.md.
+the read-only ``status`` operation on ``audit.sock`` (services.md 1.11.0; not built yet).
 """
 
 from __future__ import annotations

@@ -2,8 +2,8 @@
 
 atlas-core owns this panel: no peer publishes it over ``panel.publish``. ``check`` returns the current
 ``AuditStatus``. On the Mac dev server that is ``atlas.core.auditing.jsonl_status`` over the dev JSONL files.
-On the Pi it would be atlas-audit's read-only ``status`` operation on ``audit.sock``, which services.md does not
-have yet (contracts/proposals/2026-12-07-audit-status-for-the-hud.md).
+On the Pi it will be atlas-audit's read-only ``status`` operation on ``audit.sock`` (services.md 1.11.0,
+contracts/proposals/2026-12-07-audit-status-for-the-hud.md), which is not built yet.
 
 When the chain turns broken, ``alert`` (if given) gets one critical ``AUDIT_CHAIN_BROKEN`` alert, the code
 contracts/README.md already lists; it is not repeated while the chain stays broken.
