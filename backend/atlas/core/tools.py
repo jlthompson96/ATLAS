@@ -91,6 +91,7 @@ class RequestCtx:
     tokens: int = 0
     steps: int = 0
     pending_actions: list[str] = field(default_factory=list)
+    queued_research: int = 0  # tasks this request started (that something will run)
 
 
 @dataclass(frozen=True, slots=True)
@@ -901,6 +902,7 @@ class QueueResearch(Tool):
                 status="error",
                 code="NOT_AVAILABLE",
             )
+        rc.queued_research += 1
         return text_output(gen("queued research task {task_id}", task_id=task.task_id))
 
 

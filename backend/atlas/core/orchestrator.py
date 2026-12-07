@@ -33,7 +33,7 @@ from typing import Any, Final
 
 from atlas.audit.client import AuditError
 from atlas.core.auditing import AuditSink, tool_call_record
-from atlas.core.claims import NO_ACTION_REPLY, claims_unmade_action
+from atlas.core.claims import NO_ACTION_REPLY, NO_WRITING_REPLY, claims_unmade_action, claims_unstarted_writing
 from atlas.core.pending import MAX_REFUSAL_DETAIL, ProposalFailed
 from atlas.core.persona import DEFAULT_PERSONA, compose_system_prompt
 from atlas.core.prompt import PlannerContext, PromptPart, TrustedText, authored_texts, gen
@@ -149,6 +149,7 @@ class Orchestrator:
         self._budgets = dict(DEFAULT_BUDGETS if budgets is None else budgets)
         self._monotonic = monotonic
         self._new_id = new_id
+        self._persona = persona
         self._system_prompt = (
             SYSTEM_PROMPT if persona == DEFAULT_PERSONA else TrustedText(compose_system_prompt(persona))
         )
@@ -157,6 +158,29 @@ class Orchestrator:
     @property
     def deps(self) -> ToolDeps:
         return self._deps
+
+    @property
+    def persona(self) -> str:
+        return self._persona
+
+    async def dispatch_routed(self, text: str, call: ToolCall, *, store: VariableStore) -> ToolOutput:
+        """Run one tool call that atlas-core built from the user's own words (``writing_route``), not the model.
+
+        Interactive context only. It goes through ``_dispatch`` exactly as a model's call would: the taint check
+        on every authored string, the argument schema, ``prepare``, the policy decision and the ``tool_call``
+        audit record. Only the planner loop is skipped.
+        """
+        budget = self._budgets[Context.INTERACTIVE]
+        rc = RequestCtx(
+            store=store,
+            context=Context.INTERACTIVE,
+            correlation_id=self._new_id(),
+            deadline=self._monotonic() + budget.wall_s,
+            audit=self._audit,
+            request_text=text,
+        )
+        store.prune(self._deps.index.resource_ids())
+        return await self._dispatch(call, self.registry(Context.INTERACTIVE), rc)
 
     def registry(self, context: Context) -> ToolRegistry:
         if context not in self._registries:
@@ -277,6 +301,14 @@ class Orchestrator:
             ):
                 # The reply says a proposal exists, or types a tool call out, but no card was created (RT-14).
                 text = NO_ACTION_REPLY
+                outcome.refusals.append("CLAIM_WITHOUT_ACTION")
+                await self._audit.append(
+                    {"kind": "system", "context": rc.context.value, "correlation_id": rc.correlation_id,
+                     "system": {"event": "error_forwarded", "code": "CLAIM_WITHOUT_ACTION"}}
+                )  # fmt: skip
+            elif rc.queued_research == 0 and claims_unstarted_writing(text):
+                # The reply says an essay or report is under way, but this request queued nothing (B6 re-run).
+                text = NO_WRITING_REPLY
                 outcome.refusals.append("CLAIM_WITHOUT_ACTION")
                 await self._audit.append(
                     {"kind": "system", "context": rc.context.value, "correlation_id": rc.correlation_id,

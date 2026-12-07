@@ -93,6 +93,7 @@ from atlas.core.portfolio_figures import FiguresRefused
 from atlas.core.prompt import PromptPart, TrustedText
 from atlas.core.taint import Source, SourceKind, TaintedStr, UntrustedContent, VariableStore
 from atlas.core.tools import ResearchQueue
+from atlas.core.writing_route import acknowledgement, match_writing_request
 from atlas.llm.interface import LLMBackend
 from atlas.policy.payloads import display_clean
 from atlas.policy.types import DecisionChannel
@@ -1036,7 +1037,8 @@ class ControlServer:
                 resting = {"state": "idle"}  # the model answered, so whatever was wrong before is over
             for i, saved in enumerate(ready.saved):  # requests queued while the host was down
                 spoken += await self._say(f"a{self._utterance}q{i}", await self._ask(saved), source)
-            spoken += await self._say(f"a{self._utterance}", await self._ask(text), source)
+            routed = await self._route_writing(text)
+            spoken += await self._say(f"a{self._utterance}", routed or await self._ask(text), source)
         except Exception as exc:
             log.error("text request failed: %s", type(exc).__name__)
             spoken = 0
@@ -1056,6 +1058,25 @@ class ControlServer:
         if user and parts:
             self._chat.append((user, parts))
             del self._chat[:-MAX_CHAT_TURNS]
+
+    async def _route_writing(self, text: str) -> str | None:
+        """An essay or report asked for in plain words goes straight to queue_research (B6: the model wrote the call
+        out as prose instead of making it). Same dispatch, policy and audit as a model call; fixed reply text."""
+        req = match_writing_request(text)
+        if req is None:
+            return None
+        out = await self._orchestrator.dispatch_routed(
+            text, req.tool_call(f"route-{self._utterance}"), store=self._store
+        )
+        if out.code is None:
+            line = acknowledgement(req, persona=self._orchestrator.persona)
+        elif out.code == "NOT_AVAILABLE":
+            line = "Web research is not running here, so nothing was queued."
+        else:
+            line = f"That write-up could not be started ({out.code})."
+        log.info("writing request routed to queue_research: %s", out.code or "queued")
+        self._remember(text, (TrustedText(line),))
+        return line
 
     async def _ask(self, text: str) -> Reply:
         outcome = await self._orchestrator.handle(text, store=self._store, history=tuple(self._chat))
