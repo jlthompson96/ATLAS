@@ -28,6 +28,7 @@ from atlas.audit.keys import KeyFileError, load_private_key, load_public_key
 from atlas.audit.log import AuditConfig, AuditCorrupt, AuditLog, AuditUnavailable
 from atlas.audit.peercred import KernelPeerCredentials, PasswdDirectory
 from atlas.audit.server import AuditServer, listen_fds_socket
+from atlas.audit.status_store import DEFAULT_VERIFY_EVERY_S, StatusStore
 from atlas.audit.verify import verify_dir
 
 DEFAULT_DATA_DIR = Path("/var/lib/atlas/audit")
@@ -140,7 +141,22 @@ async def _serve() -> int:
     except (OSError, KeyFileError, AuditCorrupt) as exc:
         print(f"cannot start: {exc}", file=sys.stderr)
         return 2
-    server = AuditServer(audit_log, KernelPeerCredentials(), PasswdDirectory())
+    try:
+        verify_every = float(os.environ.get("ATLAS_AUDIT_VERIFY_EVERY", str(DEFAULT_VERIFY_EVERY_S)))
+    except ValueError:
+        print("ATLAS_AUDIT_VERIFY_EVERY must be a number of seconds", file=sys.stderr)
+        return 2
+    if verify_every <= 0:
+        print("ATLAS_AUDIT_VERIFY_EVERY must be positive", file=sys.stderr)
+        return 2
+    status = StatusStore(data_dir, public_key=key.public_key())
+    server = AuditServer(
+        audit_log,
+        KernelPeerCredentials(),
+        PasswdDirectory(),
+        status=status,
+        verify_every_s=verify_every,
+    )
     sock = listen_fds_socket()
     if sock is not None:
         await server.listen_socket(sock)

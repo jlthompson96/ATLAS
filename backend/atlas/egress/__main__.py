@@ -10,7 +10,7 @@ import signal
 import sys
 from pathlib import Path
 
-from atlas.audit.client import DEFAULT_SOCKET, AuditClient
+from atlas.audit.client import DEFAULT_SOCKET, AuditClient, AuditError
 from atlas.audit.peercred import KernelPeerCredentials, PasswdDirectory
 from atlas.egress.addresses import parse_networks
 from atlas.egress.config import DEFAULT_CONFIG, ConfigError, load_config
@@ -25,9 +25,28 @@ from atlas.egress.research_api import GatewayError, SearchHit
 from atlas.egress.research_server import ResearchEgressServer
 from atlas.service_runtime import ServiceError, systemd_socket
 
+log = logging.getLogger("atlas.egress")
+HEARTBEAT_EVERY_S = 30.0
+
 
 async def _no_search(_query: str) -> list[SearchHit]:
     raise GatewayError("SEARCH_UNCONFIGURED", reason="limit")
+
+
+async def _heartbeat_loop(audit: AuditClient, stop: asyncio.Event) -> None:
+    """Tell atlas-audit the proxy is up (services.md 1.11.0). First beat is immediate after listeners bind."""
+    while not stop.is_set():
+        try:
+            await audit.heartbeat()
+        except AuditError as exc:
+            log.warning("audit heartbeat refused: %s", exc.code)
+        except Exception:
+            log.exception("audit heartbeat failed")
+        try:
+            await asyncio.wait_for(stop.wait(), HEARTBEAT_EVERY_S)
+            return
+        except TimeoutError:
+            continue
 
 
 async def _run(config_path: Path, audit_socket: Path, research_socket: Path | None, searx_url: str | None) -> int:
@@ -86,7 +105,10 @@ async def _run(config_path: Path, audit_socket: Path, research_socket: Path | No
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
+    # Heartbeat starts once CONNECT listeners are bound (proposal 2026-12-07).
+    beater = asyncio.create_task(_heartbeat_loop(audit, stop))
     await stop.wait()
+    await beater
     if research_srv is not None:
         await research_srv.close()
     await proxy.close()

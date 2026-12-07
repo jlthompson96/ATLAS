@@ -4,6 +4,8 @@ Wire format: newline-delimited JSON, one request per line, one reply line per re
 
     request  {"op": "append", "record": {...record body without actor/seq/ts/prev_hash/hash...}}
     request  {"op": "outcome_unknown"}                       (atlas-core and atlas-executor only)
+    request  {"op": "status"}                                 (atlas-core only; services.md 1.11.0)
+    request  {"op": "heartbeat"}                              (atlas-egress only; in memory, never written)
     reply    {"ok": true, "seq": 12, "hash": "...", "durable": true}
     reply    {"ok": false, "code": "ACTOR_MISMATCH"}
 
@@ -30,6 +32,7 @@ from typing import Any, Final
 
 from atlas.audit.log import AuditLog, AuditUnavailable, SubmissionRejected, load_body
 from atlas.audit.peercred import PeerCredentialError, PeerCredentials, UserDirectory, actor_for_peer
+from atlas.audit.status_store import DEFAULT_VERIFY_EVERY_S, HeartbeatRateLimited, StatusStore
 from atlas.audit.verify import outcome_unknown_in_dir
 
 log = logging.getLogger("atlas.audit.server")
@@ -37,6 +40,8 @@ log = logging.getLogger("atlas.audit.server")
 MAX_REQUEST_BYTES: Final = 64 * 1024
 IDLE_TIMEOUT_S: Final = 300.0
 OUTCOME_UNKNOWN_READERS: Final = frozenset({"atlas-core", "atlas-executor"})
+STATUS_READERS: Final = frozenset({"atlas-core"})
+HEARTBEAT_WRITERS: Final = frozenset({"atlas-egress"})
 MAX_CONNECTIONS_PER_ACTOR: Final = 8  # one service must not use up the global limit of 64
 # Per-actor append budget. 5 records/s sustained is far above any honest service (a few per second at peak)
 # and bounds a flood: 5/s x ~400 B is ~170 MB/day per actor, so the log-size alarm (PLAN 3.5) still has to
@@ -62,6 +67,8 @@ class AuditServer:
         creds: PeerCredentials,
         users: UserDirectory,
         *,
+        status: StatusStore | None = None,
+        verify_every_s: float = DEFAULT_VERIFY_EVERY_S,
         max_connections: int = 64,
         idle_timeout_s: float = IDLE_TIMEOUT_S,
         tick_interval_s: float = 5.0,
@@ -80,6 +87,8 @@ class AuditServer:
         self._actor_connections: dict[str, int] = {}
         self._buckets: dict[str, tuple[float, float]] = {}  # actor -> (tokens, last refill)
         self._log = audit_log
+        self._status = status
+        self._verify_every_s = verify_every_s
         self._creds = creds
         self._users = users
         self._max_connections = max_connections
@@ -89,8 +98,11 @@ class AuditServer:
         self._connections = 0
         self._server: asyncio.Server | None = None
         self._ticker: asyncio.Task[None] | None = None
+        self._verifier: asyncio.Task[None] | None = None
         self._writers: set[asyncio.StreamWriter] = set()  # every open client connection, so close() can drop them
         self._closing = False  # set under the lock: no append may land after the final stop records
+        if self._status is not None:
+            self._log.set_on_commit(self._status.note)
 
     # ---- listening ---------------------------------------------------------------------------------
 
@@ -114,6 +126,8 @@ class AuditServer:
 
     def _start_ticker(self) -> None:
         self._ticker = asyncio.create_task(self._tick_loop())
+        if self._status is not None and self._verify_every_s > 0:
+            self._verifier = asyncio.create_task(self._verify_loop())
 
     async def close(self, on_stop: Callable[[], object] | None = None, *, grace_s: float = CLOSE_GRACE_S) -> None:
         """Stop accepting, run ``on_stop`` (the final records) under the append lock, then drop every client.
@@ -130,9 +144,14 @@ class AuditServer:
             self._closing = True
             if self._ticker is not None:
                 self._ticker.cancel()
+            if self._verifier is not None:
+                self._verifier.cancel()
         if self._ticker is not None:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._ticker
+        if self._verifier is not None:
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._verifier
         try:
             if on_stop is not None:
                 async with self._lock:
@@ -156,6 +175,35 @@ class AuditServer:
                 log.exception("audit housekeeping failed; requesting restart")
                 self.fatal.set()
                 return
+
+    async def _verify_loop(self) -> None:
+        """Full ``verify_dir`` once at start, then every ``verify_every_s`` (outside the append lock)."""
+        assert self._status is not None  # noqa: S101 - only started when status is set
+        while not self._closing:
+            await self._run_verify_once()
+            try:
+                await asyncio.sleep(self._verify_every_s)
+            except asyncio.CancelledError:
+                return
+
+    async def _run_verify_once(self) -> None:
+        assert self._status is not None  # noqa: S101 - only started when status is set
+        async with self._lock:
+            if self._closing or not self._status.begin_verify():
+                return
+        try:
+            _report, event, _io = await asyncio.to_thread(self._status.run_verify)
+        finally:
+            self._status.end_verify()
+        if event is None:
+            return
+        try:
+            async with self._lock:
+                # ``_closing`` may flip while verify ran; skip the write if shutdown won the race.
+                if not self._closing:
+                    await asyncio.to_thread(self._log.append_system, event)
+        except (AuditUnavailable, SubmissionRejected, OSError):
+            log.exception("could not record %s after verify", event)
 
     # ---- connections -------------------------------------------------------------------------------
 
@@ -245,6 +293,20 @@ class AuditServer:
                 # Streamed, outside the append lock: the writer only appends, readers skip a partial last line.
                 found = await asyncio.to_thread(outcome_unknown_in_dir, self._log.data_dir)
                 return _reply(ok=True, outcome_unknown=[asdict(item) for item in found])
+            if op == "status" and set(request) == {"op"}:
+                if self._status is None or actor not in STATUS_READERS:
+                    raise SubmissionRejected("FORBIDDEN" if self._status is not None else "BAD_REQUEST")
+                async with self._lock:
+                    return json.dumps(self._status.reply(), separators=(",", ":")).encode() + b"\n"
+            if op == "heartbeat" and set(request) == {"op"}:
+                if self._status is None or actor not in HEARTBEAT_WRITERS:
+                    raise SubmissionRejected("FORBIDDEN" if self._status is not None else "BAD_REQUEST")
+                try:
+                    async with self._lock:
+                        self._status.heartbeat()
+                except HeartbeatRateLimited:
+                    raise SubmissionRejected("RATE_LIMITED") from None
+                return _reply(ok=True)
             raise SubmissionRejected("BAD_REQUEST")
         except SubmissionRejected as exc:
             log.info("rejected a record from %s: %s", actor, exc.code)

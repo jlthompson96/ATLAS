@@ -1,8 +1,8 @@
 """What the HUD's Egress / audit panel shows (events.v1 ``EgressAuditData``), counted from audit records.
 
 Counts and timestamps only, never record content. The Mac dev server counts its JSONL files with this
-(``atlas.core.auditing.jsonl_status``). On the Pi, atlas-audit would count its own chain with it to answer
-the read-only ``status`` operation on ``audit.sock`` (services.md 1.11.0; not built yet).
+(``atlas.core.auditing.jsonl_status``). On the Pi, atlas-audit answers ``status`` on ``audit.sock`` from
+``StatusStore`` (services.md 1.11.0); atlas-core turns that reply into an ``AuditStatus`` here.
 """
 
 from __future__ import annotations
@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from typing import Any, Final, Literal
 
 DAY_MS: Final = 24 * 60 * 60 * 1000
+# atlas-core: proxy is up when atlas-audit's last egress heartbeat is this fresh (proposal 2026-12-07).
+EGRESS_UP_MS: Final = 90_000
 
 ChainState = Literal["ok", "broken", "unverified"]
 ProxyState = Literal["up", "down"]
@@ -75,14 +77,40 @@ def tally(records: Iterable[Mapping[str, Any]], since_ms: int) -> Tally:
     return total
 
 
-def panel_payload(status: AuditStatus, now_ms: int) -> dict[str, Any]:
+def status_from_reply(reply: Mapping[str, Any], now_ms: int) -> AuditStatus:
+    """Build an ``AuditStatus`` from atlas-audit's ``status`` reply (proxy from ``egress_seen_at``)."""
+    chain_raw = reply.get("chain")
+    chain: ChainState = chain_raw if chain_raw in ("ok", "broken", "unverified") else "unverified"
+    seen = reply.get("egress_seen_at")
+    proxy: ProxyState = (
+        "up" if isinstance(seen, int) and not isinstance(seen, bool) and now_ms - seen <= EGRESS_UP_MS else "down"
+    )
+
+    def _count(key: str) -> int:
+        value = reply.get(key, 0)
+        return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+    def _ts(key: str) -> int | None:
+        value = reply.get(key)
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+    return AuditStatus(
+        chain,
+        proxy,
+        Tally(_count("records_24h"), _count("egress_allowed_24h"), _count("egress_blocked_24h")),
+        last_verified_at=_ts("last_verified_at"),
+        last_checkpoint_at=_ts("last_checkpoint_at"),
+    )
+
+
+def panel_payload(status: AuditStatus, now_ms: int, *, stale_since: int | None = None) -> dict[str, Any]:
     """The ``panel.update`` payload for ``egress_audit`` (public, never redacted: events.v1)."""
     audit: dict[str, Any] = {"chain": status.chain, "records_24h": status.tally.records}
     if status.last_verified_at is not None:
         audit["last_verified_at"] = status.last_verified_at
     if status.last_checkpoint_at is not None:
         audit["last_checkpoint_at"] = status.last_checkpoint_at
-    return {
+    payload: dict[str, Any] = {
         "panel_id": "egress_audit",
         "sensitivity": "public",
         "redacted": False,
@@ -96,3 +124,6 @@ def panel_payload(status: AuditStatus, now_ms: int) -> dict[str, Any]:
             "audit": audit,
         },
     }
+    if stale_since is not None:
+        payload["stale_since"] = stale_since
+    return payload

@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import shutil
 import time
@@ -58,6 +59,8 @@ from atlas.audit.segments import (
     segment_id,
 )
 from atlas.audit.verify import verify_dir
+
+_log = logging.getLogger("atlas.audit.log")
 
 DEFAULT_FLUSH_INTERVAL_S: Final = 30.0
 DEFAULT_FLUSH_BYTES: Final = 64 * 1024
@@ -136,6 +139,11 @@ class AuditLog:
         self._last_checkpoint_time = monotonic()
         self._failed = False
         self._closed = False
+        self._on_commit: Callable[[dict[str, Any]], None] | None = None
+
+    def set_on_commit(self, callback: Callable[[dict[str, Any]], None] | None) -> None:
+        """Optional hook after each durable append (status tallies). Must not raise into the writer."""
+        self._on_commit = callback
 
     # ---- lifecycle ---------------------------------------------------------------------------------
 
@@ -258,6 +266,12 @@ class AuditLog:
             self._last_cp_to_seq = record["checkpoint"]["to_seq"]
         elif self._checkpoint_due():
             self._write_checkpoint()
+        if self._on_commit is not None:
+            try:
+                self._on_commit(record)
+            except Exception:
+                # Status tallies must never fail a write that already landed.
+                _log.exception("on_commit hook failed after seq %s", record.get("seq"))
         return Appended(seq=record["seq"], hash=record["hash"], durable=durable)
 
     # ---- durability and checkpoints ----------------------------------------------------------------

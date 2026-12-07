@@ -12,7 +12,16 @@ from typing import Any
 
 import pytest
 
-from atlas.audit.status import DAY_MS, AuditStatus, Tally, egress_events, panel_payload, tally
+from atlas.audit.status import (
+    DAY_MS,
+    EGRESS_UP_MS,
+    AuditStatus,
+    Tally,
+    egress_events,
+    panel_payload,
+    status_from_reply,
+    tally,
+)
 from atlas.core.audit_panel import AuditPanelPoller
 from atlas.core.auditing import JsonlAuditSink, check_jsonl_chain, jsonl_status, tool_call_record
 from atlas.policy.types import Context
@@ -205,8 +214,56 @@ def test_the_poller_publishes_and_alerts_on_a_break_once(caplog: pytest.LogCaptu
     validate_event("alert", only)
 
 
+def test_the_poller_alerts_once_when_the_proxy_turns_down() -> None:
+    published: list[dict[str, Any]] = []
+    proxies = iter(["up", "down", "down"])
+
+    async def check() -> AuditStatus:
+        return AuditStatus("ok", next(proxies), Tally(), last_verified_at=NOW)  # type: ignore[arg-type]
+
+    async def publish(payload: dict[str, Any]) -> None:
+        published.append(payload)
+
+    alerts: list[dict[str, Any]] = []
+
+    async def alert(payload: dict[str, Any]) -> None:
+        alerts.append(payload)
+
+    poller = AuditPanelPoller(check, publish, clock_ms=lambda: NOW, alert=alert)
+
+    async def three() -> None:
+        for _ in range(3):
+            await poller.refresh()
+
+    asyncio.run(three())
+    assert [p["data"]["egress"]["proxy"] for p in published] == ["up", "down", "down"]
+    (only,) = alerts
+    assert only["code"] == "EGRESS_DOWN" and only["level"] == "warn"
+    validate_event("alert", only)
+
+
+def test_a_failed_check_republishes_the_last_panel_as_stale() -> None:
+    published: list[dict[str, Any]] = []
+
+    async def check() -> AuditStatus:
+        return AuditStatus("ok", "up", Tally(1, 1, 0), last_verified_at=NOW)
+
+    async def publish(payload: dict[str, Any]) -> None:
+        published.append(payload)
+
+    poller = AuditPanelPoller(check, publish, clock_ms=lambda: NOW + 50)
+    asyncio.run(poller.refresh())
+    asyncio.run(poller.publish_failure())
+    assert published[0]["data"]["egress"]["proxy"] == "up"
+    assert "stale_since" not in published[0]
+    assert published[1]["stale_since"] == NOW + 50
+    assert published[1]["data"] == published[0]["data"]
+    validate_event("panel.update", published[1])
+
+
 def test_the_poller_survives_a_failing_check() -> None:
     calls = 0
+    published: list[dict[str, Any]] = []
 
     async def check() -> AuditStatus:
         nonlocal calls
@@ -216,12 +273,31 @@ def test_the_poller_survives_a_failing_check() -> None:
         raise asyncio.CancelledError
 
     async def publish(payload: dict[str, Any]) -> None:
-        raise AssertionError("nothing to publish")
+        published.append(payload)
 
     poller = AuditPanelPoller(check, publish, clock_ms=lambda: NOW, refresh_s=0)
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(poller.run())
     assert calls == 2
+    assert published[0]["data"]["audit"]["chain"] == "unverified"
+    assert published[0]["data"]["egress"]["proxy"] == "down"
+
+
+def test_status_from_reply_marks_proxy_up_within_the_heartbeat_window() -> None:
+    reply = {
+        "ok": True,
+        "chain": "ok",
+        "records_24h": 4,
+        "egress_allowed_24h": 2,
+        "egress_blocked_24h": 1,
+        "last_verified_at": NOW - 10,
+        "egress_seen_at": NOW - (EGRESS_UP_MS - 1),
+    }
+    status = status_from_reply(reply, NOW)
+    assert status == AuditStatus("ok", "up", Tally(4, 2, 1), last_verified_at=NOW - 10)
+    stale = status_from_reply({**reply, "egress_seen_at": NOW - EGRESS_UP_MS - 1}, NOW)
+    assert stale.proxy == "down"
+    assert status_from_reply({"chain": "nope", "records_24h": -1}, NOW).chain == "unverified"
 
 
 def test_the_dev_server_never_shows_the_sample_audit_panel() -> None:
