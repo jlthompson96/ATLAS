@@ -4,7 +4,8 @@
     python -m atlas.voice serve --models DIR --socket PATH [--tts-voice jarvis-deep] [--dev-peers]
     python -m atlas.voice selftest --models DIR [--tts-voice jarvis-deep]
 
-Runs from the voice venv (``backend/.venv-voice``, requirements-voice.lock): onnxruntime, Piper, and Kokoro live there.
+Runs from the voice venv (``backend/.venv-voice`` from requirements-voice-mac.lock on the Mac, requirements-voice.lock
+on the Pi): onnxruntime, Piper, and Kokoro live there.
 ``--dev-peers`` accepts any process of the same user (a Mac has no ``atlas-ui`` user); never on the Pi.
 """
 

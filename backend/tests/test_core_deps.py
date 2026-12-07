@@ -51,6 +51,25 @@ def test_every_shipped_lock_passes_the_release_validator() -> None:
 
 
 def test_the_mac_voice_lock_never_ships() -> None:
-    assert _mac_only_locks() == {"backend/requirements-dev.lock", "backend/requirements-voice.lock"}
+    assert _mac_only_locks() == {"backend/requirements-dev.lock", "backend/requirements-voice-mac.lock"}
     # Why: its pip-compile "# via" lines are refused by atlas-release.
-    assert bash(f'validate_lock "{BACKEND / "requirements-voice.lock"}"').returncode != 0
+    assert bash(f'validate_lock "{BACKEND / "requirements-voice-mac.lock"}"').returncode != 0
+
+
+_PIN = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)")
+
+
+def _versions(lock: str) -> dict[str, str]:
+    found = (_PIN.match(line) for line in (BACKEND / lock).read_text().splitlines())
+    return {m.group(1).lower().replace("_", "-"): m.group(2) for m in found if m}
+
+
+def test_the_pi_voice_lock_pins_the_reviewed_mac_versions() -> None:
+    """atlas-release builds venv/atlas-voice from requirements-voice.lock. It is relock-pi.sh over the Mac lock's pins
+    (one aarch64 wheel hash each), so the two never drift: re-run relock-pi.sh after relock-voice.sh."""
+    pi = _versions("requirements-voice.lock")
+    assert pi, "no pins in the Pi voice lock"
+    assert pi == _versions("requirements-voice-mac.lock")
+    assert sum(
+        "--hash=sha256:" in line for line in (BACKEND / "requirements-voice.lock").read_text().splitlines()
+    ) == len(pi)

@@ -12,14 +12,14 @@ atlas-voice runs from its own Python 3.13 venv, because onnxruntime has no wheel
 brew install python@3.13                                              # once
 cd backend
 python3.13 -m venv .venv-voice
-.venv-voice/bin/pip install --require-hashes -r requirements-voice.lock
+.venv-voice/bin/pip install --require-hashes -r requirements-voice-mac.lock
 .venv-voice/bin/python -m atlas.voice fetch --models .atlas-dev/models   # ~500 MB (every pinned voice), SHA-256 checked
 .venv-voice/bin/python -m atlas.voice selftest --models .atlas-dev/models
 ```
 
 The self-test has the default voice (`jarvis-deep`, Kokoro; `--tts-voice lessac` for Piper) say a sentence and Moonshine transcribe it. Expect something like `stt: 'The weather in Boston is sunny and 72 degrees.'` and `word overlap 80%` (Moonshine writes numbers as digits).
 
-What gets installed (`requirements-voice.lock`, hash-pinned, Mac only, never shipped):
+What gets installed (`requirements-voice-mac.lock`, hash-pinned, Mac only, never shipped; the Pi's `requirements-voice.lock` pins the same versions as Linux aarch64 wheels):
 
 | Package | Why | Licence |
 |---|---|---|
@@ -167,7 +167,7 @@ On the Mac, the dev runner starts atlas-voice itself (`.venv-voice/bin/python -m
 
 ## Not done yet (Phase 3 on the Pi)
 
-- **atlas-voice on the Pi:** a Linux aarch64 lock (resolved in the ARM64 VM), the unit (`deploy/systemd/atlas-voice.service` exists from C0; `atlas-voice.socket` was added with this change), models placed at deploy with their SHA-256, `MemoryMax=` from §3.1, and `atlas-voice yes` in `services.conf`. Only then does `provision-pi.sh` write `atlas-ui.service.d/voice.conf`, which pulls in `atlas-voice.socket` and sets `ATLAS_UI_VOICE_SOCKET`. While it is `no`, provisioning removes that drop-in and stops the socket, so a Pi without models never starts the service (on 2026-12-04 it looped every 2 s; with the start limit it ended as a failed unit).
+- **atlas-voice on the Pi:** the Linux aarch64 lock is `requirements-voice.lock` (same pins as the Mac lock, from `scripts/relock-pi.sh voice`; cross-check in the VM as in [vm.md](vm.md)). Still to do: the unit (`deploy/systemd/atlas-voice.service` exists from C0; `atlas-voice.socket` was added with this change), models placed at deploy with their SHA-256, `MemoryMax=` from §3.1, and `atlas-voice yes` in `services.conf`. Only then does `provision-pi.sh` write `atlas-ui.service.d/voice.conf`, which pulls in `atlas-voice.socket` and sets `ATLAS_UI_VOICE_SOCKET`. While it is `no`, provisioning removes that drop-in and stops the socket, so a Pi without models never starts the service (on 2026-12-04 it looped every 2 s; with the start limit it ended as a failed unit).
 - **Voice health on the Pi:** `host.status.voice` comes from atlas-core, which can't reach `voice.sock` (atlas-ui only). The dev runner probes it directly. The Pi needs another signal (for example atlas-ui reporting it to core).
 - **Benchmarks:** B1 (STT on the Pi, utterances recorded through the browser), B3 (Piper vs Kokoro on the Pi), B9 (A/V sync on the client device), LT-1..4 over 100 utterances.
 - **Streaming STT** (Moonshine streaming, `transcript.partial`). End of turn on silence is energy-based in the HUD (above); a model VAD (Silero) on atlas-voice could come later if it cuts people off.
