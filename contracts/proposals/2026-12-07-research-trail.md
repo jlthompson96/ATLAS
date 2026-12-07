@@ -4,7 +4,7 @@
 - **Author:** Claude Code session with the owner (branch `feat/research-trail`)
 - **Contracts:** `contracts/events.v1.schema.json` (now 1.11.0), `contracts/services.md` (now 1.9.1), and a new "Research trail" rule in `contracts/README.md`
 - **Bumps:** events.v1 MINOR to **1.12.0** (one client message, one server message, one definition; all additive; no new code). services.md MINOR to **1.10.0** (one new `core.sock` operation for `atlas-research`, one for `atlas-ui`; a new file in `atlas-core`'s state directory).
-- **Status:** Draft, for the owner's review.
+- **Status:** Approved by the owner 2026-12-07, as written. Applied in events.v1 1.12.0 and services.md 1.10.0.
 
 ## What
 
@@ -64,7 +64,7 @@ A running task's trail grows while the dialog is open. A failed task's trail sho
 | `source_id` | `src-N` | `fetch`: the source this page became |
 | `bytes` | integer ≥ 0 | `fetch` |
 | `ms` | integer ≥ 0 | `search`, `fetch`, `skip`, `summarized`: how long that step took |
-| `code` | `UPPER_SNAKE`, ≤ 40 | `skip`: why (`REFUSED`, `REDIRECT`, `FETCH_FAILED`, `UNREADABLE`, `EMPTY_TEXT`, `BUDGET_PAGES`, `BUDGET_BYTES`, `BUDGET_TIME`). `search` that failed: the gateway's code (`SEARCH_FAILED`, …). `finished`: `DONE`, `FAILED`, `KILLED`, `KILL_SWITCH`, `NO_SOURCES` |
+| `code` | `UPPER_SNAKE`, ≤ 48 (the schema's `Code`) | `skip`: why: `REFUSED`, `UNREADABLE`, `EMPTY_TEXT`, or the research gateway's refusal code (`REDIRECT`, `FETCH_FAILED`, `BUDGET_PAGES`, `BUDGET_BYTES`, `BUDGET_TIME`, `DENYLIST`, `DNS_FAILED`, …; amended at implementation, so the trail keeps the gateway's own reason). `search` that failed: the gateway's code (`SEARCH_FAILED`, …). `finished`: `DONE`, `FAILED`, `KILLED`, `KILL_SWITCH`, `NO_SOURCES` |
 | `http_status` | integer 100–599 | `skip` when the page answered with an error |
 | `counts` | object of small non-negative integers: `claims`, `verified`, `sources`, `statements`, `linked` | `checked`, `summarized`, `finished` |
 | `unattended` | boolean | `started` |

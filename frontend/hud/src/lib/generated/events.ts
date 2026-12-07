@@ -2,15 +2,15 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.11.0" as const;
+export const SCHEMA_REVISION = "1.12.0" as const;
 
-export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","pairing.code","pairing.redeemed","devices.listed"] as const;
+export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
-export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke"] as const;
+export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke","task.trail.get"] as const;
 export type ClientType = (typeof CLIENT_TYPES)[number];
 
 /** Fields that must never be logged (x-atlas-sensitive). */
-export const SENSITIVE_KEYS: readonly string[] = ["csv","device_name","pairing_code","passphrase","pcm","pin","redirect_url","step_up_token","text","token"];
+export const SENSITIVE_KEYS: readonly string[] = ["csv","device_name","pairing_code","passphrase","pcm","pin","query","redirect_url","step_up_token","text","token","url"];
 
 export const STATE_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
   "idle": [
@@ -742,6 +742,55 @@ export type DeviceRevoke = {
   step_up_token: string;
 };
 
+/** Since 1.12.0 (proposal 2026-12-07-research-trail). Ask for a research task's trail. Only from a remote device (FORBIDDEN_DEVICE on the kiosk), not in privacy mode (PRIVACY_MODE). Unknown or expired task: UNKNOWN_TASK. At most 60 a minute per device (RATE_LIMITED). On ok a task.trail follows, to this device only. */
+export type TaskTrailGet = {
+  task_id: Id;
+};
+
+/** Since 1.12.0. What a research task did, step by step, oldest first. Answers task.trail.get; to the asking device only; never in sync.snapshot; withheld in privacy mode. */
+export type TaskTrail = {
+  task_id: Id;
+  entries: TrailEntry[];
+  /** More than 200 entries were recorded: the first 199 and the last are kept. */
+  truncated: boolean;
+};
+
+/** Since 1.12.0. One step of a research task. Never page text, quotes or model output: only the query, public page addresses, counts, codes and timings. */
+export type TrailEntry = {
+  at: EpochMs;
+  /** The same count as task.progress.step. */
+  step: number;
+  kind: "queued" | "started" | "search" | "fetch" | "skip" | "checked" | "summarized" | "finished";
+  /** search: the query sent to the search engine. */
+  query?: string;
+  /** search: how many results came back. */
+  hits?: number;
+  /** fetch, skip: scheme, host and path only; the query string and fragment are dropped. */
+  url?: string;
+  /** fetch: the source this page became. */
+  source_id?: string;
+  /** fetch: the page's size. */
+  bytes?: number;
+  /** search, fetch, skip, summarized: how long the step took. */
+  ms?: number;
+  /** skip: why: REFUSED (with http_status), UNREADABLE, EMPTY_TEXT, or the research gateway's refusal code (REDIRECT, FETCH_FAILED, BUDGET_PAGES, BUDGET_BYTES, BUDGET_TIME, DENYLIST, DNS_FAILED, PRIVATE_HOST, …). search: the gateway's code when it failed. finished: DONE, FAILED, KILLED, KILL_SWITCH, NO_SOURCES. */
+  code?: Code;
+  /** skip: the page's HTTP status when it answered with an error. */
+  http_status?: number;
+  /** checked, summarized, finished. */
+  counts?: {
+    claims?: number;
+    verified?: number;
+    sources?: number;
+    statements?: number;
+    linked?: number;
+  };
+  /** started. */
+  unattended?: boolean;
+  /** summarized: the model gave no usable summary and the short fallback was used. */
+  fallback?: boolean;
+};
+
 /** Payload type of each server -> client event. */
 export interface ServerPayloads {
   "state.changed": StateChanged;
@@ -766,6 +815,7 @@ export interface ServerPayloads {
   "pairing.code": PairingCode;
   "pairing.redeemed": PairingRedeemed;
   "devices.listed": DevicesListed;
+  "task.trail": TaskTrail;
 }
 
 /** Payload type of each client -> server message. */
@@ -793,4 +843,5 @@ export interface ClientPayloads {
   "pairing.cancel": PairingCancel;
   "device.list": Empty;
   "device.revoke": DeviceRevoke;
+  "task.trail.get": TaskTrailGet;
 }
