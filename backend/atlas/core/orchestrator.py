@@ -149,6 +149,7 @@ class Orchestrator:
         self._budgets = dict(DEFAULT_BUDGETS if budgets is None else budgets)
         self._monotonic = monotonic
         self._new_id = new_id
+        self._persona = persona
         self._system_prompt = (
             SYSTEM_PROMPT if persona == DEFAULT_PERSONA else TrustedText(compose_system_prompt(persona))
         )
@@ -157,6 +158,29 @@ class Orchestrator:
     @property
     def deps(self) -> ToolDeps:
         return self._deps
+
+    @property
+    def persona(self) -> str:
+        return self._persona
+
+    async def dispatch_routed(self, text: str, call: ToolCall, *, store: VariableStore) -> ToolOutput:
+        """Run one tool call that atlas-core built from the user's own words (``writing_route``), not the model.
+
+        Interactive context only. It goes through ``_dispatch`` exactly as a model's call would: the taint check
+        on every authored string, the argument schema, ``prepare``, the policy decision and the ``tool_call``
+        audit record. Only the planner loop is skipped.
+        """
+        budget = self._budgets[Context.INTERACTIVE]
+        rc = RequestCtx(
+            store=store,
+            context=Context.INTERACTIVE,
+            correlation_id=self._new_id(),
+            deadline=self._monotonic() + budget.wall_s,
+            audit=self._audit,
+            request_text=text,
+        )
+        store.prune(self._deps.index.resource_ids())
+        return await self._dispatch(call, self.registry(Context.INTERACTIVE), rc)
 
     def registry(self, context: Context) -> ToolRegistry:
         if context not in self._registries:
