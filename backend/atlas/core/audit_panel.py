@@ -2,11 +2,10 @@
 
 atlas-core owns this panel: no peer publishes it over ``panel.publish``. ``check`` returns the current
 ``AuditStatus``. On the Mac dev server that is ``atlas.core.auditing.jsonl_status`` over the dev JSONL files.
-On the Pi it will be atlas-audit's read-only ``status`` operation on ``audit.sock`` (services.md 1.11.0,
-contracts/proposals/2026-12-07-audit-status-for-the-hud.md), which is not built yet.
+On the Pi it is atlas-audit's read-only ``status`` operation on ``audit.sock`` (services.md 1.11.0).
 
-When the chain turns broken, ``alert`` (if given) gets one critical ``AUDIT_CHAIN_BROKEN`` alert, the code
-contracts/README.md already lists; it is not repeated while the chain stays broken.
+When the chain turns broken, ``alert`` gets one critical ``AUDIT_CHAIN_BROKEN``. When the proxy turns from
+up to down, one warn ``EGRESS_DOWN``. Neither repeats while the condition stays.
 """
 
 from __future__ import annotations
@@ -16,7 +15,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any, Final
 
-from atlas.audit.status import AuditStatus, panel_payload
+from atlas.audit.status import AuditStatus, Tally, panel_payload
 
 log = logging.getLogger("atlas.core.audit_panel")
 
@@ -43,6 +42,7 @@ class AuditPanelPoller:
     async def refresh(self) -> AuditStatus:
         status = await self._check()
         newly_broken = status.chain == "broken" and (self.last is None or self.last.chain != "broken")
+        newly_down = status.proxy == "down" and self.last is not None and self.last.proxy == "up"
         self.last = status
         now = self._clock()
         await self._publish(panel_payload(status, now))
@@ -57,7 +57,27 @@ class AuditPanelPoller:
                         "message": "Audit chain verification failed. Records may have been altered.",
                     }
                 )
+        if newly_down:
+            log.warning("egress proxy heartbeat lost: the Egress / audit panel shows PROXY DOWN")
+            if self._alert is not None:
+                await self._alert(
+                    {
+                        "alert_id": f"egress-{now}",
+                        "level": "warn",
+                        "code": "EGRESS_DOWN",
+                        "message": "The egress proxy has not heartbeated; outbound web access may be down.",
+                    }
+                )
         return status
+
+    async def publish_failure(self) -> None:
+        """audit.sock unreachable or a bad reply: keep the last payload with ``stale_since``, or a zeroed one."""
+        now = self._clock()
+        if self.last is not None:
+            await self._publish(panel_payload(self.last, now, stale_since=now))
+            return
+        empty = AuditStatus("unverified", "down", Tally())
+        await self._publish(panel_payload(empty, now))
 
     async def run(self) -> None:
         while True:
@@ -65,4 +85,8 @@ class AuditPanelPoller:
                 await self.refresh()
             except Exception:  # a bug here must not end the loop; the panel keeps its last copy
                 log.exception("could not refresh the Egress / audit panel")
+                try:
+                    await self.publish_failure()
+                except Exception:
+                    log.exception("could not publish a stale Egress / audit panel")
             await asyncio.sleep(self._refresh_s)

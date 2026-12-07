@@ -53,6 +53,17 @@ class AuditClient:
             raise AuditError("BAD_REPLY")
         return items
 
+    async def status(self) -> dict[str, Any]:
+        """Read-only chain / egress counts for the HUD panel (atlas-core only; services.md 1.11.0)."""
+        reply = await self._request({"op": "status"})
+        if reply.get("chain") not in ("ok", "broken", "unverified"):
+            raise AuditError("BAD_REPLY")
+        return reply
+
+    async def heartbeat(self) -> None:
+        """Tell atlas-audit the egress proxy is alive (atlas-egress only; never written to the chain)."""
+        await self._request({"op": "heartbeat"})
+
     async def close(self) -> None:
         async with self._lock:
             await self._drop()

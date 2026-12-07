@@ -5,7 +5,8 @@ What it wires, compared with the development runner (``atlas.ui_server.dev``):
 * the control socket is the one systemd created from ``atlas-core.socket`` (fd 3, owner ``atlas-core``, group
   ``atlas-core-clients``, mode 0660), and peers are identified by the kernel (``KernelPeers``: ``SO_PEERCRED`` uid ->
   ATLAS service user), never the same-user fallback;
-* audit records go to atlas-audit (``/run/atlas/audit.sock``), which fails closed;
+* audit records go to atlas-audit (``/run/atlas/audit.sock``), which fails closed; the Egress / audit
+  panel is published from atlas-audit's read-only ``status`` op (services.md 1.11.0);
 * approvals are signed with the ``approval-signing-key`` credential and handed to atlas-executor over
   ``/run/atlas/executor.sock``. Until atlas-executor is deployed an approved action fails with
   ``EXECUTOR_UNAVAILABLE``: nothing is sent;
@@ -25,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -39,7 +41,9 @@ from typing import Any, Final
 
 from atlas.audit.client import DEFAULT_SOCKET as AUDIT_SOCKET
 from atlas.audit.client import AuditClient
+from atlas.audit.status import AuditStatus, status_from_reply
 from atlas.core.approvals import ApprovalService, DeviceDirectory, StepUpRegistry
+from atlas.core.audit_panel import AuditPanelPoller
 from atlas.core.auditing import AuditSink
 from atlas.core.control import ControlServer, EventHub, KernelPeers, PeerAuthenticator, Readiness, TextHooks
 from atlas.core.executor_link import SocketExecutorLink
@@ -358,10 +362,27 @@ async def run(args: argparse.Namespace) -> int:
         loop.add_signal_handler(sig, stop.set)
     status = start_host_status(hub, link, stop, control=control)
     retention = asyncio.ensure_future(run_retention(runtime.memory, stop))  # PT-12
+
+    async def check_audit() -> AuditStatus:
+        return status_from_reply(await audit.status(), now_ms())
+
+    async def publish_audit(payload: dict[str, Any]) -> None:
+        await hub.emit("panel.update", payload)
+
+    async def alert_audit(payload: dict[str, Any]) -> None:
+        await hub.emit("alert", payload)
+
+    # Egress / audit panel from audit.sock status (services.md 1.11.0); PT-13 on the Pi.
+    audit_panel = asyncio.ensure_future(
+        AuditPanelPoller(check_audit, publish_audit, clock_ms=now_ms, alert=alert_audit).run()
+    )
     await stop.wait()
     await retention
     if status is not None:
         await status
+    audit_panel.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await audit_panel
     await control.stop()
     await audit.close()
     return 0
