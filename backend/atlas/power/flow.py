@@ -311,6 +311,10 @@ class HostGate:
         await self._recovered()
         return HostReady(elapsed_ms, ready.warmup_ms, woke=True)
 
+    async def note_recovered(self) -> None:
+        """The host.status probe found the model ready again: say the core is back (once) and forget the outage."""
+        await self._recovered()
+
     async def _recovered(self) -> None:
         if self._offline:
             self._offline = False

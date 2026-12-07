@@ -154,6 +154,11 @@ class PiMetrics:
         return float((self._proc / "uptime").read_text().split()[0])
 
 
+def llm_ready(llm: Json) -> bool:
+    """The model server answered an authenticated request and has a model loaded: requests can run now."""
+    return llm.get("service") == "ready" and bool(llm.get("model_loaded"))
+
+
 class HostStatusPublisher:
     """Builds ``host.status`` from a :class:`HostMetrics` and the desktop link, and emits it every ``interval_s``."""
 
@@ -169,8 +174,10 @@ class HostStatusPublisher:
         interval_s: float = 30.0,
         health_timeout_s: float = 3.0,
         voice_ok: Callable[[], Awaitable[bool]] | None = None,
+        on_llm_ready: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self._emit = emit
+        self._on_llm_ready = on_llm_ready
         self._voice_ok = voice_ok
         self._pi = pi
         self._backend = backend
@@ -198,7 +205,10 @@ class HostStatusPublisher:
         """Emit until ``stop`` is set. A failed round is logged (no content) and skipped, never fatal."""
         while not stop.is_set():
             try:
-                await self._emit("host.status", await self.snapshot())
+                snap = await self.snapshot()
+                await self._emit("host.status", snap)
+                if self._on_llm_ready is not None and llm_ready(snap["llm"]):
+                    await self._on_llm_ready()  # the orb may still say the link is down from a failed request
             except Exception as exc:  # a status round must never take atlas-core down
                 log.warning("host.status round failed: %s", type(exc).__name__)
             with contextlib.suppress(TimeoutError):
