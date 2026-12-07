@@ -632,6 +632,9 @@ class Session:
         await self._forward(seq, "killswitch.all")
 
     async def _on_text_input(self, seq: int, p: Json) -> None:
+        desk = self._backend.voice
+        if desk is not None:
+            desk.arm_text_speaker(self.device.device_id)
         await self._forward(seq, "text.input", device_id=self.device.device_id, text=p["text"])
 
     # --- voice (tap-to-talk, ADR 0003; rules in atlas.ui_server.voice) -----------------------------

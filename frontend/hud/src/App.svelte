@@ -5,7 +5,7 @@
   import { startActivityPings } from './lib/protocol/activity';
   import { HudClient, defaultSocketUrl, type Logger } from './lib/protocol/client';
   import { HudStore } from './lib/state/hud.svelte';
-  import { applyTtsVoice, Settings } from './lib/state/settings.svelte';
+  import { applySpeakTextReplies, applyTtsVoice, Settings } from './lib/state/settings.svelte';
   import { Ticker } from './lib/state/ticker.svelte';
   import { Mic } from './lib/voice/mic';
   import { Player } from './lib/voice/player';
@@ -15,12 +15,13 @@
   const ticker = new Ticker();
   setContext(HUD_CONTEXT, { store, settings, ticker });
 
-  // Push the saved Piper voice to atlas-ui once the paired remote session is up.
+  // Push saved voice prefs to atlas-ui once the paired remote session is up.
   let voiceSynced = $state(false);
   $effect(() => {
     if (voiceSynced || store.connection !== 'open' || !store.canApprove) return;
     voiceSynced = true;
     void applyTtsVoice(settings.ttsVoice);
+    void applySpeakTextReplies(settings.speakTextReplies);
   });
 
   // Frames can carry private content: log only types and reasons, never payloads (CLAUDE.md).

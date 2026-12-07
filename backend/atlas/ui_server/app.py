@@ -14,6 +14,7 @@ Security model (PLAN.md sections 4.5, 5.1, threat T7):
 * ``/api/journal`` returns recent interaction-journal rows as JSON for the Settings Activity tab
   (under the unit's state dir on the Pi, or ``.atlas-dev/journal`` on the Mac).
 * ``/api/tts-voice`` lists / switches TTS voices for the Settings dropdown (``?set=jarvis-prime``).
+* ``/api/speak-replies`` toggles speaking typed chat replies (``?set=on|off``).
   Same device-token cookie; remote (can_approve) only; not part of events.v1.
 
 atlas-ui holds no secrets about the world: it relays to atlas-core over the control socket.
@@ -81,6 +82,7 @@ WS_PATH: Final = "/ws/events"
 PAIR_PATH: Final = "/api/pair"
 VOICE_PROBE_EVERY_S: Final = 5.0  # atlas-ui owns voice.sock; core's host.status.voice stays unavailable on the Pi
 JOURNAL_PATH: Final = "/api/journal"
+SPEAK_REPLIES_PATH: Final = "/api/speak-replies"
 TTS_VOICE_PATH: Final = "/api/tts-voice"
 PAIR_HEADER: Final = "x-atlas-pairing-code"
 WEB_DIR: Final = Path(__file__).resolve().parent / "web"
@@ -250,6 +252,8 @@ class UiServer:
             return self._journal(request, device)
         if path == TTS_VOICE_PATH:
             return self._tts_voice(request, device)
+        if path == SPEAK_REPLIES_PATH:
+            return self._speak_replies(request, device)
         return self._static(path)
 
     def _journal(self, request: Request, device: Device) -> Response:
@@ -287,7 +291,7 @@ class UiServer:
         return _response(HTTPStatus.OK, body, "application/json; charset=utf-8")
 
     def _tts_voice(self, request: Request, device: Device) -> Response:
-        """Mac-only: list / switch TTS voices for the Settings dropdown (not in events.v1)."""
+        """List / switch TTS voices for the Settings dropdown (not in events.v1)."""
         from atlas.voice.models import ModelError
 
         if not device.can_approve:
@@ -306,6 +310,26 @@ class UiServer:
                 return _text(HTTPStatus.SERVICE_UNAVAILABLE, "Voice not ready")
         body = json.dumps(
             {"ok": True, "current": self.voice.tts_voice, "voices": self.voice.voice_catalog()},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        return _response(HTTPStatus.OK, body, "application/json; charset=utf-8")
+
+    def _speak_replies(self, request: Request, device: Device) -> Response:
+        """Toggle speaking typed chat replies (Settings; not in events.v1)."""
+        if not device.can_approve:
+            return _text(HTTPStatus.FORBIDDEN, "Remote device required")
+        if self.voice is None:
+            return _text(HTTPStatus.NOT_FOUND, "Voice not available")
+        qs = parse_qs(urlsplit(request.path).query)
+        raw_set = qs.get("set")
+        set_to = (raw_set[0] if raw_set else "").strip().lower()
+        if set_to:
+            if set_to not in ("on", "off", "true", "false", "1", "0"):
+                return _text(HTTPStatus.BAD_REQUEST, "set must be on or off")
+            self.voice.speak_text_replies = set_to in ("on", "true", "1")
+        body = json.dumps(
+            {"ok": True, "speak_text_replies": self.voice.speak_text_replies},
             ensure_ascii=False,
             separators=(",", ":"),
         ).encode("utf-8")

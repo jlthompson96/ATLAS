@@ -60,6 +60,8 @@ export class Settings {
   profile = $state<ProfileSetting>('auto');
   temperature = $state<TemperatureSetting>('auto');
   ttsVoice = $state<TtsVoiceSetting>('jarvis-deep');
+  /** Speak assistant replies even when the user typed (atlas-ui VoiceDesk). */
+  speakTextReplies = $state(false);
   /** Live value of the OS-level prefers-reduced-motion media query. */
   systemReducedMotion = $state(false);
   viewportWidth = $state(1280);
@@ -80,6 +82,7 @@ export class Settings {
         // Prefer jarvis-deep: earlier sessions may still have jarvis-prime saved.
         const saved = pick(TTS_VOICE, o.ttsVoice, 'jarvis-deep');
         this.ttsVoice = saved === 'jarvis-prime' ? 'jarvis-deep' : saved;
+        this.speakTextReplies = o.speakTextReplies === true;
       }
     } catch {
       /* corrupt or blocked storage: defaults */
@@ -102,6 +105,7 @@ export class Settings {
       profile: ProfileSetting;
       temperature: TemperatureSetting;
       ttsVoice: TtsVoiceSetting;
+      speakTextReplies: boolean;
     }>
   ): void {
     if (patch.quality) this.quality = pick(QUALITY, patch.quality, 'auto');
@@ -109,6 +113,7 @@ export class Settings {
     if (patch.profile) this.profile = pick(PROFILE, patch.profile, 'auto');
     if (patch.temperature) this.temperature = pick(TEMPERATURE, patch.temperature, 'auto');
     if (patch.ttsVoice) this.ttsVoice = pick(TTS_VOICE, patch.ttsVoice, 'jarvis-deep');
+    if (patch.speakTextReplies !== undefined) this.speakTextReplies = patch.speakTextReplies;
     try {
       this.storage?.setItem(
         KEY,
@@ -117,7 +122,8 @@ export class Settings {
           motion: this.motion,
           profile: this.profile,
           temperature: this.temperature,
-          ttsVoice: this.ttsVoice
+          ttsVoice: this.ttsVoice,
+          speakTextReplies: this.speakTextReplies
         })
       );
     } catch {
@@ -126,10 +132,23 @@ export class Settings {
   }
 }
 
-/** Apply a TTS voice on the Mac server (paired cookie). Returns false if voice is off or the call failed. */
+/** Apply a TTS voice on the server (paired cookie). Returns false if voice is off or the call failed. */
 export async function applyTtsVoice(voice: TtsVoiceSetting): Promise<boolean> {
   try {
     const r = await fetch(`/api/tts-voice?set=${encodeURIComponent(voice)}`, {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' }
+    });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Tell atlas-ui whether to speak typed chat replies. Returns false if voice is off. */
+export async function applySpeakTextReplies(on: boolean): Promise<boolean> {
+  try {
+    const r = await fetch(`/api/speak-replies?set=${on ? 'on' : 'off'}`, {
       credentials: 'same-origin',
       headers: { Accept: 'application/json' }
     });

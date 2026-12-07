@@ -261,6 +261,25 @@ def test_typed_replies_and_user_lines_are_not_spoken() -> None:
     run(go())
 
 
+def test_typed_replies_are_spoken_when_speak_text_is_on() -> None:
+    async def go() -> None:
+        r = Rig()
+        r.desk.speak_text_replies = True
+        r.desk.arm_text_speaker("dev-a")
+        r.desk.on_core_event("transcript.final", _assistant("a1", "Hello from typing.", source="text"))
+        await asyncio.gather(r.desk._tts)  # type: ignore[arg-type]
+        assert r.voice.said == ["Hello from typing."]
+        assert {d for d, t, _ in r.delivered if t == "tts.audio"} == {"dev-a"}
+
+    run(go())
+
+
+def test_arm_text_speaker_is_a_no_op_when_speak_text_is_off() -> None:
+    r = Rig()
+    r.desk.arm_text_speaker("dev-a")
+    assert r.desk.speaker is None
+
+
 def test_barge_in_stops_the_reply_being_spoken() -> None:
     async def go() -> None:
         r = Rig()

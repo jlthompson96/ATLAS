@@ -1,6 +1,7 @@
 <script lang="ts">
   import { useHud } from '../ctx';
   import {
+    applySpeakTextReplies,
     applyTtsVoice,
     localeTemperatureUnit,
     resolveProfile,
@@ -34,6 +35,18 @@
     voiceNote = ok
       ? `Voice set to ${value}. Next spoken reply uses it.`
       : 'Could not reach the voice service (is --voice on?). Preference saved locally.';
+  }
+
+  async function onSpeakText(e: Event): Promise<void> {
+    const on = (e.currentTarget as HTMLInputElement).checked;
+    settings.set({ speakTextReplies: on });
+    voiceNote = null;
+    const ok = await applySpeakTextReplies(on);
+    voiceNote = ok
+      ? on
+        ? 'Typed replies will be spoken aloud.'
+        : 'Only mic turns will be spoken aloud.'
+      : 'Could not reach the voice service. Preference saved locally.';
   }
 </script>
 
@@ -109,6 +122,17 @@
           <option value="bm_george">Kokoro George (classic butler)</option>
           <option value="bm_fable">Kokoro Fable (dramatic British)</option>
         </select>
+
+        <label class="check" for="set-speak-text">
+          <input
+            id="set-speak-text"
+            type="checkbox"
+            checked={settings.speakTextReplies}
+            onchange={(e) => void onSpeakText(e)}
+          />
+          Speak typed replies
+        </label>
+        <p class="hint">When on, ATLAS reads answers aloud even if you typed instead of using Talk.</p>
         {#if voiceNote}<p class="hint">{voiceNote}</p>{/if}
       </div>
 
@@ -185,6 +209,21 @@
     letter-spacing: 0.06em;
     text-transform: uppercase;
     margin-top: 6px;
+  }
+  label.check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: 0.85rem;
+    color: var(--text, inherit);
+    cursor: pointer;
+  }
+  label.check input {
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--accent);
   }
   .actions {
     display: flex;

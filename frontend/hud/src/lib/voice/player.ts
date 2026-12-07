@@ -6,8 +6,8 @@ import { fromBase64, s16leToFloat } from './pcm';
  * (PLAN.md §4.4). Chunks are scheduled back to back on one AudioContext; a chunk that arrives late plays as soon
  * as the previous one ends rather than overlapping it.
  *
- * Browsers only allow audio after a user gesture: `unlock()` is called from the push-to-talk press, which is
- * always the gesture that leads to a spoken reply.
+ * Browsers only allow audio after a user gesture: `unlock()` runs on Talk and on typed send (so
+ * Settings → Speak typed replies can play without a prior mic turn).
  */
 export class Player {
   private ctx: AudioContext | null = null;

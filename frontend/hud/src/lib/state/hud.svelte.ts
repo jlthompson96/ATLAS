@@ -510,6 +510,8 @@ export class HudStore {
   }
 
   async sendText(text: string): Promise<Outcome> {
+    // User gesture: unlock TTS so "Speak typed replies" can play when Talk was never pressed.
+    this.voiceIO?.unlock();
     return this.ask('text.input', { text: text.slice(0, 2000) }, { silent: false });
   }
 

@@ -9,9 +9,11 @@
 * **Audio stays in memory.** The recording is a ``bytearray`` that is cleared as soon as atlas-voice has
   transcribed it; nothing here logs audio or text (sizes and timings only).
 * **Speaking.** Every assistant ``transcript.final`` with ``source: "voice"`` is spoken to the device that started
-  the turn, and only to it (``tts.audio``; the session's privacy filter withholds it in privacy mode). Every device
-  gets the ``audio.level`` envelope for the orb, on the same ``t_play`` clock. After the last sample has played,
-  atlas-core hears ``voice.spoken`` and leaves ``speaking``.
+  the turn, and only to it (``tts.audio``; the session's privacy filter withholds it in privacy mode). When
+  ``speak_text_replies`` is on, typed turns also arm that device as speaker and speak ``source: "text"``
+  assistant lines the same way. Every device gets the ``audio.level`` envelope for the orb, on the same
+  ``t_play`` clock. After the last sample has played, atlas-core hears ``voice.spoken`` and leaves ``speaking``
+  (a no-op when the turn was typed and core was never in ``speaking``).
 """
 
 from __future__ import annotations
@@ -97,6 +99,8 @@ class VoiceDesk:
         self._queue: list[tuple[str, str]] = []  # (utterance_id, text) waiting to be spoken
         self._tts: asyncio.Task[None] | None = None
         self.tts_voice: str = DEFAULT_TTS_VOICE
+        #: When True, typed chat replies are spoken to the device that sent ``text.input``.
+        self.speak_text_replies: bool = False
         self._apply_task: asyncio.Task[None] | None = None
 
     def voice_catalog(self) -> list[dict[str, str]]:
@@ -213,9 +217,19 @@ class VoiceDesk:
 
     # --- speaking -------------------------------------------------------------------------------
 
+    def arm_text_speaker(self, device_id: str) -> None:
+        """Before a typed turn: if speak-text is on, route the next assistant reply to this device."""
+        if not self.speak_text_replies:
+            return
+        self._stop_speaking()
+        self.speaker = device_id
+
     def on_core_event(self, type_: str, payload: Json) -> None:
         """Called for every atlas-core event (``UiServer._apply``)."""
-        if type_ != "transcript.final" or payload.get("role") != "assistant" or payload.get("source") != "voice":
+        if type_ != "transcript.final" or payload.get("role") != "assistant":
+            return
+        source = payload.get("source")
+        if not (source == "voice" or (source == "text" and self.speak_text_replies)):
             return
         if self.speaker is None:
             return
