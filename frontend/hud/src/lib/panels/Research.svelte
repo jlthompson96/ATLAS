@@ -3,6 +3,7 @@
   import { useHud } from '../ctx';
   import { safeText } from '../format/text';
   import { known } from './data';
+  import TrailDialog from './TrailDialog.svelte';
 
   let { collapsible = false }: { collapsible?: boolean } = $props();
   const { store } = useHud();
@@ -20,6 +21,9 @@
   const active = (s: string): boolean => s === 'queued' || s === 'running' || s === 'blocked';
   const anyActive = $derived(tasks.some((t) => active(t.status)));
   const pct = (used: number, limit: number): number => (limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0);
+  /** The task whose trail is open (events.v1 1.12.0): remote devices only, not in privacy mode. */
+  let trailFor = $state<string | null>(null);
+  const canTrail = $derived(store.canSeeTrail && !store.privacy.on);
 </script>
 
 <Panel id="research" title="Research" sensitivity="personal" exposed={tasks.some((t) => !t.redacted)} status={tasks.length ? `${tasks.filter((t) => active(t.status)).length} active` : ''} {collapsible} collapsed={collapsible}>
@@ -32,7 +36,11 @@
         {@const title = t.redacted ? 'Research task (title hidden)' : safeText(t.title, 120)}
         <li class="task">
           <div class="row">
-            <span class="grow untrusted">{title}</span>
+            {#if canTrail}
+              <button class="grow untrusted link" type="button" onclick={() => (trailFor = t.task_id)} title="Show what this task did, step by step" aria-label={`Research trail: ${title}`}>{title}</button>
+            {:else}
+              <span class="grow untrusted">{title}</span>
+            {/if}
             <span class="chip" data-tone={TONE[st]}><span aria-hidden="true">{GLYPH[st]}</span> {st}</span>
           </div>
           <div class="sub row">
@@ -57,6 +65,10 @@
   {/if}
 </Panel>
 
+{#if trailFor && canTrail}
+  <TrailDialog taskId={trailFor} onclose={() => (trailFor = null)} />
+{/if}
+
 <style>
   .task {
     padding: 4px 0;
@@ -79,5 +91,18 @@
   }
   .all {
     margin: 8px 0 0;
+  }
+  .link {
+    all: unset;
+    cursor: pointer;
+    text-align: left;
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
+  }
+  .link:hover {
+    color: var(--accent);
+  }
+  .link:focus-visible {
+    outline: 1px solid var(--focus);
   }
 </style>

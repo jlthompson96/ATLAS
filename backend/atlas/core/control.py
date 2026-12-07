@@ -19,6 +19,7 @@ Operations for atlas-ui::
                                                                    portfolio import save: one PIN, one action)
     device.announce  {device_id, role}                            (a paired device connected)
     task.kill        {task_id}
+    task.trail.get   {task_id}             a research task's trail (events.v1 1.12.0) -> {entries, truncated}
     killswitch.all
     voice.start      {device_id}           a device began recording (tap-to-talk, ADR 0003) -> state listening
     voice.input      {device_id, text}     its transcript: runs the turn like text.input, source "voice"
@@ -112,6 +113,7 @@ from atlas.research.runner import checked_narrative
 from atlas.research.schedule_store import MAX_EVERY, MAX_QUESTION, MIN_EVERY
 from atlas.research.store import ResearchResult
 from atlas.research.summarize import SUMMARIZE_DEADLINE_S, summarize_findings
+from atlas.research.trail import TrailError
 
 log = logging.getLogger("atlas.core.control")
 
@@ -141,6 +143,7 @@ UI_OPS: Final = frozenset(
         "stepup.consume",
         "device.announce",
         "task.kill",
+        "task.trail.get",
         "killswitch.all",
         "voice.start",
         "voice.input",
@@ -156,6 +159,7 @@ RESEARCH_OPS: Final = frozenset(
         "research.subscribe",
         "research.progress",
         "research.complete",
+        "research.trail",
         "research.summarize",
         "research.schedule_ack",
         "research.power_state",
@@ -853,6 +857,15 @@ class ControlServer:
             await self._hub.emit("task.progress", {**task, "status": "killed"})
         return {"ok": True}
 
+    async def _op_task_trail_get(self, req: Json) -> Json:
+        """events.v1 1.12.0: the trail of a research task, for the device atlas-ui checked (remote, not private)."""
+        task_id = _id(req, "task_id")
+        found = await self._research.trail_for(task_id) if self._research is not None else None
+        if found is None:
+            raise _Refuse("UNKNOWN_TASK")
+        entries, truncated = found
+        return {"ok": True, "entries": entries, "truncated": truncated}
+
     async def _op_killswitch_all(self, req: Json) -> Json:
         if self._research is not None:
             await self._research.kill_all()
@@ -906,6 +919,22 @@ class ControlServer:
             await self._research.record_remote_complete(
                 task_id, status=status, question=question, unattended=unattended, result=res_obj
             )
+        return {"ok": True}
+
+    async def _op_research_trail(self, req: Json) -> Json:
+        """One ``TrailEntry`` for a task atlas-research reported in ``research.progress`` (services.md 1.10.0)."""
+        task_id = _id(req, "task_id")
+        if self._research is None:
+            raise _Refuse("NOT_AVAILABLE")
+        try:
+            known = self._research.record_remote_trail(task_id, req.get("entry"))
+        except TrailError:
+            raise _Refuse("INVALID_MESSAGE") from None
+        except OSError as exc:
+            log.warning("research trail not kept: %s", type(exc).__name__)
+            raise _Refuse("NOT_AVAILABLE") from None
+        if not known:
+            raise _Refuse("UNKNOWN_TASK")
         return {"ok": True}
 
     async def _op_research_summarize(self, req: Json) -> Json:

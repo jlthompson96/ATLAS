@@ -30,8 +30,20 @@ describe('generated event types', () => {
 
   it('list the sensitive fields from the schema (never logged)', () => {
     expect([...SENSITIVE_KEYS].sort()).toEqual([
-      'csv', 'device_name', 'pairing_code', 'passphrase', 'pcm', 'pin', 'redirect_url', 'step_up_token', 'text', 'token'
+      'csv', 'device_name', 'pairing_code', 'passphrase', 'pcm', 'pin', 'query', 'redirect_url', 'step_up_token', 'text', 'token', 'url'
     ]);
+  });
+
+  it('keeps a research query and page addresses out of the console log (events.v1 1.12.0)', () => {
+    const entries = [
+      { at: 1, step: 1, kind: 'search', query: 'my private topic', hits: 3 },
+      { at: 2, step: 2, kind: 'fetch', url: 'https://example.org/private-page', source_id: 'src-1' }
+    ];
+    const frame = { v: 1, type: 'task.trail', seq: 4, ts: 1, payload: { task_id: 'task-1', entries, truncated: false } };
+    const out = JSON.stringify(redactForLog(frame));
+    expect(out).not.toContain('my private topic');
+    expect(out).not.toContain('private-page');
+    expect(out).toContain('src-1');
   });
 
   it('keeps a pairing code and a device name out of the console log (events.v1 1.10.0)', () => {

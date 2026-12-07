@@ -3,7 +3,7 @@
   "$id": "urn:atlas:contracts:events:v1",
   "title": "ATLAS backend <-> HUD event stream, v1",
   "description": "Every WebSocket text frame on /ws/events is one JSON envelope. Validate server->client frames against #/$defs/ServerMessage and client->server frames against #/$defs/ClientMessage. Source: PLAN.md §4.5. Versioning rules: contracts/README.md.",
-  "x-atlas-schema-revision": "1.11.0",
+  "x-atlas-schema-revision": "1.12.0",
   "oneOf": [
     { "$ref": "#/$defs/ServerMessage" },
     { "$ref": "#/$defs/ClientMessage" }
@@ -39,7 +39,7 @@
                 "action.pending", "action.resolved", "alert", "privacy.mode",
                 "clock.pong", "sync.snapshot", "stepup.granted", "request.result",
                 "tts.audio", "portfolio.preview", "google.reauth.state",
-                "pairing.code", "pairing.redeemed", "devices.listed"
+                "pairing.code", "pairing.redeemed", "devices.listed", "task.trail"
               ]
             }
           }
@@ -65,7 +65,8 @@
         { "if": { "properties": { "type": { "const": "google.reauth.state" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/GoogleReauthState" } } } },
         { "if": { "properties": { "type": { "const": "pairing.code" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PairingCode" } } } },
         { "if": { "properties": { "type": { "const": "pairing.redeemed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PairingRedeemed" } } } },
-        { "if": { "properties": { "type": { "const": "devices.listed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/DevicesListed" } } } }
+        { "if": { "properties": { "type": { "const": "devices.listed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/DevicesListed" } } } },
+        { "if": { "properties": { "type": { "const": "task.trail" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/TaskTrail" } } } }
       ]
     },
 
@@ -81,7 +82,8 @@
                 "clock.ping", "sync.request", "stepup.verify", "activity.ping", "ptt.audio",
                 "portfolio.import", "portfolio.import.decide", "portfolio.alert_rule",
                 "google.reauth", "markets.refresh",
-                "pairing.create", "pairing.cancel", "device.list", "device.revoke"
+                "pairing.create", "pairing.cancel", "device.list", "device.revoke",
+                "task.trail.get"
               ]
             }
           }
@@ -108,7 +110,8 @@
         { "if": { "properties": { "type": { "const": "pairing.create" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PairingCreate" } } } },
         { "if": { "properties": { "type": { "const": "pairing.cancel" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PairingCancel" } } } },
         { "if": { "properties": { "type": { "const": "device.list" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/Empty" } } } },
-        { "if": { "properties": { "type": { "const": "device.revoke" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/DeviceRevoke" } } } }
+        { "if": { "properties": { "type": { "const": "device.revoke" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/DeviceRevoke" } } } },
+        { "if": { "properties": { "type": { "const": "task.trail.get" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/TaskTrailGet" } } } }
       ]
     },
 
@@ -1101,6 +1104,49 @@
       "properties": {
         "device_id": { "$ref": "#/$defs/Id" },
         "step_up_token": { "type": "string", "pattern": "^[A-Za-z0-9_-]{16,128}$", "x-atlas-sensitive": true }
+      }
+    },
+    "TaskTrailGet": {
+      "type": "object", "additionalProperties": false, "required": ["task_id"],
+      "description": "Since 1.12.0 (proposal 2026-12-07-research-trail). Ask for a research task's trail. Only from a remote device (FORBIDDEN_DEVICE on the kiosk), not in privacy mode (PRIVACY_MODE). Unknown or expired task: UNKNOWN_TASK. At most 60 a minute per device (RATE_LIMITED). On ok a task.trail follows, to this device only.",
+      "properties": { "task_id": { "$ref": "#/$defs/Id" } }
+    },
+    "TaskTrail": {
+      "type": "object", "additionalProperties": false, "required": ["task_id", "entries", "truncated"],
+      "description": "Since 1.12.0. What a research task did, step by step, oldest first. Answers task.trail.get; to the asking device only; never in sync.snapshot; withheld in privacy mode.",
+      "properties": {
+        "task_id": { "$ref": "#/$defs/Id" },
+        "entries": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/TrailEntry" } },
+        "truncated": { "type": "boolean", "description": "More than 200 entries were recorded: the first 199 and the last are kept." }
+      }
+    },
+    "TrailEntry": {
+      "type": "object", "additionalProperties": false, "required": ["at", "step", "kind"],
+      "description": "Since 1.12.0. One step of a research task. Never page text, quotes or model output: only the query, public page addresses, counts, codes and timings.",
+      "properties": {
+        "at": { "$ref": "#/$defs/EpochMs" },
+        "step": { "type": "integer", "minimum": 0, "description": "The same count as task.progress.step." },
+        "kind": { "enum": ["queued", "started", "search", "fetch", "skip", "checked", "summarized", "finished"] },
+        "query": { "type": "string", "minLength": 1, "maxLength": 200, "x-atlas-sensitive": true, "description": "search: the query sent to the search engine." },
+        "hits": { "type": "integer", "minimum": 0, "maximum": 1000, "description": "search: how many results came back." },
+        "url": { "type": "string", "maxLength": 300, "pattern": "^https?://[^\\s?#]+$", "x-atlas-sensitive": true, "description": "fetch, skip: scheme, host and path only; the query string and fragment are dropped." },
+        "source_id": { "type": "string", "pattern": "^src-[0-9]{1,3}$", "description": "fetch: the source this page became." },
+        "bytes": { "type": "integer", "minimum": 0, "description": "fetch: the page's size." },
+        "ms": { "type": "integer", "minimum": 0, "description": "search, fetch, skip, summarized: how long the step took." },
+        "code": { "$ref": "#/$defs/Code", "description": "skip: why: REFUSED (with http_status), UNREADABLE, EMPTY_TEXT, or the research gateway's refusal code (REDIRECT, FETCH_FAILED, BUDGET_PAGES, BUDGET_BYTES, BUDGET_TIME, DENYLIST, DNS_FAILED, PRIVATE_HOST, …). search: the gateway's code when it failed. finished: DONE, FAILED, KILLED, KILL_SWITCH, NO_SOURCES." },
+        "http_status": { "type": "integer", "minimum": 100, "maximum": 599, "description": "skip: the page's HTTP status when it answered with an error." },
+        "counts": {
+          "type": "object", "additionalProperties": false, "description": "checked, summarized, finished.",
+          "properties": {
+            "claims": { "type": "integer", "minimum": 0, "maximum": 10000 },
+            "verified": { "type": "integer", "minimum": 0, "maximum": 10000 },
+            "sources": { "type": "integer", "minimum": 0, "maximum": 10000 },
+            "statements": { "type": "integer", "minimum": 0, "maximum": 10000 },
+            "linked": { "type": "integer", "minimum": 0, "maximum": 10000 }
+          }
+        },
+        "unattended": { "type": "boolean", "description": "started." },
+        "fallback": { "type": "boolean", "description": "summarized: the model gave no usable summary and the short fallback was used." }
       }
     }
   }

@@ -50,7 +50,8 @@ const SHAPES: Record<ServerType, Shape> = {
   'google.reauth.state': { flow_id: 'string', state: 'string' },
   'pairing.code': { code_id: 'string', pairing_code: 'string', role: 'string', expires_at: 'number' },
   'pairing.redeemed': { code_id: 'string', device: 'object' },
-  'devices.listed': { devices: 'array' }
+  'devices.listed': { devices: 'array' },
+  'task.trail': { task_id: 'string', entries: 'array', truncated: 'boolean' }
 };
 
 function isRecord(v: unknown): v is Record<string, unknown> {

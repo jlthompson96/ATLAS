@@ -20,6 +20,7 @@ import type {
   StateChanged,
   SyncSnapshot,
   TaskProgress,
+  TaskTrail,
   Transcript,
   TtsAudio
 } from '../generated/events';
@@ -146,6 +147,8 @@ export class HudStore {
   paired = $state<DeviceEntry | null>(null);
   /** Paired devices, from the last `device.list` (null: not asked yet, or privacy mode). */
   devices = $state<DeviceEntry[] | null>(null);
+  /** Research trails by task, from `task.trail` (events.v1 1.12.0). Dropped when privacy mode turns on. */
+  trails = $state<Record<string, TaskTrail>>({});
   pttActive = $state(false);
   /** Frame counters for diagnostics (no content). */
   unknownEnumSeen = $state(0);
@@ -191,6 +194,10 @@ export class HudStore {
   }
   get canUnlock(): boolean {
     return this.device?.can_unlock_portfolio === true;
+  }
+  /** The research trail is for remote devices (events.v1 1.12.0): the kiosk is a wall display. */
+  get canSeeTrail(): boolean {
+    return this.device?.role === 'remote';
   }
   /** Market capability (owner 2026-12-02): a remote device. The kiosk is view-only. */
   get canRefreshMarkets(): boolean {
@@ -288,6 +295,7 @@ export class HudStore {
         if (msg.payload.on) {
           this.importPreview = null;
           this.devices = null;
+          this.trails = {};
           void this.cancelPairing(); // someone else may be looking: the code goes, and stops working
         }
         this.announce(msg.payload.on ? 'Privacy mode on' : 'Privacy mode off');
@@ -326,6 +334,9 @@ export class HudStore {
         break;
       case 'devices.listed':
         if (!this.privacy.on) this.devices = msg.payload.devices;
+        break;
+      case 'task.trail':
+        if (!this.privacy.on) this.trails = { ...this.trails, [msg.payload.task_id]: msg.payload };
         break;
       case 'tts.audio':
         if (!this.privacy.on) this.voiceIO?.play(msg.payload);
@@ -428,6 +439,7 @@ export class HudStore {
       // A pairing code survives a resync (the server still tells this device when it's used), but not privacy mode.
       this.pairing = null;
       this.devices = null;
+      this.trails = {};
     }
     this.actions = [...s.actions];
     const live = s.actions.map((a) => a.action_id);
@@ -587,6 +599,11 @@ export class HudStore {
 
   async killTask(taskId: string): Promise<Outcome> {
     return this.ask('task.kill', { task_id: taskId });
+  }
+
+  /** Ask for a research task's trail; it arrives as `task.trail` (remote devices, not in privacy mode). */
+  async loadTrail(taskId: string): Promise<Outcome> {
+    return this.ask('task.trail.get', { task_id: taskId }, { silent: true });
   }
 
   async killAll(): Promise<Outcome> {
