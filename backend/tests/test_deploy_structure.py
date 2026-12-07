@@ -141,6 +141,7 @@ def test_services_conf_lists_exactly_the_pi_services() -> None:
         "atlas-audit",
         "atlas-egress",
         "atlas-core",
+        "atlas-voice",
         "atlas-ui",
         "atlas-google",
         "atlas-discord",
@@ -691,9 +692,10 @@ def test_provision_dry_run_changes_nothing_and_lists_every_service() -> None:
     for name in PI_SERVICES:
         assert "useradd" in result.stderr and name in result.stderr
     assert "groupadd --system atlas-audit-clients" in result.stderr
-    # Only services whose credentials exist are enabled (none exist on this machine); the others are named.
+    # Only services whose credentials exist are enabled (none exist on this machine); voice needs none.
     assert (
-        "systemctl enable atlas-egress.service atlas-research.service atlas-egress-research.socket "
+        "systemctl enable atlas-egress.service atlas-voice.service atlas-voice.socket "
+        "atlas-research.service atlas-egress-research.socket "
         "atlas-search.service atlas-panels.service atlas-audit.socket"
     ) in result.stderr
     for name in (
