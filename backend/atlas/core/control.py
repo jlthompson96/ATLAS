@@ -114,6 +114,10 @@ from atlas.research.store import ResearchResult
 from atlas.research.summarize import SUMMARIZE_DEADLINE_S, summarize_findings
 
 log = logging.getLogger("atlas.core.control")
+
+# llm_unreachable codes that end when the model server answers again (power/flow.py ``_fail``; LLM_AUTH_FAILED leaves
+# CORE_UNREACHABLE). atlas-ui's own CORE_UNREACHABLE (atlas-core away) never reaches this hub.
+LINK_RECOVERABLE: Final = frozenset({"LINK_DOWN", "WAKE_FAILED", "SIGNED_OUT", "CORE_UNREACHABLE"})
 Json = dict[str, Any]
 
 MAX_LINE: Final = 4 * 1024 * 1024
@@ -1106,6 +1110,24 @@ class ControlServer:
         return len(text)
 
     # --- voice turns (atlas-ui records and plays; core only runs the turn and the orb) ---
+
+    async def link_recovered(self) -> bool:
+        """The model is reachable again: leave ``llm_unreachable`` for ``idle`` without waiting for a request.
+
+        Only codes the desktop link causes, and only while nothing is running or listening: a request in flight
+        settles the orb itself. Returns whether the orb changed.
+        """
+        state = self._hub.model.state
+        if (
+            self._busy
+            or self._listening is not None
+            or state.get("state") != "llm_unreachable"
+            or state.get("code") not in LINK_RECOVERABLE
+        ):
+            return False
+        await self._hub.emit("state.changed", {"state": "idle"})
+        log.info("model reachable again: orb back to idle (was %s)", state.get("code"))
+        return True
 
     def _resting_now(self) -> bool:
         return not self._busy and self._hub.model.state["state"] in ("idle", "llm_unreachable")

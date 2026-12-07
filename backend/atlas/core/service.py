@@ -45,7 +45,7 @@ from atlas.core.control import ControlServer, EventHub, KernelPeers, PeerAuthent
 from atlas.core.executor_link import SocketExecutorLink
 from atlas.core.fallback import LocalResponder, parse_intent
 from atlas.core.hoststatus import HostMetrics, HostStatusPublisher, PiMetrics
-from atlas.core.link import Link, LinkTextHooks, add_link_arguments, build_link
+from atlas.core.link import Link, LinkTextHooks, add_link_arguments, build_link, recovery_hook
 from atlas.core.persona import DEFAULT_PERSONA
 from atlas.core.runtime import CoreRuntime, build_runtime
 from atlas.executor.approval_record import ApprovalKeyError, ApprovalSigner, load_signing_key
@@ -281,7 +281,11 @@ def credentials_dir() -> Path:
 
 
 def start_host_status(
-    hub: EventHub, link: Link | None, stop: asyncio.Event, pi: HostMetrics | None = None
+    hub: EventHub,
+    link: Link | None,
+    stop: asyncio.Event,
+    pi: HostMetrics | None = None,
+    control: ControlServer | None = None,
 ) -> asyncio.Task[None] | None:
     """Publish ``host.status`` while the Pi's counters can be read; on any other machine, nothing (no samples)."""
     pi = pi if pi is not None else PiMetrics()
@@ -294,6 +298,7 @@ def start_host_status(
         backend=link.backend if link is not None else None,
         controller=link.controller if link is not None else None,
         hostd=link.hostd if link is not None else None,
+        on_llm_ready=recovery_hook(link, control) if link is not None else None,
     )
     return asyncio.ensure_future(publisher.run(stop))
 
@@ -350,7 +355,7 @@ async def run(args: argparse.Namespace) -> int:
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
-    status = start_host_status(hub, link, stop)
+    status = start_host_status(hub, link, stop, control=control)
     retention = asyncio.ensure_future(run_retention(runtime.memory, stop))  # PT-12
     await stop.wait()
     await retention

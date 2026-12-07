@@ -298,3 +298,24 @@ def test_host_already_up_but_model_loading_polls_without_sending_packets() -> No
     assert r.sender.sent_at == []
     assert power_events(r) == ["wake_refused"]
     assert run(r.controller.state()) is PowerState.UP
+
+
+def test_the_status_probe_ends_an_outage_once_without_a_request() -> None:
+    """2026-12-07: the model came back but the HUD kept showing the outage until the next request."""
+    r = rig()
+    t0 = r.clock.t
+    r.world.hostd_up_at, r.world.api_up_at, r.world.model_up_at = t0 + 30, t0 + 50, t0 + 61
+    first = run(r.gate.ensure_ready(request_text="hello"))
+    assert isinstance(first, HostUnavailable)
+    run(r.gate.note_recovered())  # the host.status round found the model ready
+    run(r.gate.note_recovered())  # and the next one
+    assert r.events.alerts().count("CORE_RECOVERED") == 1
+    r.clock.advance(5)
+    run(r.gate.ensure_ready())
+    assert r.events.alerts().count("CORE_RECOVERED") == 1  # the outage is already over
+
+
+def test_the_status_probe_says_nothing_when_there_was_no_outage() -> None:
+    r = rig()
+    run(r.gate.note_recovered())
+    assert "CORE_RECOVERED" not in r.events.alerts()

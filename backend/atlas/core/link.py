@@ -12,13 +12,13 @@ from __future__ import annotations
 
 import argparse
 import time
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
 
 from atlas.core.auditing import AuditSink
-from atlas.core.control import Readiness
+from atlas.core.control import ControlServer, Readiness
 from atlas.core.fallback import LocalResponder, parse_intent
 from atlas.core.pending import EventSink, ListEventSink
 from atlas.core.persona import DEFAULT_PERSONA, PERSONA_VOICES
@@ -133,6 +133,10 @@ class Link:
             return None
         return f"The model isn't ready ({outcome.stage.value}: {outcome.reason})."
 
+    async def note_recovered(self) -> None:
+        if self.gate is not None:
+            await self.gate.note_recovered()
+
     async def wake_command(self) -> str:
         """The spoken/typed "wake the core": runs the full flow so the progress shows."""
         if self.gate is None:
@@ -148,6 +152,17 @@ class Link:
         if self.controller is None:
             return SleepRefused(("no_hostd",))
         return await self.controller.request_sleep(SleepReason.IDLE, user_requested=True)
+
+
+def recovery_hook(link: Link, control: ControlServer | None) -> Callable[[], Awaitable[None]]:
+    """What a host.status round does when the model answers again: the core-is-back notice, then the orb."""
+
+    async def recovered() -> None:
+        await link.note_recovered()
+        if control is not None:
+            await control.link_recovered()
+
+    return recovered
 
 
 async def resolve_model(backend: LLMBackend, requested: str | None) -> str | None:

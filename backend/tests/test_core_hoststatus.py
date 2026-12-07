@@ -269,3 +269,38 @@ def test_core_publishes_only_where_the_counters_exist(box: Box, tmp_path: Path) 
 
     assert run(body(box.metrics())) == ["host.status"]
     assert run(body(PiMetrics(tmp_path / "a-mac-has-no-proc"))) == []
+
+
+# --- the model is back (2026-12-07: the orb kept "link down" until a request succeeded) ---------------------------
+
+GEMMA = "google/gemma-4-e4b"
+
+
+def _rounds(box: Box, tmp_path: Path, health: Health) -> int:
+    (tmp_path / "wg0").mkdir(exist_ok=True)
+    calls: list[int] = []
+    stop = asyncio.Event()
+
+    async def emit(t: str, p: dict[str, Any]) -> None:
+        stop.set()  # one round
+
+    async def ready() -> None:
+        calls.append(1)
+
+    publisher = HostStatusPublisher(
+        emit,
+        box.metrics(),
+        backend=Backend(health),  # type: ignore[arg-type]
+        wg_interface=tmp_path / "wg0",
+        interval_s=0.01,
+        on_llm_ready=ready,
+    )
+    asyncio.run(asyncio.wait_for(publisher.run(stop), 5))
+    return len(calls)
+
+
+def test_the_publisher_reports_readiness_only_when_requests_can_run(box: Box, tmp_path: Path) -> None:
+    assert _rounds(box, tmp_path, Health(True, True, GEMMA)) == 1
+    assert _rounds(box, tmp_path, Health(True, True, None)) == 0
+    assert _rounds(box, tmp_path, Health(True, False, None)) == 0
+    assert _rounds(box, tmp_path, Health(False, False, None)) == 0

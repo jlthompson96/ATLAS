@@ -71,7 +71,7 @@ from atlas.core.control import (
 )
 from atlas.core.fake_llm import ScriptedBackend, Turn, call_turn, demo_responder, text_turn
 from atlas.core.hoststatus import HostStatusPublisher
-from atlas.core.link import Link, LinkTextHooks, add_link_arguments, build_link
+from atlas.core.link import Link, LinkTextHooks, add_link_arguments, build_link, recovery_hook
 from atlas.core.macmetrics import MacMetrics
 from atlas.core.persona import DEFAULT_PERSONA
 from atlas.core.runtime import CoreRuntime, build_runtime
@@ -527,7 +527,11 @@ def with_host_profile(static_dir: Path, dest: Path) -> Path:
 
 
 def mac_host_status(
-    hub: EventHub, link: Link, stop: asyncio.Event, voice_sock: Path | None = None
+    hub: EventHub,
+    link: Link,
+    stop: asyncio.Event,
+    voice_sock: Path | None = None,
+    control: ControlServer | None = None,
 ) -> asyncio.Task[None] | None:
     """``host.status`` with this Mac's own figures in the ``pi`` fields (owner's decision 2026-11-28), or None."""
     # platform.system(), not sys.platform: mypy treats sys.platform as a constant and would
@@ -547,6 +551,7 @@ def mac_host_status(
         controller=link.controller,
         hostd=link.hostd,
         voice_ok=VoiceClient(voice_sock).ping if voice_sock is not None else None,
+        on_llm_ready=recovery_hook(link, control),
     )
     return asyncio.ensure_future(publisher.run(stop))
 
@@ -976,7 +981,9 @@ async def run(args: argparse.Namespace) -> int:
             "(Approve + PIN; fixed template, no LLM)."
         )
     host_status = (
-        mac_host_status(hub, link, stop, voice_sock if voice is not None else None) if link is not None else None
+        mac_host_status(hub, link, stop, voice_sock if voice is not None else None, control=control)
+        if link is not None
+        else None
     )
     if host_status is not None:
         static_dir = with_host_profile(static_dir, sock_dir / "hud")
