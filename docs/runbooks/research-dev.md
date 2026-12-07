@@ -117,6 +117,15 @@ Ask for a piece of writing ("write a 500 word essay about technology and communi
 - It appears in the chat when done. A transcript entry holds at most 4,000 characters (events.v1), so longer writing arrives as several messages, split at paragraphs, with Sources in the last one. It is shown, not spoken.
 - On the Pi, atlas-core writes the piece when atlas-research asks for the summary (`research.summarize` names the task) and keeps the full text. `research.complete` carries only 4,000 characters. atlas-research there still gathers 4 pages, because `research.enqueue` carries no form.
 
+## The research trail (what a task did, step by step)
+
+Click a task's title in the **Research** panel to open its trail: when it was queued and started, the search (query, number of results), every page fetched (address, `src-N`, size, time) or skipped (address and why: refused with the HTTP status, unreadable, redirected, the gateway's own refusal such as `DENYLIST`, or a budget), the citation check, the summary (statements linked, or the fallback), and how it ended. While the task runs, the dialog updates after each step.
+
+- **Where it's kept:** atlas-core, in `research-trail.jsonl*` (the dev server: `<--dir>/research-trail/`; the Pi: `/var/lib/atlas/core/`). One file per UTC day, deleted after 30 days, at most 200 entries per task. The runner records the entries (`atlas/research/trail.py`); on the Pi atlas-research sends them as `research.trail` and atlas-core checks each one against `TrailEntry`.
+- **What's in it:** the query, page addresses without their query string or fragment, counts, codes and timings. Never page text, quotes or model output, and none of it reaches the planner. Addresses are shown as plain text with a Copy button, not as links.
+- **Who sees it:** remote devices, not in privacy mode. Not the kiosk. `query` and `url` are sensitive in events.v1, so neither reaches a log; the skipped-page log lines now carry the code only.
+- **Contract:** events.v1 1.12.0 (`task.trail.get`, `task.trail`, `TrailEntry`), services.md 1.10.0; rules in `contracts/README.md` ("Research trail").
+
 ## Page extraction
 
 Live-fetched HTML uses **trafilatura** (Apache-2.0) from the optional `research` extra to keep article text and drop nav/footer chrome. Install comes with `requirements-dev.lock` (`relock.sh` includes `--extra research`). If trafilatura is missing or returns nothing, ATLAS falls back to the HTML sanitizer’s visible text. Challenge / Cloudflare pages are still rejected before anything is stored.
@@ -145,7 +154,7 @@ Simulated 7-night / OW checks: `tests/test_research_overnight.py`. A real 7-nigh
 
 ```sh
 cd backend
-.venv/bin/pytest tests/test_research.py tests/test_research_overnight.py tests/test_redteam_core.py -q
+.venv/bin/pytest tests/test_research.py tests/test_research_overnight.py tests/test_research_trail.py tests/test_redteam_core.py -q
 ```
 
 Covers provenance (RT-8), private addresses (RT-9), oversize bodies (RT-11), citation verification, kill-switch revocation, mocked SearXNG JSON / live-fetch SSRF guards, main-content extraction, and off-hours schedule / wake policy (OW-1..2 style + 7-night sim).
