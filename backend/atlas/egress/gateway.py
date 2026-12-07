@@ -57,6 +57,26 @@ _DENY_HOST_SUFFIXES: Final = (".onion", ".i2p", ".local")
 
 _WIKIPEDIA_SUFFIX: Final = ".wikipedia.org"
 
+# FI-11: research never queries a search engine itself; only SearXNG (atlas-search) does. The allowlist denies
+# the four engines SearXNG uses; these deny the rest. A brand matches as a label followed only by a public
+# suffix (``google.de``, ``www.google.co.uk``, ``html.duckduckgo.com``) and takes every subdomain with it, so
+# ``developers.google.com`` is refused too: failing closed costs a few documentation sources. Domains in
+# ``_SEARCH_ENGINE_DOMAINS`` match themselves and their subdomains.
+_SEARCH_ENGINE_BRANDS: Final = frozenset(
+    {"baidu", "bing", "duckduckgo", "ecosia", "google", "mojeek", "qwant", "startpage", "yandex"}
+)
+_SEARCH_ENGINE_DOMAINS: Final = ("ask.com", "kagi.com", "search.aol.com", "search.brave.com", "search.yahoo.com")
+
+
+def _is_search_engine_host(host: str) -> bool:
+    labels = host.lower().rstrip(".").split(".")
+    for i, label in enumerate(labels[:-1]):
+        tail = labels[i + 1 :]
+        if label in _SEARCH_ENGINE_BRANDS and len(tail) <= 2 and all(len(t) <= 3 for t in tail):
+            return True
+    h = ".".join(labels)
+    return any(h == d or h.endswith("." + d) for d in _SEARCH_ENGINE_DOMAINS)
+
 
 def _is_wikipedia_host(host: str) -> bool:
     h = host.lower().rstrip(".")
@@ -431,6 +451,7 @@ class LocalResearchGateway(ResearchGateway):
         monotonic: Callable[[], float] = time.monotonic,
         query_log: list[tuple[str, str]] | None = None,
         query_log_path: Path | None = None,
+        wall_clock: Callable[[], float] = time.time,
     ) -> None:
         self._audit = audit
         self._search = search
@@ -441,6 +462,9 @@ class LocalResearchGateway(ResearchGateway):
         self._query_log = query_log  # (task_id, query) for tests; never audited as text
         self._query_log_path = query_log_path
         self._query_log_lock = threading.Lock()
+        self._wall_clock = wall_clock
+        if query_log_path is not None:
+            self._rotate_query_log(query_log_path)  # a restart after a quiet month still expires old queries
         self._tasks: dict[str, _TaskState] = {}  # token → state
         self._by_task: dict[str, str] = {}  # task_id → token
 
@@ -506,6 +530,8 @@ class LocalResearchGateway(ResearchGateway):
     def _host_denied(self, host: str) -> bool:
         h = host.lower().rstrip(".")
         if any(h == d or h.endswith("." + d) for d in self._denylist):
+            return True
+        if _is_search_engine_host(h):
             return True
         return any(h.endswith(suf) for suf in _DENY_HOST_SUFFIXES)
 
@@ -624,17 +650,46 @@ class LocalResearchGateway(ResearchGateway):
                     state.allowed.add(link_parsed.url)
         return FetchResult(url=parsed.url, status=status, content_sha256=digest, body=body)
 
-    _MAX_QUERY_LOG_BYTES: Final = 16 * 1024 * 1024
+    # PLAN T10: the card is unencrypted, so plain-text research queries are kept for a short time only. One file
+    # per UTC day (``research-queries.jsonl.YYYY-MM-DD`` once the day is over); files older than
+    # ``QUERY_LOG_RETENTION_DAYS`` are deleted at the first write of a new day and at start-up. A day that passes
+    # ``_MAX_QUERY_LOG_BYTES`` starts again (the earlier part of that day is dropped), so the total stays bounded.
+    _MAX_QUERY_LOG_BYTES: Final = 4 * 1024 * 1024
+    QUERY_LOG_RETENTION_DAYS: Final = 30
+    _QUERY_LOG_DAY: Final = re.compile(r"\.(\d{4}-\d{2}-\d{2})$")
+
+    @staticmethod
+    def _utc_day(ts: float) -> str:
+        return time.strftime("%Y-%m-%d", time.gmtime(ts))
+
+    def _rotate_query_log(self, path: Path) -> None:
+        """Close out a previous day's file (or a full one), then delete days past retention. Caller holds the lock."""
+        now = self._wall_clock()
+        today = self._utc_day(now)
+        if path.is_file():
+            st = path.stat()
+            day = self._utc_day(st.st_mtime)
+            if day != today or st.st_size >= self._MAX_QUERY_LOG_BYTES:
+                path.replace(path.with_name(f"{path.name}.{day}"))
+        if not path.parent.is_dir():
+            return
+        cutoff = self._utc_day(now - self.QUERY_LOG_RETENTION_DAYS * 86400)
+        for old in path.parent.glob(path.name + ".*"):
+            m = self._QUERY_LOG_DAY.search(old.name)
+            if m is None or old.name != f"{path.name}.{m.group(1)}":
+                continue
+            if m.group(1) < cutoff:
+                with contextlib.suppress(FileNotFoundError):
+                    old.unlink()
 
     def _append_query_log(self, task_id: str, query: str) -> None:
         path = self._query_log_path
         if path is None:
             return
-        line = json.dumps({"ts_ms": int(time.time() * 1000), "task_id": task_id, "query": query}) + "\n"
+        line = json.dumps({"ts_ms": int(self._wall_clock() * 1000), "task_id": task_id, "query": query}) + "\n"
         with self._query_log_lock:
             path.parent.mkdir(parents=True, exist_ok=True)
-            if path.is_file() and path.stat().st_size >= self._MAX_QUERY_LOG_BYTES:
-                path.replace(path.with_name(path.name + ".1"))
+            self._rotate_query_log(path)
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
             try:
                 os.write(fd, line.encode("utf-8"))

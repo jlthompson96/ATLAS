@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import stat
 import sys
+import time
 import types
 from pathlib import Path
 from typing import Any
@@ -162,10 +164,59 @@ def test_pt14_bad_query_never_written_and_query_log_rotates(tmp_path: Path, monk
     monkeypatch.setattr(gateway, "_MAX_QUERY_LOG_BYTES", 40)
     asyncio.run(gateway.search(SearchRequest("task-rot", "first query for rotation", token)))
     asyncio.run(gateway.search(SearchRequest("task-rot", "second query after rotation", token)))
-    rotated = qlog.with_name(qlog.name + ".1")
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    rotated = qlog.with_name(f"{qlog.name}.{today}")
     assert rotated.is_file() and qlog.is_file()
     assert "first query for rotation" in rotated.read_text(encoding="utf-8")
     assert "second query after rotation" in qlog.read_text(encoding="utf-8")
+
+
+def test_pt14_query_log_rotates_daily_and_expires_after_30_days(tmp_path: Path) -> None:
+    """PLAN T10: plain-text queries on the unencrypted card are kept for 30 days, not until a size cap."""
+    day = 86400.0
+    t0 = 1_800_000_000.0  # 2027-01-15 08:00 UTC
+    clock = [t0]
+    qlog = tmp_path / "research-queries.jsonl"
+
+    async def stub_search(query: str) -> list[SearchHit]:
+        return []
+
+    def ymd(ts: float) -> str:
+        return time.strftime("%Y-%m-%d", time.gmtime(ts))
+
+    # Leftovers from an earlier run: one inside retention, one past it, one not ours.
+    keep = tmp_path / f"research-queries.jsonl.{ymd(t0 - 29 * day)}"
+    stale = tmp_path / f"research-queries.jsonl.{ymd(t0 - 31 * day)}"
+    other = tmp_path / "research-queries.jsonl.notes"
+    for f in (keep, stale, other):
+        f.write_text("{}\n", encoding="utf-8")
+
+    gateway = LocalResearchGateway(
+        RecordingAuditSink("atlas-egress"), search=stub_search, query_log_path=qlog, wall_clock=lambda: clock[0]
+    )
+    assert not stale.exists(), "start-up expires old days even before the next query"
+    assert keep.exists() and other.exists()
+
+    token = gateway.issue("task-days")
+    asyncio.run(gateway.search(SearchRequest("task-days", "monday query", token)))
+    os.utime(qlog, (t0, t0))  # the file's day is the day it was written
+    clock[0] = t0 + day
+    asyncio.run(gateway.search(SearchRequest("task-days", "tuesday query", token)))
+    monday = tmp_path / f"research-queries.jsonl.{ymd(t0)}"
+    assert "monday query" in monday.read_text(encoding="utf-8")
+    assert "tuesday query" in qlog.read_text(encoding="utf-8")
+    assert "monday query" not in qlog.read_text(encoding="utf-8")
+
+    # A quiet month, then a restart: Monday's file and the live file (last written Tuesday) both expire.
+    os.utime(qlog, (t0 + day, t0 + day))
+    clock[0] = t0 + 40 * day
+    LocalResearchGateway(
+        RecordingAuditSink("atlas-egress"), search=stub_search, query_log_path=qlog, wall_clock=lambda: clock[0]
+    )
+    assert not monday.exists() and not keep.exists() and not qlog.exists()
+    tuesday = tmp_path / f"research-queries.jsonl.{ymd(t0 + day)}"
+    assert not tuesday.exists()
+    assert other.exists()
 
 
 def test_searx_run_ensure_secret_creates_once_with_0600(tmp_path: Path) -> None:

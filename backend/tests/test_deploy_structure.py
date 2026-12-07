@@ -438,6 +438,7 @@ def test_searxng_pi_settings_and_pin_match_search_lock() -> None:
     cfg = yaml.safe_load((DEPLOY / "searxng" / "settings.pi.yml").read_text(encoding="utf-8"))
     assert cfg["server"]["bind_address"] == "127.0.0.1"
     assert cfg["server"]["port"] == 8888
+    assert cfg["general"]["debug"] is False  # Werkzeug debugger = remote code execution
     assert cfg["server"]["limiter"] is False
     assert cfg["server"]["public_instance"] is False
     assert cfg["server"]["image_proxy"] is False

@@ -39,6 +39,18 @@ The review found no blockers. Fixed on that branch: F1 journal payloads, file mo
 | PR-F5b | Low | — | `backend/atlas/egress/gateway.py` live fetch | The dev Mac refuses its own global IPv6 /64, but not the home router's public IPv4 (a hairpin fetch to the router's WAN address). On the Pi the egress proxy takes `ATLAS_EGRESS_LAN_PREFIXES`. | Accept the WAN address in the same site-prefix list when the research gateway moves behind atlas-egress. |
 | PR-N8 | Low | — | `backend/atlas/ui_server/app.py` `_journal`, `backend/atlas/research/page_text.py` | `/api/journal` reads the file, and trafilatura parses a page (≤ 0.6 s at 512 KB), on the event loop. Retention is now daily. | `asyncio.to_thread` for both. |
 
+### From the Phase C egress review (2026-12-07, fixes on `fix/research-egress`)
+
+The review of `08eba56` and `a4f1d7d` found no blockers. Fixed on that branch: FI-11, where research could fetch search engines other than SearXNG's four (a static denylist in `gateway.py`, `_is_search_engine_host`); T10, where the plain-text query log was kept by size only (it now has one file per UTC day and is deleted after 30 days, also at start-up); and `general.debug: false` is now stated in `settings.pi.yml`. Still open:
+
+| ID | Severity | Blocks | Where | Problem | Agreed fix |
+|---|---|---|---|---|---|
+| PC-3 | Low | — | `backend/atlas/egress/gateway.py` `searx_search` | A killed search keeps its urllib thread to SearXNG until the engine fan-out ends. The query had already left, so this costs bandwidth only. | Document under KS-1; no code change. |
+| PC-4 | Low | — | `gateway.py` live fetch | A kill cannot interrupt DNS, TCP connect or the TLS handshake, which can last up to `FETCH_TIMEOUT_S`. No request bytes are sent after the kill. | Accept, or move the connect onto a cancellable socket. |
+| PC-5 | Low | — | `deploy/systemd/atlas-search.service`, `contracts/services.md` | `atlas-search` is in `atlas-audit-clients` but SearXNG writes no audit records, so a compromised parser could spend the audit budget under its actor. services.md lists it as an audit writer, and `test_socket_group_membership_is_exactly_the_permitted_clients` pins that. | A services.md proposal that drops `atlas-search` from the audit writers, then remove the group. |
+| PC-7 | Low | — | `deploy/provisioning/atlas-release.sh` | Since `a4f1d7d` venvs are built under `/dev/shm`, which any user can fill, making a deploy fail its free-space check. `mktemp -d` keeps it safe. `RuntimeDirectory=atlas-build/$name` in `build_venv` is now unused. | Remove the unused `RuntimeDirectory`; accept the DoS (local users are the services). |
+| PC-8 | Low | — | `deploy/nftables/atlas.nft` | Research fetches over TCP 80 stay commented out, so `http://` sources fail with `FETCH_FAILED` (fail closed). | Open it only if the failure reasons show that `http://` pages matter (HANDOFF). |
+
 ### Accepted (no fix planned)
 
 | ID | Note |

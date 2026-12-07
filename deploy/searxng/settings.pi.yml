@@ -17,6 +17,8 @@ engines:
     disabled: false
 
 general:
+  # Never on: searx.webapp runs under Werkzeug, whose debugger executes code sent to it.
+  debug: false
   instance_name: "ATLAS private SearXNG"
   # Required for Wikipedia User-Agent policy (see deploy/searxng/settings.yml).
   contact_url: "mailto:atlas-searxng-dev@localhost"
