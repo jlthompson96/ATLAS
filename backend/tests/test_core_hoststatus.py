@@ -177,7 +177,7 @@ def status(box: Box, tmp_path: Path, *, wg: bool = True, **kw: Any) -> dict[str,
 def test_without_a_desktop_link_nothing_is_claimed(box: Box, tmp_path: Path) -> None:
     s = status(box, tmp_path)
     assert s["llm"] == {"power": "unknown", "link": "down", "service": "unknown"}
-    assert s["voice"] == {"status": "unavailable", "wake_word": "off"}  # no voice service yet (Phase 3)
+    assert s["voice"] == {"status": "unavailable", "wake_word": "off"}  # no voice_ok probe (Pi: atlas-ui patches)
 
 
 def test_a_server_that_answers_through_the_tunnel(box: Box, tmp_path: Path) -> None:

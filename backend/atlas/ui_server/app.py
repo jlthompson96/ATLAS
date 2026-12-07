@@ -78,6 +78,7 @@ Json = dict[str, Any]
 
 WS_PATH: Final = "/ws/events"
 PAIR_PATH: Final = "/api/pair"
+VOICE_PROBE_EVERY_S: Final = 5.0  # atlas-ui owns voice.sock; core's host.status.voice stays unavailable on the Pi
 JOURNAL_PATH: Final = "/api/journal"
 TTS_VOICE_PATH: Final = "/api/tts-voice"
 PAIR_HEADER: Final = "x-atlas-pairing-code"
@@ -147,7 +148,9 @@ class UiServer:
         self._pair_creates: dict[str, list[float]] = {}  # device id -> monotonic times of its pairing.create
         self._core: ControlClient | None = None
         self._core_task: asyncio.Task[None] | None = None
+        self._voice_probe_task: asyncio.Task[None] | None = None
         self._core_online = False
+        self._voice_reachable = False  # True only after a successful ping of voice.sock
         self._closers: set[asyncio.Future[None]] = set()
         self._ever_online = False
         self.core_connected = asyncio.Event()
@@ -191,6 +194,8 @@ class UiServer:
                 )
             )
         self._core_task = asyncio.ensure_future(self._core_loop())
+        if self.cfg.voice_socket is not None:
+            self._voice_probe_task = asyncio.ensure_future(self._voice_probe_loop())
         return self._servers[0]
 
     @property
@@ -206,9 +211,10 @@ class UiServer:
     async def stop(self) -> None:
         if self.voice is not None:
             await self.voice.close()
-        if self._core_task is not None:
-            self._core_task.cancel()
-            await asyncio.gather(self._core_task, return_exceptions=True)
+        for task in (self._voice_probe_task, self._core_task):
+            if task is not None:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
         if self._core is not None:
             await self._core.close()
         for server in self._servers:
@@ -464,12 +470,47 @@ class UiServer:
         except ControlError:
             return None
 
-    def _apply(self, type_: str, payload: Json) -> None:
-        self.model.apply(type_, payload)
+    def _with_voice_status(self, host: Json) -> Json:
+        """Fill ``voice`` from atlas-ui's own ping: core can't open voice.sock (services.md)."""
+        if self.cfg.voice_socket is None:
+            return host
+        out = dict(host)
+        voice = dict(out.get("voice") or {})
+        voice["status"] = "ok" if self._voice_reachable else "unavailable"
+        voice.setdefault("wake_word", "off")
+        out["voice"] = voice
+        return out
+
+    def _publish_host(self, host: Json) -> None:
+        patched = self._with_voice_status(host)
+        self.model.apply("host.status", patched)
         self.version += 1
-        self._fanout(type_, payload)
+        self._fanout("host.status", patched)
+
+    def _apply(self, type_: str, payload: Json) -> None:
+        if type_ == "host.status":
+            self._publish_host(payload)
+        else:
+            self.model.apply(type_, payload)
+            self.version += 1
+            self._fanout(type_, payload)
         if self.voice is not None:
             self.voice.on_core_event(type_, payload)
+
+    async def _voice_probe_loop(self) -> None:
+        """Ping voice.sock on a short interval so the HUD badge tracks the real service."""
+        assert self.cfg.voice_socket is not None  # noqa: S101 - only started when configured
+        client = VoiceClient(self.cfg.voice_socket)
+        while True:
+            ok = await client.ping()
+            if ok != self._voice_reachable:
+                self._voice_reachable = ok
+                log.info("atlas-voice is %s", "up" if ok else "down")
+                self._publish_host(self.model.host)
+            try:
+                await asyncio.sleep(VOICE_PROBE_EVERY_S)
+            except asyncio.CancelledError:
+                return
 
     # --- voice: frames that go around the shared model (they are per turn, not state) ---------------
 
@@ -605,6 +646,7 @@ class UiServer:
                     raise ControlError("subscribe refused")
                 self._core = client
                 self.model.load_core_snapshot(reply["snapshot"])
+                self.model.host = self._with_voice_status(self.model.host)
                 self.version += 1
                 self._core_online = True
                 gate.open()

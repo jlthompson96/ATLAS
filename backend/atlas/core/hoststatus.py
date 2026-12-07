@@ -13,7 +13,9 @@ measured or reported, never assumed:
   an authenticated request; an unanswered server is "down" only when the host is known to be up (asleep is not an
   outage). ``link`` (the WireGuard tunnel) is "up" only when ``wg0`` exists and the server answered through it.
   ``gpu`` from hostd's NVML report when it has every field.
-- ``voice``: "unavailable": the voice service doesn't exist yet (Phase 3, ADR 0003).
+- ``voice``: probe via ``voice_ok`` when the publisher can reach atlas-voice (Mac dev server). On the Pi,
+  atlas-core cannot open ``voice.sock`` (atlas-ui only); atlas-ui overwrites ``host.status.voice`` from its
+  own ping before the HUD sees it.
 
 Card writes over 24 h come from ``/proc/diskstats`` like benchmark B10 (MB = 10^6 bytes, 512-byte sectors), with
 ``disk_write_window`` naming the window (events.v1 1.11.0): since boot while the Pi has been up less than a day
@@ -43,7 +45,7 @@ Json = dict[str, Any]
 DAY_S = 86_400.0
 SAMPLE_EVERY_S = 600.0  # one disk sample per 10 minutes is enough for a 24 h window (144 kept)
 SECTOR_BYTES = 512  # /proc/diskstats counts 512-byte sectors whatever the device's sector size
-VOICE = {"status": "unavailable", "wake_word": "off"}
+VOICE = {"status": "unavailable", "wake_word": "off"}  # until voice_ok / atlas-ui's ping says otherwise
 WriteSpan = Literal["since_boot", "last_24h", "daily_average"]  # host.status pi.disk_write_window (events.v1 1.11.0)
 
 
@@ -191,8 +193,11 @@ class HostStatusPublisher:
         return {"pi": self._pi.read(), "llm": await self._llm(), "voice": await self._voice()}
 
     async def _voice(self) -> Json:
-        """Tap-to-talk health (ADR 0003: no wake word on that path). Only the dev runner can probe atlas-voice
-        today; on the Pi, voice.sock is atlas-ui's alone, so this stays "unavailable" until a probe exists there."""
+        """Tap-to-talk health (ADR 0003: no wake word on that path).
+
+        The Mac dev runner passes ``VoiceClient.ping``. On the Pi this stays unavailable here; atlas-ui patches
+        the frame it relays to the HUD from its own voice.sock ping.
+        """
         if self._voice_ok is None:
             return dict(VOICE)
         try:

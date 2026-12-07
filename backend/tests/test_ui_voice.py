@@ -369,3 +369,41 @@ def test_session_without_voice_says_so() -> None:
         assert s.frames[-1]["payload"]["code"] == "NOT_LISTENING"
 
     asyncio.run(go())
+
+
+def test_atlas_ui_overwrites_host_voice_from_its_own_ping(tmp_path: Path) -> None:
+    """Core can't open voice.sock on the Pi; atlas-ui patches host.status.voice for the HUD badge."""
+    from atlas.ui_server.app import build_server
+    from atlas.ui_server.config import UiConfig
+
+    cfg = UiConfig(
+        port=443,
+        tls_cert=tmp_path / "c.pem",
+        tls_key=tmp_path / "k.pem",
+        device_key=b"k" * 32,
+        pin_hash="$argon2id$v=19$m=16,t=2,p=1$c2FsdHNhbHQ$dummy",
+        state_dir=tmp_path,
+        voice_socket=tmp_path / "voice.sock",
+    )
+    server = build_server(cfg)
+    core_host = {
+        "pi": {"cpu_pct": 1, "ram_pct": 2, "temp_c": 3, "disk_write_mb_24h": 0},
+        "llm": {"power": "unknown", "link": "down", "service": "unknown"},
+        "voice": {"status": "unavailable", "wake_word": "off"},
+    }
+    assert server._with_voice_status(core_host)["voice"]["status"] == "unavailable"
+    server._voice_reachable = True
+    assert server._with_voice_status(core_host)["voice"] == {"status": "ok", "wake_word": "off"}
+    server._publish_host(core_host)
+    assert server.model.host["voice"]["status"] == "ok"
+    bare = UiConfig(
+        port=443,
+        tls_cert=tmp_path / "c.pem",
+        tls_key=tmp_path / "k.pem",
+        device_key=b"k" * 32,
+        pin_hash="$argon2id$v=19$m=16,t=2,p=1$c2FsdHNhbHQ$dummy",
+        state_dir=tmp_path / "novoice",
+    )
+    (tmp_path / "novoice").mkdir()
+    no_voice = build_server(bare)
+    assert no_voice._with_voice_status(core_host)["voice"]["status"] == "unavailable"
