@@ -44,9 +44,9 @@
     const ok = await applySpeakTextReplies(on);
     voiceNote = ok
       ? on
-        ? 'Typed replies will be spoken aloud.'
+        ? 'Typed replies will be spoken aloud. First Kokoro reply can take ~10 s.'
         : 'Only mic turns will be spoken aloud.'
-      : 'Could not reach the voice service. Preference saved locally.';
+      : 'Could not reach the voice service — turn the toggle off/on after voice is up, or hard-refresh.';
   }
 </script>
 

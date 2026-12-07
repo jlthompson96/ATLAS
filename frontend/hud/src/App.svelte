@@ -15,13 +15,14 @@
   const ticker = new Ticker();
   setContext(HUD_CONTEXT, { store, settings, ticker });
 
-  // Push saved voice prefs to atlas-ui once the paired remote session is up.
-  let voiceSynced = $state(false);
+  // Push voice prefs whenever the socket is open (and again after a reconnect / Pi deploy,
+  // because atlas-ui keeps speak-typed and TTS voice only in memory).
   $effect(() => {
-    if (voiceSynced || store.connection !== 'open' || !store.canApprove) return;
-    voiceSynced = true;
-    void applyTtsVoice(settings.ttsVoice);
-    void applySpeakTextReplies(settings.speakTextReplies);
+    if (store.connection !== 'open' || !store.canApprove) return;
+    const voice = settings.ttsVoice;
+    const speak = settings.speakTextReplies;
+    void applyTtsVoice(voice);
+    void applySpeakTextReplies(speak);
   });
 
   // Frames can carry private content: log only types and reasons, never payloads (CLAUDE.md).

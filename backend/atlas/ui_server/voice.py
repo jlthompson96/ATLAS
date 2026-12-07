@@ -220,9 +220,11 @@ class VoiceDesk:
     def arm_text_speaker(self, device_id: str) -> None:
         """Before a typed turn: if speak-text is on, route the next assistant reply to this device."""
         if not self.speak_text_replies:
+            log.debug("speak-text off; not arming %s", device_id)
             return
         self._stop_speaking()
         self.speaker = device_id
+        log.info("%s armed for typed reply TTS", device_id)
 
     def on_core_event(self, type_: str, payload: Json) -> None:
         """Called for every atlas-core event (``UiServer._apply``)."""
@@ -232,9 +234,11 @@ class VoiceDesk:
         if not (source == "voice" or (source == "text" and self.speak_text_replies)):
             return
         if self.speaker is None:
+            log.debug("assistant %s final with no speaker; not speaking", source)
             return
         self._queue.append((str(payload["utterance_id"]), str(payload["text"])))
         if self._tts is None or self._tts.done():
+            log.info("speaking %s reply to %s (%d chars)", source, self.speaker, len(str(payload.get("text") or "")))
             self._tts = asyncio.ensure_future(self._speak(self.speaker))
 
     def _stop_speaking(self) -> None:
