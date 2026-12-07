@@ -228,6 +228,7 @@ def core_runtime(
         allowlists=allowlists if allowlists is not None else Allowlists(),
         channel_labels=channel_labels,
         persona=persona,
+        trail_dir=state_dir,  # research-trail.jsonl* (services.md 1.10.0)
     )
 
 

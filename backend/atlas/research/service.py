@@ -47,6 +47,7 @@ from atlas.research.runner import TaskSpec, run_task
 from atlas.research.schedule_store import ScheduleStore, local_date
 from atlas.research.store import ResearchResult, ResultStore
 from atlas.research.summarize import SUMMARIZE_DEADLINE_S
+from atlas.research.trail import record
 from atlas.research.window import DEFAULT_RESEARCH_WINDOW
 from atlas.service_runtime import DEFAULT_CORE_SOCKET, CoreBridge, Json
 
@@ -304,15 +305,18 @@ class ResearchService:
                 stop=stop,
                 clock_ms=self._clock,
                 summarizer=lambda q, claims, sources, flags: self._remote_summarize(task_id, q, claims, sources, flags),
+                trail=lambda entry: self._send_trail(task_id, entry),
             )
             result = self.store.for_task(task_id) if status == "done" else None
             await self._send_complete(task_id, status=status, question=question, unattended=unattended, result=result)
         except asyncio.CancelledError:
+            await record(lambda e: self._send_trail(task_id, e), self._finished("KILLED"))
             await self._emit_status(task_id, question, "killed", unattended=unattended)
             await self._send_complete(task_id, status="killed", question=question, unattended=unattended, result=None)
             raise
         except Exception as exc:
             log.error("research task %s crashed: %s", task_id, type(exc).__name__)
+            await record(lambda e: self._send_trail(task_id, e), self._finished("FAILED"))
             await self._emit_status(task_id, question, "failed", unattended=unattended)
             await self._send_complete(task_id, status="failed", question=question, unattended=unattended, result=None)
         finally:
@@ -339,6 +343,13 @@ class ResearchService:
 
     async def _send_progress(self, payload: Mapping[str, Any]) -> None:
         await self.bridge.call("research.progress", payload=dict(payload))
+
+    async def _send_trail(self, task_id: str, entry: Mapping[str, Any]) -> None:
+        """One TrailEntry to atlas-core (services.md 1.10.0), which validates and keeps it."""
+        await self.bridge.call("research.trail", task_id=task_id, entry=dict(entry))
+
+    def _finished(self, code: str) -> dict[str, Any]:
+        return {"at": self._clock(), "step": 0, "kind": "finished", "code": code}
 
     async def _send_complete(
         self,

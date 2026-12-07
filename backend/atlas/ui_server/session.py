@@ -33,6 +33,8 @@ STEP_UP_TTL_MS: Final = 60_000
 MAX_TOKENS: Final = 8
 REAUTH_STARTS: Final = 5  # per device per 10 minutes (events.v1 1.8.0 GoogleReauth)
 REAUTH_WINDOW_S: Final = 600.0
+TRAIL_GETS: Final = 60  # per device per minute (events.v1 1.12.0 TaskTrailGet)
+TRAIL_WINDOW_S: Final = 60.0
 REAUTH_POLL_S: Final = 2.0  # a flow that can finish on its own (same machine): check its state this often
 INACTIVITY_S: Final = {"remote": 300.0, "kiosk": 600.0}  # PLAN.md section 4.6
 NO_ACTIVITY: Final = frozenset({"clock.ping", "sync.request"})
@@ -151,6 +153,7 @@ class Session:
         self.dropped = 0
         self._snapshot_version = -1
         self._reauth_starts: list[float] = []
+        self._trail_gets: list[float] = []
         self._reauth_watch: asyncio.Task[None] | None = None
 
     # --- outgoing -------------------------------------------------------------------------------
@@ -599,6 +602,31 @@ class Session:
 
     async def _on_task_kill(self, seq: int, p: Json) -> None:
         await self._forward(seq, "task.kill", task_id=p["task_id"])
+
+    async def _on_task_trail_get(self, seq: int, p: Json) -> None:
+        """events.v1 1.12.0 (contracts/README.md "Research trail"): a remote device, not in privacy mode."""
+        if self.device.role != "remote":  # the trail names the pages a question led to: more than the panel shows
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "The research trail isn't shown on this device")
+            return
+        if self.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_TRAIL)
+            return
+        now = self._mono()
+        self._trail_gets = [t for t in self._trail_gets if now - t < TRAIL_WINDOW_S]
+        if len(self._trail_gets) >= TRAIL_GETS:
+            await self._result(seq, False, "RATE_LIMITED", "Too many trail requests; try again in a minute")
+            return
+        self._trail_gets.append(now)
+        reply = await self._forward(seq, "task.trail.get", task_id=p["task_id"])
+        if reply is None:
+            return
+        entries = reply.get("entries")
+        payload: Json = {
+            "task_id": p["task_id"],
+            "entries": entries[:200] if isinstance(entries, list) else [],
+            "truncated": reply.get("truncated") is True,
+        }
+        await self.emit("task.trail", payload)  # this device only; withheld in privacy mode; validated on the way out
 
     async def _on_killswitch_all(self, seq: int, p: Json) -> None:
         await self._forward(seq, "killswitch.all")

@@ -58,6 +58,7 @@ from atlas.policy.engine import Allowlists, ArgTaint, Decision, ProposedAction
 from atlas.policy.types import Context, ToolTag
 from atlas.research.store import ResearchResult, ResultStore
 from atlas.research.summarize import DEFAULT_WORDS, MAX_WORDS, MIN_WORDS, WRITE_FORMS, WRITE_TONES, WriteStyle
+from atlas.research.trail import TrailStore, check_entry
 
 log = logging.getLogger("atlas.core.tools")
 
@@ -527,8 +528,10 @@ class ResearchQueue:
         clock_ms: Callable[[], int] | None = None,
         llm: LLMBackend | None = None,
         unavailable: str | None = None,
+        trail: TrailStore | None = None,
     ) -> None:
         self._events = events
+        self.trail = trail  # events.v1 1.12.0: what each task did, for task.trail.get
         self._gateway = gateway
         self._dispatcher = dispatcher
         self._unavailable = unavailable
@@ -542,6 +545,7 @@ class ResearchQueue:
         self._remote_known: dict[str, ResearchTask] = {}
         self._announced: set[str] = set()
         self._written: dict[str, str] = {}  # task_id -> writing atlas-core produced for a remote task (Pi)
+        self._reported: dict[str, None] = {}  # tasks atlas-research reported in research.progress (trail may follow)
 
     def set_dispatcher(self, dispatcher: RemoteResearchDispatcher | None) -> None:
         self._dispatcher = dispatcher
@@ -566,6 +570,7 @@ class ResearchQueue:
                 "unattended": unattended,
             },
         )
+        self.note_trail(task.task_id, {"at": self._clock(), "step": 0, "kind": "queued"})
         if self._gateway is not None:
             token = self._gateway.issue(task.task_id, unattended=unattended)
             stop = asyncio.Event()
@@ -607,7 +612,35 @@ class ResearchQueue:
                 "unattended": task.unattended,
             },
         )
+        self.note_trail(task.task_id, {"at": self._clock(), "step": 0, "kind": "finished", "code": "FAILED"})
         await self._announce(task, status="failed", result=None, unavailable=line)
+
+    # --- the research trail (events.v1 1.12.0, contracts/README.md "Research trail") ---
+
+    def note_trail(self, task_id: str, entry: Mapping[str, Any]) -> None:
+        """Keep one entry for a task atlas-core runs or dispatched. A trail that fails never stops research."""
+        if self.trail is None:
+            return
+        try:
+            self.trail.append(task_id, entry)
+        except (OSError, ValueError) as exc:
+            log.warning("research trail entry dropped: %s", type(exc).__name__)
+
+    async def _local_trail(self, task_id: str, entry: Mapping[str, Any]) -> None:
+        self.note_trail(task_id, entry)
+
+    def record_remote_trail(self, task_id: str, entry: object) -> bool:
+        """``research.trail`` from atlas-research. False: not a task it reported. ``TrailError`` if malformed."""
+        if task_id not in self._reported and not self.has_remote_task(task_id):
+            return False
+        if self.trail is not None:
+            self.trail.append(task_id, check_entry(entry))
+        return True
+
+    async def trail_for(self, task_id: str) -> tuple[list[dict[str, Any]], bool] | None:
+        if self.trail is None:
+            return None
+        return await asyncio.to_thread(self.trail.get, task_id)
 
     async def _run(self, task: ResearchTask, token: str, stop: asyncio.Event) -> None:
         from atlas.research.runner import TaskSpec, run_task
@@ -626,11 +659,13 @@ class ResearchQueue:
                 llm=self._llm,
                 on_failure=reasons.append,
                 style=task.style,
+                trail=lambda entry: self._local_trail(task.task_id, entry),
             )
             await self._announce(
                 task, status=status, result=self.store.for_task(task.task_id), reason=reasons[0] if reasons else None
             )
         except asyncio.CancelledError:
+            self.note_trail(task.task_id, {"at": self._clock(), "step": 0, "kind": "finished", "code": "KILLED"})
             await self._events.emit(
                 "task.progress",
                 {
@@ -649,6 +684,7 @@ class ResearchQueue:
             raise
         except Exception as exc:
             log.error("research task %s crashed: %s", task.task_id, type(exc).__name__)
+            self.note_trail(task.task_id, {"at": self._clock(), "step": 0, "kind": "finished", "code": "FAILED"})
             await self._events.emit(
                 "task.progress",
                 {
@@ -742,6 +778,9 @@ class ResearchQueue:
 
     async def record_remote_progress(self, payload: Mapping[str, Any]) -> None:
         task_id = str(payload["task_id"])
+        self._reported[task_id] = None
+        while len(self._reported) > 512:
+            self._reported.pop(next(iter(self._reported)))
         if payload["status"] in ("done", "failed", "killed"):
             self._remote_active.pop(task_id, None)
         await self._events.emit("task.progress", payload)

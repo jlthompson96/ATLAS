@@ -601,6 +601,19 @@ class Session:
         await self.emit("task.progress", {**task, "status": "killed"})
         await self._result(seq, True)
 
+    async def _on_task_trail_get(self, seq: int, p: Json) -> None:
+        """events.v1 1.12.0: a made-up trail for any task the mock knows, shaped by its status and step."""
+        task = self.model.tasks.get(p["task_id"])
+        if self.device["role"] != "remote":
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "The research trail isn't shown on this device")
+        elif self.model.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_TRAIL)
+        elif task is None:
+            await self._result(seq, False, "UNKNOWN_TASK")
+        else:
+            await self._result(seq, True)
+            await self.emit("task.trail", mock_trail(task, self.clock.now()))
+
     async def _on_killswitch_all(self, seq: int, p: Json) -> None:
         for task in list(self.model.tasks.values()):
             if task["status"] in ("queued", "running", "blocked"):
@@ -701,3 +714,53 @@ class Session:
         for task in list(self._tasks):
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
+
+
+def mock_trail(task: Json, now_ms: int) -> Json:
+    """A plausible ``task.trail`` for a mock task: search, a few fetches and skips, and the end its status says."""
+    status = str(task.get("status", "queued"))
+    step = int(task.get("step", 0))
+    t0 = now_ms - max(1, int(task.get("used", {}).get("time_s", 0))) * 1000 - 400
+    entries: list[Json] = [{"at": t0, "step": 0, "kind": "queued"}]
+    if status != "queued":
+        entries.append({"at": t0 + 120, "step": 0, "kind": "started", "unattended": bool(task.get("unattended"))})
+    if step >= 1:
+        title = str(task.get("title") or "research question")[:200]
+        entries.append({"at": t0 + 1400, "step": 1, "kind": "search", "query": title, "hits": 9, "ms": 1260})
+    pages: list[Json] = [
+        {"kind": "fetch", "url": "https://en.wikipedia.org/wiki/Heat_pump", "source_id": "src-1", "bytes": 41_872},
+        {"kind": "skip", "url": "https://www.example.com/heat-pumps", "code": "REFUSED", "http_status": 403},
+        {"kind": "fetch", "url": "https://www.energy.gov/energysaver/heat-pump-systems", "source_id": "src-2",
+         "bytes": 63_210},
+        {"kind": "skip", "url": "https://www.example.org/guide", "code": "REDIRECT"},
+        {"kind": "fetch", "url": "https://www.example.net/articles/how-heat-pumps-work", "source_id": "src-3",
+         "bytes": 28_004},
+    ]  # fmt: skip
+    at = t0 + 1400
+    sources = 0
+    for i, page in enumerate(pages[: max(0, step - 1)]):
+        at += 700
+        entries.append({"at": at, "step": i + 2, "ms": 640, **page})
+        sources += page["kind"] == "fetch"
+    end = max(step, 1)
+    if status == "done":
+        entries.append(
+            {"at": at + 300, "step": end, "kind": "checked", "counts": {"claims": 6, "verified": 6, "sources": sources}}
+        )
+        entries.append(
+            {
+                "at": at + 21_000,
+                "step": end,
+                "kind": "summarized",
+                "fallback": False,
+                "ms": 20_600,
+                "counts": {"statements": 8, "linked": 8},
+            }
+        )
+        entries.append(
+            {"at": at + 21_000, "step": end, "kind": "finished", "code": "DONE", "counts": {"sources": sources}}
+        )
+    elif status in ("failed", "killed"):
+        code = "KILLED" if status == "killed" else ("NO_SOURCES" if sources == 0 else "FAILED")
+        entries.append({"at": at + 200, "step": end, "kind": "finished", "code": code})  # fmt: skip
+    return {"task_id": task["task_id"], "entries": entries, "truncated": False}

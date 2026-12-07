@@ -26,6 +26,7 @@ from atlas.memory.store import MemoryStore
 from atlas.policy.engine import Allowlists
 from atlas.policy.types import Context
 from atlas.research.store import ResultStore
+from atlas.research.trail import TrailStore
 
 
 @dataclass
@@ -58,6 +59,7 @@ def build_runtime(
     research_store: ResultStore | None = None,
     research_unavailable: str | None = None,
     persona: str = DEFAULT_PERSONA,
+    trail_dir: Path | None = None,
 ) -> CoreRuntime:
     store = VariableStore(clock_ms)
     index = ItemIndex(contacts)
@@ -71,6 +73,7 @@ def build_runtime(
         clock_ms=clock_ms,
         llm=backend if research_gateway is not None else None,
         unavailable=research_unavailable,
+        trail=TrailStore(trail_dir) if trail_dir is not None else None,
     )
     proposer = ActionProposer(pending, audit, events, clock_ms)
     # Same model, separate context (§2.8 two-model policy): the reader gets its own backend handle.

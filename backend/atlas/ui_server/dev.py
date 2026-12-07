@@ -276,6 +276,7 @@ def build_core(
     apply_schedule: Callable[[str, str], None] | None = None,
     persona: str = DEFAULT_PERSONA,
     audit_dir: Path | None = None,
+    trail_dir: Path | None = None,
 ) -> CoreStack:
     """atlas-core with the given (default: scripted) model, demo mail (unless real mail is on), a throwaway
     approval key, and (unless ``executor`` is injected) the real in-process executor with Mac senders."""
@@ -306,6 +307,7 @@ def build_core(
         research_gateway=research_gateway,
         research_unavailable=research_unavailable,
         persona=persona,
+        trail_dir=trail_dir,
     )
     t0 = clock_ms()
     if demo_mail:
@@ -791,6 +793,7 @@ async def run(args: argparse.Namespace) -> int:
         apply_schedule=apply_schedule,
         persona=args.persona,
         audit_dir=audit_dir,
+        trail_dir=directory / "research-trail",  # events.v1 1.12.0, kept 30 days like on the Pi
     )
     control = core.control
     sleeper = (

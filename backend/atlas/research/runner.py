@@ -29,6 +29,7 @@ from atlas.research.citations import Claim, Source, check_summary_citations, col
 from atlas.research.page_text import extract_research_text
 from atlas.research.store import ResearchResult, ResultStore
 from atlas.research.summarize import SUMMARIZE_DEADLINE_S, WriteStyle, short_fallback, summarize_findings
+from atlas.research.trail import TrailFn, record, trail_url
 
 log = logging.getLogger("atlas.research")
 
@@ -113,10 +114,12 @@ async def run_task(
     summarizer: SummarizerFn | None = None,
     on_failure: FailureFn | None = None,
     style: WriteStyle | None = None,
+    trail: TrailFn | None = None,
 ) -> str:
     """Drive one task to ``done``, ``failed`` or ``killed``. Returns that final status.
 
-    On ``failed``, ``on_failure`` (if given) gets one plain line saying why, for the chat.
+    On ``failed``, ``on_failure`` (if given) gets one plain line saying why, for the chat. ``trail`` (if given) gets
+    one ``TrailEntry`` per step (events.v1 1.12.0): the query, page addresses, counts, codes and timings, never text.
     """
     budget = dict(BUDGET_UNATTENDED if spec.unattended else BUDGET_INTERACTIVE)
     # task.progress Budget has steps/time_s/tokens/bytes — drop pages before emitting.
@@ -148,24 +151,42 @@ async def run_task(
             payload["result_ref"] = result_ref
         await progress(payload)
 
+    async def note(kind: str, *, step: int, **fields: Any) -> None:
+        await record(trail, {"at": clock_ms(), "step": step, "kind": kind, **fields})
+
+    def ms_since(t0: float) -> int:
+        return max(0, int((time.monotonic() - t0) * 1000))
+
+    async def finish(code: str, *, step: int, n_sources: int | None = None) -> None:
+        extra: dict[str, Any] = {} if n_sources is None else {"counts": {"sources": n_sources}}
+        await note("finished", step=step, code=code, **extra)
+
+    await note("started", step=0, unattended=spec.unattended)
     await emit("running", step=0)
     if stop.is_set():
         await emit("killed", step=0)
+        await finish("KILLED", step=0)
         return "killed"
 
+    query = spec.question[:200]
+    t_search = time.monotonic()
     try:
         hits = await gateway.search(SearchRequest(task_id=spec.task_id, query=spec.question, token=spec.token))
     except GatewayError as exc:
         if exc.reason == "kill_switch" or stop.is_set():
             await emit("killed", step=1)
+            await finish("KILL_SWITCH" if exc.reason == "kill_switch" else "KILLED", step=1)
             return "killed"
         log.warning("research search failed: %s", exc.code)
+        await note("search", step=1, query=query, code=exc.code, ms=ms_since(t_search))
         if on_failure is not None:
             on_failure(search_failure_line(exc.code))
         await emit("failed", step=1)
+        await finish("FAILED", step=1)
         return "failed"
 
     used["steps"] = 1
+    await note("search", step=1, query=query, hits=min(len(hits), 1000), ms=ms_since(t_search))
     if len(hits) < LOW_COVERAGE_HITS:
         flags.append("low_source_coverage")
     await emit("running", step=1)
@@ -179,34 +200,49 @@ async def run_task(
             break
         if stop.is_set():
             await emit("killed", step=step)
+            await finish("KILLED", step=step)
             return "killed"
         step += 1
+        where = {"url": u} if (u := trail_url(hit.url)) else {}
+        t_fetch = time.monotonic()
         try:
             page = await gateway.fetch(FetchRequest(task_id=spec.task_id, url=hit.url, token=spec.token))
         except GatewayError as exc:
             if exc.reason == "kill_switch" or stop.is_set():
                 await emit("killed", step=step)
+                await finish("KILL_SWITCH" if exc.reason == "kill_switch" else "KILLED", step=step)
                 return "killed"
-            log.info("research fetch skipped %s: %s", hit.url.split("?", 1)[0][:60], exc.code)
+            # The page's address is in the trail (sensitive, never logged); the journal keeps the code only.
+            log.info("research fetch skipped: %s", exc.code)
+            await note("skip", step=step, code=exc.code, ms=ms_since(t_fetch), **where)
             if exc.code.startswith("BUDGET_"):
                 break  # the gateway will refuse every further fetch too
             skipped["redirect" if exc.code == "REDIRECT" else "failed"] += 1
             await emit("running", step=step)
             continue
         used["bytes"] = min(emit_budget["bytes"], used["bytes"] + len(page.body))
+        if u := trail_url(page.url):
+            where = {"url": u}
         extracted = await asyncio.to_thread(extract_research_text, page.body, status=page.status)
         if extracted is None:
-            log.info("research fetch skipped %s: non_content", hit.url.split("?", 1)[0][:60])
-            skipped["refused" if 400 <= page.status < 500 else "unreadable"] += 1
+            log.info("research fetch skipped: non_content")
+            refused = 400 <= page.status < 500
+            status = {"http_status": page.status} if 400 <= page.status <= 599 else {}
+            await note(
+                "skip", step=step, code="REFUSED" if refused else "UNREADABLE", ms=ms_since(t_fetch), **status, **where
+            )
+            skipped["refused" if refused else "unreadable"] += 1
             await emit("running", step=step)
             continue
         text = collapse_ws(extracted.text)
         if not text:
-            log.info("research fetch skipped %s: empty_text", hit.url.split("?", 1)[0][:60])
+            log.info("research fetch skipped: empty_text")
+            await note("skip", step=step, code="EMPTY_TEXT", ms=ms_since(t_fetch), **where)
             skipped["unreadable"] += 1
             await emit("running", step=step)
             continue
         sid = f"src-{len(sources) + 1}"
+        await note("fetch", step=step, source_id=sid, bytes=len(page.body), ms=ms_since(t_fetch), **where)
         sources.append(
             Source(
                 source_id=sid,
@@ -224,16 +260,21 @@ async def run_task(
         if on_failure is not None:
             on_failure(fetch_failure_line(len(hits), skipped))
         await emit("failed", step=step, extra_flags=flags)
+        await finish("NO_SOURCES", step=step, n_sources=0)
         return "failed"
 
     claims = extractive_claims(sources, question=spec.question)
     report = verify(claims, {s.source_id: s for s in sources})
     if report.failures:
         flags.append("citation_failures")
+    counted = {"claims": len(claims), "verified": len(report.claims), "sources": len(sources)}
+    await note("checked", step=step, counts={k: min(v, 10_000) for k, v in counted.items()})
 
     if stop.is_set():
         await emit("killed", step=step)
+        await finish("KILLED", step=step, n_sources=len(sources))
         return "killed"
+    t_summary = time.monotonic()
 
     # Chat-facing body: LLM narrative over verified quotes, else a short non-raw fallback.
     if summarizer is not None:
@@ -250,13 +291,24 @@ async def run_task(
         )
     if stop.is_set():
         await emit("killed", step=step)
+        await finish("KILLED", step=step, n_sources=len(sources))
         return "killed"
     if narrative is None:
         summary = short_fallback(spec.question, n_sources=len(sources), flags=flags)
+        await note("summarized", step=step, fallback=True, ms=ms_since(t_summary))
     else:
         # The model's [src-N] markers must name the evidence it was given, and its statements must be
         # linked to that stored text (review F7; the extractive check above only proves the quotes exist).
-        narrative, linked_ok = checked_narrative(narrative, {c.source_id for c in report.claims})
+        evidence_ids = {c.source_id for c in report.claims}
+        cited = check_summary_citations(narrative, evidence_ids)
+        await note(
+            "summarized",
+            step=step,
+            fallback=False,
+            ms=ms_since(t_summary),
+            counts={"statements": min(cited.statements, 10_000), "linked": min(cited.linked, 10_000)},
+        )
+        narrative, linked_ok = checked_narrative(narrative, evidence_ids)
         if not linked_ok and "citation_failures" not in flags:
             flags.append("citation_failures")
         summary = f"Research finished: {spec.question[:120]}\n\n{narrative}"
@@ -281,4 +333,5 @@ async def run_task(
         )
     )
     await emit("done", step=step, result_ref=result_id, extra_flags=flags)
+    await finish("DONE", step=step, n_sources=len(sources))
     return "done"
