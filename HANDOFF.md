@@ -77,7 +77,7 @@ Start a new chat with: **"Read `HANDOFF.md` and let's pick up from Next Steps."*
    - Turn the overlay back on and re-run `pi-verify.sh`.
    - Leave TCP 80 closed (PC-8) until the failure reasons show that `http://` pages matter.
 4. **Phase 3 — `atlas-voice` on Pi:**
-   - Build an `aarch64` lock for `onnxruntime` / voice packages in the Lima ARM64 VM and reconcile `requirements-voice.lock` in `deploy/provisioning/deploy.sh` (`mac_only_locks`) and `backend/tests/test_core_deps.py`.
+   - Done on `feat/voice-pi-lock` (2026-12-07): the `aarch64` lock is `backend/requirements-voice.lock` (reproduced and installed in the ARM64 VM, [vm.md](docs/runbooks/vm.md#results-so-far)); the Mac lock is now `requirements-voice-mac.lock`, still in `mac_only_locks`. Every release builds `venv/atlas-voice` from it, even while the service is `no`. The first such deploy carries 80 MB of voice wheels in an uncompressed tarball capped at 128 MB, so merge it after the research window has built the `atlas-search` venv.
    - Measure whether `onnxruntime` requires dropping `MemoryDenyWriteExecute` in the VM (`docs/runbooks/pi-verification.md`).
    - Provision SHA-256-verified ONNX models into `/var/lib/atlas/voice/models` and enable `atlas-voice yes` in `deploy/provisioning/services.conf`.
 5. **Hardware-attached Pi items (when monitor/keyboard & USB drives are connected):**
