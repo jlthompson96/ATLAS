@@ -11,8 +11,9 @@ Security model (PLAN.md sections 4.5, 5.1, threat T7):
 * ``/api/pair`` redeems a one-time code (header ``X-Atlas-Pairing-Code``; it is a GET because the websockets
   HTTP parser only reads GET requests, and a custom header cannot be sent cross-origin without a CORS
   preflight that this server never answers). Failures are rate limited per client address and globally.
-* ``/api/journal`` (Mac) returns recent interaction-journal rows as JSON for the Settings Activity tab.
-* ``/api/tts-voice`` (Mac) lists / switches TTS voices for the Settings dropdown (``?set=jarvis-prime``).
+* ``/api/journal`` returns recent interaction-journal rows as JSON for the Settings Activity tab
+  (under the unit's state dir on the Pi, or ``.atlas-dev/journal`` on the Mac).
+* ``/api/tts-voice`` lists / switches TTS voices for the Settings dropdown (``?set=jarvis-prime``).
   Same device-token cookie; remote (can_approve) only; not part of events.v1.
 
 atlas-ui holds no secrets about the world: it relays to atlas-core over the control socket.
@@ -158,7 +159,12 @@ class UiServer:
         self._layouts_file = self.cfg.state_dir / "layouts.json"
         self._load_layouts()
         self.voice: VoiceDesk | None = None
-        self.journal: InteractionJournal | None = None
+        # Interaction journal for Settings → Activity. Override or set to None in tests / Mac
+        # (Mac keeps ``.atlas-dev/journal`` via the dev runner). Pi: ``StateDirectory``/journal.
+        from atlas.journal import InteractionJournal as _InteractionJournal
+
+        self.journal: InteractionJournal | None = _InteractionJournal(self.cfg.state_dir / "journal")
+        self.journal.purge_expired()
         if self.cfg.voice_socket is not None:
             self.voice = VoiceDesk(
                 VoiceClient(self.cfg.voice_socket),
@@ -247,7 +253,7 @@ class UiServer:
         return self._static(path)
 
     def _journal(self, request: Request, device: Device) -> Response:
-        """Mac-only JSON feed of the interaction journal (paired remote device; not in events.v1)."""
+        """JSON feed of the interaction journal (paired remote device; not in events.v1)."""
         from atlas.journal.store import JOURNALED
 
         if not device.can_approve:
@@ -496,6 +502,14 @@ class UiServer:
             self._fanout(type_, payload)
         if self.voice is not None:
             self.voice.on_core_event(type_, payload)
+        if self.journal is not None:
+            from atlas.journal.store import JOURNALED
+
+            if type_ in JOURNALED:
+                try:
+                    self.journal.append(type_, payload)
+                except OSError as exc:
+                    log.warning("journal append failed: %s", type(exc).__name__)
 
     async def _voice_probe_loop(self) -> None:
         """Ping voice.sock on a short interval so the HUD badge tracks the real service."""

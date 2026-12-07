@@ -24,10 +24,36 @@ def test_journal_api_requires_pair_and_remote() -> None:
             denied = await s.http("/api/journal", {"Cookie": kiosk})
             assert denied.status == 403
 
-            # No journal attached → 404 even for remote.
+            # Default UiServer journal is empty but available for a remote device.
             remote = await s.pair("remote")
+            empty = await s.http("/api/journal", {"Cookie": remote})
+            assert empty.status == 200, empty.body
+            assert json.loads(empty.body)["entries"] == []
+
+            # Explicitly disabled → 404.
+            s.server.journal = None
             missing = await s.http("/api/journal", {"Cookie": remote})
             assert missing.status == 404
+
+    run(go())
+
+
+def test_journal_records_core_events_via_apply() -> None:
+    """Pi path: events from atlas-core go through ``_apply``, which must fill Activity."""
+
+    async def go() -> None:
+        async with Stack() as s:
+            cookie = await s.pair("remote")
+            s.server._apply(
+                "transcript.final",
+                {"role": "user", "text": "hello from core", "turn_id": "t-core"},
+            )
+            reply = await s.http("/api/journal", {"Cookie": cookie})
+            assert reply.status == 200, reply.body
+            entries = json.loads(reply.body)["entries"]
+            assert len(entries) == 1
+            assert entries[0]["type"] == "transcript.final"
+            assert entries[0]["payload"]["text"] == "hello from core"
 
     run(go())
 

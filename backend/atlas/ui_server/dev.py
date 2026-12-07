@@ -649,8 +649,9 @@ async def run(args: argparse.Namespace) -> int:
     hub, audit = EventHub(), JsonlAuditSink("atlas-core", audit_dir, clock_ms=now_ms)
     from atlas.journal import InteractionJournal
 
+    # Activity journal lives under atlas-ui (``server.journal``); appends happen in UiServer._apply
+    # so Mac and Pi share one path. Keep the Mac file at ``.atlas-dev/journal`` for the CLI.
     journal = InteractionJournal(directory / "journal")
-    hub.subscribe(journal.subscriber())
     discord_notify_note = ""
     if args.discord_notify:
         from atlas.integrations.discord.keychain import POSTER_ITEM

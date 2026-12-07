@@ -131,7 +131,7 @@
         <dd>{store.server ? `${store.server.version} · schema ${store.server.schema_revision}` : '—'}</dd>
       </dl>
     {:else}
-      <p class="lead">Parsed interaction journal — chat, research, approvals, and alerts from this Mac.</p>
+      <p class="lead">Parsed interaction journal — chat, research, approvals, and alerts from this ATLAS.</p>
       <ActivityJournal />
     {/if}
 
