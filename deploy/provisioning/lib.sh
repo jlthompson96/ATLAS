@@ -86,6 +86,14 @@ write_file() {
   rm -f "$tmp"
 }
 
+# remove_file DST: delete a file this script manages once it no longer applies (dry run: say so).
+remove_file() {
+  local dst="$1"
+  [ -e "$dst" ] || return 0
+  log "remove  $dst"
+  run rm -f "$dst"
+}
+
 # has_ipv6_placeholder FILE: true if any non-comment text still holds the RFC 3849 documentation prefix 2001:db8::/32
 # (FILE may be - for stdin). Left in place, the IPv6 LAN exclusion (review F6) is silently a no-op (known issue D3).
 has_ipv6_placeholder() {

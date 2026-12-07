@@ -323,3 +323,61 @@ def test_deploy_builds_the_hud_in_a_clean_environment() -> None:
     assert 'built="$(date -u +%Y-%m-%dT%H:%M:%SZ)"' in deploy
     assert re.findall(r"VITE_[A-Z_]+=", deploy) == ["VITE_ATLAS_RELEASE=", "VITE_ATLAS_COMMIT=", "VITE_ATLAS_BUILT="]
     assert deploy.index('version="$(remote "${release_cmd[@]}" allocate-version)"') < deploy.index(build)
+
+
+# --- voice is wired to atlas-ui only while atlas-voice is enabled -----------------------------------------------------
+
+UI_VOICE_DROPIN = "/etc/systemd/system/atlas-ui.service.d/voice.conf"
+
+
+def _provision_dry_run(tmp_path: Path, voice: str) -> str:
+    """provision-pi.sh --dry-run from a copy of deploy/ whose services.conf marks atlas-voice `voice`."""
+    import shutil
+
+    deploy = tmp_path / "deploy"
+    shutil.copytree(REPO / "deploy", deploy, ignore=shutil.ignore_patterns("*.local"))
+    conf = deploy / "provisioning" / "services.conf"
+    lines = conf.read_text(encoding="utf-8").splitlines()
+    conf.write_text("\n".join(re.sub(r"^atlas-voice\s+\S+", f"atlas-voice {voice}", ln) for ln in lines) + "\n")
+    result = subprocess.run(  # noqa: S603  (our own script, dry run)
+        ["/bin/bash", str(deploy / "provisioning" / "provision-pi.sh"), "--dry-run"],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stderr
+
+
+def test_ui_unit_does_not_pull_in_voice() -> None:
+    """2026-12-07: atlas-ui wanted atlas-voice.socket, so a Pi without voice models looped, then had a failed unit."""
+    unit = (SYSTEMD / "atlas-ui.service").read_text()
+    directives = [ln for ln in unit.splitlines() if not ln.startswith("#")]
+    assert not [ln for ln in directives if "voice" in ln]
+
+
+def test_provision_wires_voice_to_atlas_ui_only_while_it_is_enabled(tmp_path: Path) -> None:
+    on = _provision_dry_run(tmp_path / "on", "yes")
+    assert f"write   {UI_VOICE_DROPIN}" in on
+    assert "atlas-voice.service atlas-voice.socket" in on  # enabled with its socket
+    assert "systemctl stop atlas-voice" not in on
+    off = _provision_dry_run(tmp_path / "off", "no")
+    assert UI_VOICE_DROPIN not in off  # nothing to remove on a fresh machine, and nothing written
+    assert "[dry-run] systemctl stop atlas-voice.socket atlas-voice.service" in off
+    script = text("provision-pi.sh")
+    body = script.split(f"UI_VOICE_DROPIN={UI_VOICE_DROPIN}", 1)[1].split("\nfi\n", 1)[0]
+    for line in ("[Unit]", "Wants=atlas-voice.socket", "After=atlas-voice.socket", "[Service]",
+                 "Environment=ATLAS_UI_VOICE_SOCKET=/run/atlas/voice.sock"):  # fmt: skip
+        assert f'"{line}"' in body, line
+    assert 'remove_file "$UI_VOICE_DROPIN"' in body and "reset-failed atlas-voice.service atlas-voice.socket" in body
+
+
+def test_remove_file_deletes_only_what_exists(tmp_path: Path) -> None:
+    present = tmp_path / "voice.conf"
+    present.write_text("x")
+    dry = bash('DRY_RUN=1; remove_file "$1"; remove_file "$2"', str(present), str(tmp_path / "absent"))
+    assert dry.returncode == 0 and present.exists()
+    assert dry.stderr.count("remove  ") == 1 and "[dry-run] rm -f" in dry.stderr
+    real = bash('DRY_RUN=0; remove_file "$1"', str(present))
+    assert real.returncode == 0 and not present.exists()
