@@ -67,10 +67,10 @@ mkdir -p "$stage"
 
 log "== building release $version"
 locks=() # the per-service runtime locks
-# Locks resolved for the Mac never ship: the dev lock, and the Mac voice lock (Python 3.13 on macOS; the Pi's aarch64
-# voice lock comes with the atlas-voice deploy). atlas-release validates the lock of every service in services.conf,
-# enabled or not, and refuses pip-compile's "# via" lines, so shipping the Mac voice lock would abort every release.
-mac_only_locks=" backend/requirements-dev.lock backend/requirements-voice.lock "
+# Locks resolved for the Mac never ship: the dev lock, and the Mac voice lock (Python 3.13 on macOS). The Pi's aarch64
+# voice lock is requirements-voice.lock and ships like the others. atlas-release refuses pip-compile's "# via" lines,
+# and this script would fetch wheels for any lock it ships, so the Mac locks stay out.
+mac_only_locks=" backend/requirements-dev.lock backend/requirements-voice-mac.lock "
 while IFS= read -r lock; do
   case "$mac_only_locks" in *" $lock "*) continue ;; esac
   locks+=("$lock")

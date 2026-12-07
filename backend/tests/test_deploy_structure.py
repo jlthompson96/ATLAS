@@ -165,7 +165,7 @@ def test_user_group_and_state_directory(name: str) -> None:
 
 # Who may deviate from which baseline directive (services.md section 5 comments + the documented needs of each service).
 ALLOWED_RELAXATIONS: dict[str, set[str]] = {
-    "atlas-voice": {"PrivateDevices"},  # MemoryDenyWriteExecute stays yes until measured (TODO(VM) in the unit)
+    "atlas-voice": {"PrivateDevices"},  # MemoryDenyWriteExecute=yes measured to work (ARM64 VM, 2026-12-07)
     "atlas-kiosk": {"PrivateDevices"},
 }
 
