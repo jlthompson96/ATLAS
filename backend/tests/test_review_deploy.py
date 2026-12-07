@@ -311,12 +311,19 @@ def test_f7_syntax_points_are_listed_for_the_vm() -> None:
 # --- MemoryDenyWriteExecute ---------------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("name", ["atlas-voice", "atlas-search"])
+def test_measured_services_keep_wx_denied_and_say_where_it_was_measured(name: str) -> None:
+    comments = unit(name).comments
+    assert not any("TODO(VM): measure" in c and "MemoryDenyWriteExecute" in c for c in comments)
+    assert any("MemoryDenyWriteExecute=yes kept (measured in ARM64 VM" in c for c in comments)
+
+
 @pytest.mark.parametrize("name", PI_SERVICES)
 def test_memory_deny_write_execute_is_yes_everywhere(name: str) -> None:
     assert unit(name).one("MemoryDenyWriteExecute") == "yes"
 
 
-@pytest.mark.parametrize("name", ["atlas-voice", "atlas-fallback", "atlas-kiosk"])
+@pytest.mark.parametrize("name", ["atlas-fallback", "atlas-kiosk"])
 def test_services_expected_to_need_wx_carry_a_vm_todo_and_are_in_the_checklist(name: str) -> None:
     assert any(
         c.startswith("#") and "TODO(VM): measure" in c and "MemoryDenyWriteExecute" in c for c in unit(name).comments

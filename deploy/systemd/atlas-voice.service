@@ -1,13 +1,15 @@
 # atlas-voice.service: Moonshine STT and Piper/Kokoro TTS for tap-to-talk from the HUD (ADR 0003; no wake word).
 # Source of truth: contracts/services.md (user, credentials, sockets, ports, sandbox baseline). Status: Phase 3.
-# TEMPLATE (2026-12-03): atlas.voice exists and runs on the Mac (`serve`, dev --voice), but this ExecStart has no
-# `serve`/`--models`/socket arguments and there is no aarch64 voice lock yet. provision-pi.sh installs but does not enable it.
+# The release builds venv/atlas-voice from backend/requirements-voice.lock (Linux aarch64). provision-pi.sh installs this
+# unit but enables it only while atlas-voice is "yes" in services.conf; models go in /var/lib/atlas/voice/models.
 #
 # Relaxations of the services.md section 5 baseline (each is also marked RELAXED where it applies):
 #   PrivateDevices=no: audio devices (PipeWire/ALSA).
 #   MemoryMax=1300M: sum of the PLAN 3.1 budgets for wake word + VAD (150 MB), STT (800 MB), TTS (300 MB); kept as the
-#     ceiling although tap-to-talk has no wake word or VAD (ADR 0003). Re-measure once the Pi runs it.
-#   TODO(VM): measure whether MemoryDenyWriteExecute=yes works here (JIT or W+X mappings); relax only if measured necessary.
+#     ceiling although tap-to-talk has no wake word or VAD (ADR 0003). ARM64 VM 2026-12-07: selftest peak 620 MB with
+#     Kokoro or Piper plus Moonshine. Re-measure once the Pi runs it.
+#   MemoryDenyWriteExecute=yes kept (measured in ARM64 VM 2026-12-07 under this unit's [Service] settings: the selftest,
+#     Kokoro jarvis-deep or Piper lessac then Moonshine, passes with yes as with no; docs/runbooks/vm.md).
 #   RestrictRealtime=no: real-time audio scheduling.
 
 [Unit]
@@ -65,6 +67,8 @@ ProtectClock=yes
 ProtectHostname=yes
 ProtectKernelLogs=yes
 ProtectProc=invisible
+# Hides /proc/cpuinfo: onnxruntime then logs "cpuinfo_initialize failed" and may pick slower kernels. In the VM Kokoro
+# was about 25% faster with ProcSubset=all (one run, Mac hardware). Decide from the Pi B1/B3 numbers, not from this.
 ProcSubset=pid
 # RELAXED RestrictRealtime: see the header comment.
 RestrictRealtime=no
