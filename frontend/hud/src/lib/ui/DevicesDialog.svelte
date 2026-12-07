@@ -163,7 +163,20 @@
         <p class="ok" role="status"><span aria-hidden="true">✓</span> Paired {deviceLabel(store.paired)} ({store.paired.role}).</p>
         <div class="actions"><button class="btn primary" type="button" onclick={finishPaired}>Done</button></div>
       {:else if code && !expired}
-        <p class="head"><span class="chip" data-tone="muted">◔ {formatCountdown(remaining)}</span> <span class="chip" data-tone="muted">{code.role}</span></p>
+        <p class="head">
+          <span class="chip" data-tone="muted" title="Time left before this one-time pairing code expires.">
+            ◔ {formatCountdown(remaining)}
+          </span>
+          <span
+            class="chip"
+            data-tone="muted"
+            title={code.role === 'kiosk'
+              ? 'Kiosk: view-only wall display — cannot approve, unlock, or manage devices.'
+              : 'Remote: phone, tablet, or laptop with full controls (PIN for approvals).'}
+          >
+            {code.role}
+          </span>
+        </p>
         <p class="code mono" aria-label="Pairing code">{code.pairing_code}</p>
         <ol class="steps">
           <li>On the new device, open <span class="mono">{address}/</span> (trust the ATLAS certificate first if it asks).</li>

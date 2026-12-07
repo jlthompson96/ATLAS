@@ -49,7 +49,14 @@
 
     <section class="center" aria-label="ATLAS core">
       <Orb />
-      {#if store.privacy.on}<p class="privacy-tag mono"><span aria-hidden="true">◐</span> PRIVACY</p>{/if}
+      {#if store.privacy.on}
+        <p
+          class="privacy-tag mono"
+          title="Privacy mode is on: sensitive panels and transcripts are hidden on this device."
+        >
+          <span aria-hidden="true">◐</span> PRIVACY
+        </p>
+      {/if}
       <Alerts />
     </section>
 

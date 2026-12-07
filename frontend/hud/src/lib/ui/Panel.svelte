@@ -16,6 +16,8 @@
     /** Short status text beside the title (always text, never colour alone). */
     status?: string;
     statusTone?: 'ok' | 'warn' | 'danger' | 'muted';
+    /** Hover text for the status chip. */
+    statusTitle?: string;
     /** Epoch ms since which the source has been failing; shows a STALE label. */
     staleSince?: number | undefined;
     /** Collapsible (compact layout). */
@@ -31,6 +33,7 @@
     exposed = false,
     status = '',
     statusTone = 'muted',
+    statusTitle = '',
     staleSince,
     collapsible = false,
     collapsed = $bindable(false),
@@ -58,7 +61,7 @@
     {#if staleSince}
       <span class="chip" data-tone="warn" title="The source is failing; showing the last good data">◇ STALE {formatAge(staleSince, store.toServer(ticker.now))}</span>
     {/if}
-    {#if status}<span class="chip" data-tone={statusTone}>{status}</span>{/if}
+    {#if status}<span class="chip" data-tone={statusTone} title={statusTitle || undefined}>{status}</span>{/if}
   </header>
   <div class="body" id={bodyId} hidden={collapsed}>
     {@render children()}

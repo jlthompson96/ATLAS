@@ -22,11 +22,29 @@
 </script>
 
 {#if status === 'expiring'}
-  <span class="chip" data-tone="warn"><span aria-hidden="true">▲</span> GOOGLE SIGN-IN EXPIRING{left !== null && left > 0 ? ` · ${formatCountdown(left)}` : ''}</span>
+  <span
+    class="chip"
+    data-tone="warn"
+    title="The Google grant for Gmail and Calendar expires soon. Reconnect on a remote device so email and calendar keep updating."
+  >
+    <span aria-hidden="true">▲</span> GOOGLE SIGN-IN EXPIRING{left !== null && left > 0 ? ` · ${formatCountdown(left)}` : ''}
+  </span>
 {:else if status === 'expired'}
-  <span class="chip" data-tone="danger"><span aria-hidden="true">✗</span> GOOGLE SIGN-IN EXPIRED</span>
+  <span
+    class="chip"
+    data-tone="danger"
+    title="Google access has expired. Email and Calendar panels will not refresh until you reconnect."
+  >
+    <span aria-hidden="true">✗</span> GOOGLE SIGN-IN EXPIRED
+  </span>
 {:else if status === 'missing'}
-  <span class="chip" data-tone="danger"><span aria-hidden="true">✗</span> NOT SIGNED IN</span>
+  <span
+    class="chip"
+    data-tone="danger"
+    title="No Google account is linked. Connect Gmail and Calendar (read-only) from a remote device to fill those panels."
+  >
+    <span aria-hidden="true">✗</span> NOT SIGNED IN
+  </span>
 {/if}
 {#if canReconnect}
   <button class="btn small" type="button" disabled={starting} onclick={reconnect}>{starting ? 'Starting…' : 'Reconnect'}</button>

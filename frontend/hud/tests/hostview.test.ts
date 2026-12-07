@@ -11,13 +11,15 @@ const host = (link: string): HostStatus =>
 
 describe('host badges never claim more than the HUD was told', () => {
   it('says UNKNOWN, not DOWN, before any host status arrives (2026-11-25)', () => {
-    expect(linkBadge(null)).toEqual({ glyph: '?', text: 'LINK: UNKNOWN', tone: 'muted' });
+    expect(linkBadge(null)).toMatchObject({ glyph: '?', text: 'LINK: UNKNOWN', tone: 'muted' });
+    expect(linkBadge(null).tip.length).toBeGreaterThan(10);
     expect(powerBadge(null).text).toBe('HOST: UNKNOWN');
+    expect(powerBadge(null).tip.length).toBeGreaterThan(10);
   });
 
   it('shows the tunnel as reported', () => {
     expect(linkBadge(host('up')).text).toBe('LINK: WG ✓');
-    expect(linkBadge(host('down'))).toEqual({ glyph: '✗', text: 'LINK: DOWN ✗', tone: 'danger' });
+    expect(linkBadge(host('down'))).toMatchObject({ glyph: '✗', text: 'LINK: DOWN ✗', tone: 'danger' });
     expect(linkBadge(host('sideways')).text).toBe('LINK: DOWN ✗'); // an unknown value is not "up"
   });
 });

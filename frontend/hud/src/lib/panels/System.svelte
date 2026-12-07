@@ -21,7 +21,15 @@
   });
 </script>
 
-<Panel id="system" title="System" {collapsible} collapsed={collapsible} status={host?.pi.throttled ? '▲ THROTTLED' : ''} statusTone="warn">
+<Panel
+  id="system"
+  title="System"
+  {collapsible}
+  collapsed={collapsible}
+  status={host?.pi.throttled ? '▲ THROTTLED' : ''}
+  statusTone="warn"
+  statusTitle={host?.pi.throttled ? 'The Pi is thermally or power throttling; expect slower responses until it cools.' : ''}
+>
   {#if host}
     <h3 class="sub">{labels.heading}</h3>
     <dl class="kv">
@@ -64,7 +72,7 @@
       <p class="empty">{asleep ? '— asleep —' : '— no GPU data —'}</p>
     {/if}
 
-    <p class="voice"><span class="chip" data-tone={voice.tone}><span aria-hidden="true">{voice.glyph}</span> {voice.text}</span></p>
+    <p class="voice"><span class="chip" data-tone={voice.tone} title={voice.tip}><span aria-hidden="true">{voice.glyph}</span> {voice.text}</span></p>
   {:else}
     <p class="empty">Waiting for host status.</p>
   {/if}

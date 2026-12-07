@@ -26,7 +26,17 @@
           {@const level = known(item.level, LEVELS, 'info')}
           <li class="row">
             <span class="grow untrusted"><span aria-hidden="true">{glyph[level]}</span> {safeText(item.title, 120)}</span>
-            <span class="chip" data-tone={level === 'info' ? 'muted' : level === 'warn' ? 'warn' : 'danger'}>{safeText(item.kind, 20).replace('_', ' ')}</span>
+            <span
+              class="chip"
+              data-tone={level === 'info' ? 'muted' : level === 'warn' ? 'warn' : 'danger'}
+              title={level === 'info'
+                ? 'Overnight digest item (informational).'
+                : level === 'warn'
+                  ? 'Overnight digest warning — worth a look.'
+                  : 'Overnight digest alert — something failed or needs attention.'}
+            >
+              {safeText(item.kind, 20).replace('_', ' ')}
+            </span>
           </li>
         {/each}
       </ul>

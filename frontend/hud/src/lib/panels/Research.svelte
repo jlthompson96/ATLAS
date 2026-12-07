@@ -11,10 +11,24 @@
   const STATUS = ['queued', 'running', 'blocked', 'done', 'failed', 'killed'] as const;
   const GLYPH = { queued: '◌', running: '◔', blocked: '■', done: '✓', failed: '✗', killed: '⊘' } as const;
   const TONE = { queued: 'muted', running: 'ok', blocked: 'warn', done: 'ok', failed: 'danger', killed: 'muted' } as const;
+  const STATUS_TIP = {
+    queued: 'Waiting to start. Interactive tasks run soon; overnight ones wait for the research window.',
+    running: 'Searching, fetching pages, or summarizing right now.',
+    blocked: 'Paused (budget, window end, or waiting on something). Kill stops it; otherwise it may resume.',
+    done: 'Finished. Open the trail or read the cited answer in chat.',
+    failed: 'Stopped with an error. Check the research trail for the failing step.',
+    killed: 'Stopped by Kill or the kill switch. No further network work for this task.'
+  } as const;
   const FLAGS: Record<string, string> = {
     low_source_coverage: 'LOW SOURCE COVERAGE',
     paused_window_end: 'PAUSED AT WINDOW END',
     citation_failures: 'CITATION FAILURES'
+  };
+  const FLAG_TIP: Record<string, string> = {
+    low_source_coverage: 'Few usable sources were found; treat the write-up as thin.',
+    paused_window_end: 'Stopped because the overnight research window ended.',
+    citation_failures: 'Some claims could not be checked against fetched text.',
+    unattended: 'Ran without you watching (scheduled overnight). It cannot send email or Discord.'
   };
 
   const tasks = $derived(store.tasks);
@@ -26,7 +40,16 @@
   const canTrail = $derived(store.canSeeTrail && !store.privacy.on);
 </script>
 
-<Panel id="research" title="Research" sensitivity="personal" exposed={tasks.some((t) => !t.redacted)} status={tasks.length ? `${tasks.filter((t) => active(t.status)).length} active` : ''} {collapsible} collapsed={collapsible}>
+<Panel
+  id="research"
+  title="Research"
+  sensitivity="personal"
+  exposed={tasks.some((t) => !t.redacted)}
+  status={tasks.length ? `${tasks.filter((t) => active(t.status)).length} active` : ''}
+  statusTitle={tasks.length ? 'Number of research tasks that are queued, running, or blocked right now.' : ''}
+  {collapsible}
+  collapsed={collapsible}
+>
   {#if tasks.length === 0}
     <p class="empty">No research tasks.</p>
   {:else}
@@ -41,7 +64,7 @@
             {:else}
               <span class="grow untrusted">{title}</span>
             {/if}
-            <span class="chip" data-tone={TONE[st]}><span aria-hidden="true">{GLYPH[st]}</span> {st}</span>
+            <span class="chip" data-tone={TONE[st]} title={STATUS_TIP[st]}><span aria-hidden="true">{GLYPH[st]}</span> {st}</span>
           </div>
           <div class="sub row">
             <span>step {t.step}</span>
@@ -49,8 +72,12 @@
           </div>
           <progress max="100" value={pct(t.used.time_s, t.budget.time_s)} aria-label={`Time budget used, ${title}`}></progress>
           <div class="meta">
-            {#if t.unattended}<span class="flag"><span aria-hidden="true">◐</span> unattended</span>{/if}
-            {#each t.flags ?? [] as f (f)}<span class="flag"><span aria-hidden="true">▲</span> {FLAGS[f] ?? 'FLAGGED'}</span>{/each}
+            {#if t.unattended}<span class="flag" title={FLAG_TIP.unattended}><span aria-hidden="true">◐</span> unattended</span>{/if}
+            {#each t.flags ?? [] as f (f)}
+              <span class="flag" title={FLAG_TIP[f] ?? 'This task was flagged during research.'}>
+                <span aria-hidden="true">▲</span> {FLAGS[f] ?? 'FLAGGED'}
+              </span>
+            {/each}
             {#if t.result_ref}<span class="flag mono" title="Result id">{safeText(t.result_ref, 32)}</span>{/if}
             {#if active(st)}
               <button class="btn small danger" type="button" onclick={() => store.killTask(t.task_id)} aria-label={`Kill task: ${title}`}>Kill</button>

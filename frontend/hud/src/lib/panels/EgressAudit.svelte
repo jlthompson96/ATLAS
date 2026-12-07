@@ -16,13 +16,27 @@
     {@const d = p.data}
     <ul class="list">
       <li>
-        <span class="chip" data-tone={proxy === 'up' ? 'ok' : 'danger'}>
+        <span
+          class="chip"
+          data-tone={proxy === 'up' ? 'ok' : 'danger'}
+          title={proxy === 'up'
+            ? 'atlas-egress is up: outbound HTTPS from ATLAS services goes through this allowlisted proxy.'
+            : 'atlas-egress looks down or has not heartbeated recently. External fetches (weather, search, Google) may fail.'}
+        >
           <span aria-hidden="true">{proxy === 'up' ? '●' : '✗'}</span>
           EGRESS PROXY {proxy === 'up' ? 'UP' : 'DOWN'}
         </span>
       </li>
       <li>
-        <span class="chip" data-tone={chain === 'ok' ? 'ok' : chain === 'broken' ? 'danger' : 'warn'}>
+        <span
+          class="chip"
+          data-tone={chain === 'ok' ? 'ok' : chain === 'broken' ? 'danger' : 'warn'}
+          title={chain === 'ok'
+            ? 'The append-only audit log hash chain verified on the Pi. Tampering would break this check.'
+            : chain === 'broken'
+              ? 'Audit chain verification failed. Records may have been altered — treat the log as untrusted until investigated.'
+              : 'Audit chain has not been verified yet (or the last check could not run).'}
+        >
           <span aria-hidden="true">{chain === 'ok' ? '✓' : chain === 'broken' ? '✗' : '?'}</span>
           {#if chain === 'ok'}CHAIN ✓ VERIFIED{:else if chain === 'broken'}CHAIN ✗ BROKEN{:else}CHAIN UNVERIFIED{/if}
         </span>

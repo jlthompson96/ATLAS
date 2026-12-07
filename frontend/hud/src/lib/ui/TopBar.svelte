@@ -44,18 +44,46 @@
 
   <div class="chips">
     {#if !online}
-      <span class="chip" data-tone="danger" role="status"><span aria-hidden="true">✗</span> {store.connection === 'closed' ? 'DISCONNECTED' : 'RECONNECTING…'}</span>
+      <span
+        class="chip"
+        data-tone="danger"
+        role="status"
+        title={store.connection === 'closed'
+          ? 'This browser lost its live link to atlas-ui. Chat and status will not update until it reconnects.'
+          : 'Reconnecting to atlas-ui after a drop. Wait a moment; status should return when the socket opens.'}
+      >
+        <span aria-hidden="true">✗</span>
+        {store.connection === 'closed' ? 'DISCONNECTED' : 'RECONNECTING…'}
+      </span>
     {/if}
-    <span class="chip" data-tone={power.tone}><span aria-hidden="true">{power.glyph}</span> {power.text}</span>
-    <span class="chip" data-tone={link.tone}>{link.text}</span>
+    <span class="chip" data-tone={power.tone} title={power.tip}><span aria-hidden="true">{power.glyph}</span> {power.text}</span>
+    <span class="chip" data-tone={link.tone} title={link.tip}>{link.text}</span>
     {#if service && service.tone !== 'ok'}
-      <span class="chip" data-tone={service.tone}><span aria-hidden="true">{service.glyph}</span> {service.text}</span>
+      <span class="chip" data-tone={service.tone} title={service.tip}><span aria-hidden="true">{service.glyph}</span> {service.text}</span>
     {/if}
-    <button class="btn small privacy" type="button" aria-pressed={store.privacy.on} disabled={toggling || !online} onclick={togglePrivacy}>
+    <button
+      class="btn small privacy"
+      type="button"
+      aria-pressed={store.privacy.on}
+      disabled={toggling || !online}
+      onclick={togglePrivacy}
+      title={store.privacy.on
+        ? 'Privacy mode is on: sensitive panels and transcripts are hidden on this device. Tap again (PIN on a remote) to leave.'
+        : 'Turn on privacy mode to hide sensitive panels and chat text on this screen (for example when someone else can see it).'}
+    >
       <span aria-hidden="true">{store.privacy.on ? '◐' : '○'}</span>
       Privacy {store.privacy.on ? 'on' : 'off'}
     </button>
-    <button class="btn small" type="button" aria-haspopup="dialog" onclick={() => (settingsOpen = true)} aria-label="Settings"><span aria-hidden="true">⚙</span> Settings</button>
+    <button
+      class="btn small"
+      type="button"
+      aria-haspopup="dialog"
+      onclick={() => (settingsOpen = true)}
+      aria-label="Settings"
+      title="Display, spoken voice, speak typed replies, and Activity journal"
+    >
+      <span aria-hidden="true">⚙</span> Settings
+    </button>
   </div>
 </header>
 

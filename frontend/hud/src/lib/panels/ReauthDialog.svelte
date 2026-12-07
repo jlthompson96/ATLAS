@@ -82,7 +82,17 @@
         <button class="btn primary" type="button" onclick={() => void store.startReauth()}>Start again</button>
       </div>
     {:else}
-      <p class="head"><span class="chip" data-tone={expired ? 'danger' : 'muted'}>{expired ? '✗ EXPIRED' : `◔ ${formatCountdown(remaining)}`}</span></p>
+      <p class="head">
+        <span
+          class="chip"
+          data-tone={expired ? 'danger' : 'muted'}
+          title={expired
+            ? 'This Google reconnect flow expired. Start again from the chip on Email or Calendar.'
+            : 'Time left to finish Google sign-in for this reconnect flow.'}
+        >
+          {expired ? '✗ EXPIRED' : `◔ ${formatCountdown(remaining)}`}
+        </span>
+      </p>
       <ol class="steps">
         <li>
           {#if consentUrl}

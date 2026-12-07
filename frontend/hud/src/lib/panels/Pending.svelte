@@ -32,15 +32,36 @@
           {@const left = a.expires_at - store.toServer(ticker.now)}
           <li class="item">
             <div class="row">
-              <span class="chip" data-tone="muted">{KIND[a.kind] ?? 'ACTION'}</span>
-              <span class="sub mono">{left > 0 ? `◔ ${formatCountdown(left)}` : '✗ expired'}</span>
+              <span
+                class="chip"
+                data-tone="muted"
+                title="Kind of write ATLAS wants to perform. Nothing is sent until you Approve with your PIN."
+              >
+                {KIND[a.kind] ?? 'ACTION'}
+              </span>
+              <span
+                class="sub mono"
+                title={left > 0
+                  ? 'Time left to approve before this request expires.'
+                  : 'This request expired; open a new one if you still want it.'}
+              >
+                {left > 0 ? `◔ ${formatCountdown(left)}` : '✗ expired'}
+              </span>
             </div>
             <div class="untrusted summary">{safeText(a.summary, 200)}</div>
             <div class="meta">
-              {#if a.provenance.tainted}<span class="flag bad"><span aria-hidden="true">▲</span> untrusted source</span>{/if}
-              {#if a.warnings?.length}<span class="flag"><span aria-hidden="true">▲</span> {a.warnings.length} warning{a.warnings.length === 1 ? '' : 's'}</span>{/if}
+              {#if a.provenance.tainted}
+                <span class="flag bad" title="This proposal was influenced by untrusted content (email, web, etc.). Read carefully before approving.">
+                  <span aria-hidden="true">▲</span> untrusted source
+                </span>
+              {/if}
+              {#if a.warnings?.length}
+                <span class="flag" title="Policy warnings about this action (for example a new recipient). Open Review to read them.">
+                  <span aria-hidden="true">▲</span> {a.warnings.length} warning{a.warnings.length === 1 ? '' : 's'}
+                </span>
+              {/if}
               {#if store.approved[a.action_id]}
-                <span class="chip" data-tone="ok">✓ approved, running</span>
+                <span class="chip" data-tone="ok" title="You approved this; the executor is sending or posting it now.">✓ approved, running</span>
               {:else}
                 <button class="btn small" type="button" onclick={() => (openId = a.action_id)} aria-label={`Review: ${safeText(a.summary, 80)}`}>Review</button>
               {/if}

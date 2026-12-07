@@ -63,9 +63,25 @@
 {:else}
   <Modal id="import" title="Import positions" onclose={discard} wide>
     <div class="head">
-      <span class="chip" data-tone="muted">{preview.accounts} account{preview.accounts === 1 ? '' : 's'} · {preview.positions} positions</span>
-      {#if preview.export_date}<span class="chip" data-tone="muted">EXPORT {preview.export_date}</span>{/if}
-      <span class="chip" data-tone={expired ? 'danger' : 'muted'}>{expired ? '✗ EXPIRED' : `◔ ${formatCountdown(remaining)}`}</span>
+      <span
+        class="chip"
+        data-tone="muted"
+        title="What this Fidelity export contains. Nothing is saved until you Confirm with your PIN."
+      >
+        {preview.accounts} account{preview.accounts === 1 ? '' : 's'} · {preview.positions} positions
+      </span>
+      {#if preview.export_date}
+        <span class="chip" data-tone="muted" title="Export date from the CSV header.">EXPORT {preview.export_date}</span>
+      {/if}
+      <span
+        class="chip"
+        data-tone={expired ? 'danger' : 'muted'}
+        title={expired
+          ? 'This preview expired. Drop the CSV again to import.'
+          : 'Time left to confirm or discard this import preview.'}
+      >
+        {expired ? '✗ EXPIRED' : `◔ ${formatCountdown(remaining)}`}
+      </span>
     </div>
 
     {#if preview.changes.length}
