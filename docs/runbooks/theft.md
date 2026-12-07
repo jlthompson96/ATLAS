@@ -88,6 +88,7 @@ The stolen copy also holds data, and that stays exposed. Note it in the incident
 - **Portfolio (Phase 4):** ciphertext only. The key is derived from your passphrase and never stored (D21), so its protection is the passphrase's strength. If the passphrase is weak, assume the holdings are known.
 - **Journal:** up to 30 days of logs. They should hold IDs, sizes and timings only, never content or secrets (PT-6 checks that).
 - **Audit log:** resource IDs and hashes, not content (D7).
+- **Research queries (Phase 5):** up to 30 days of what you asked to be researched, in plain text (`/var/lib/atlas/egress/research-queries.jsonl*`, PT-14). The audit log holds only their hashes. Backups made by `atlas-backup` carry the same files, encrypted, for as long as their snapshots are kept.
 - **No email, Discord or calendar bodies** are stored on the Pi (§2.7), so there are none to lose.
 
 ## Do now, before anything happens

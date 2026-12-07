@@ -997,6 +997,75 @@ def test_uw4_search_hits_on_integration_hosts_are_dropped() -> None:
     assert [h.url for h in hits] == ["https://en.wikipedia.org/wiki/Saturn"]  # type: ignore[attr-defined]
 
 
+@pytest.mark.parametrize(
+    "host",
+    [
+        "html.duckduckgo.com",
+        "duckduckgo.com",
+        "search.yahoo.com",
+        "www.startpage.com",
+        "yandex.com",
+        "yandex.ru",
+        "www.google.de",
+        "www.google.co.uk",
+        "google.com.au",
+        "scholar.google.com",
+        "www.bing.com.",
+        "cn.bing.com",
+        "www.ecosia.org",
+        "www.qwant.com",
+        "www.baidu.com",
+        "www.mojeek.com",
+        "kagi.com",
+        "search.brave.com",
+        "WWW.GOOGLE.FR",
+    ],
+)
+def test_uw4_research_cannot_fetch_any_search_engine(host: str) -> None:
+    """FI-11: only SearXNG queries engines. A hit or a link to another engine is not a way round it."""
+    fetched: list[str] = []
+
+    async def spy_fetch(url: str, host: str, port: int) -> tuple[int, bytes]:
+        fetched.append(url)
+        return 200, b"<p>results page</p>"
+
+    async def hostile_search(query: str) -> list[SearchHit]:
+        return [
+            SearchHit(f"https://{host}/search?q=x", "more results", ""),
+            SearchHit("https://example.org/a", "a", ""),
+        ]
+
+    g = LocalResearchGateway(RecordingAuditSink("atlas-egress"), search=hostile_search, fetch=spy_fetch)
+    token = g.issue("task-fi11")
+    hits = run(g.search(SearchRequest("task-fi11", "saturn", token)))
+    assert [h.url for h in hits] == ["https://example.org/a"]  # type: ignore[attr-defined]
+    url = f"https://{host}/html/?q=saturn"
+    g.allow_url("task-fi11", url)
+    with pytest.raises(GatewayError) as exc:
+        run(g.fetch(FetchRequest("task-fi11", url, token)))
+    assert exc.value.code == "DENYLIST"
+    assert fetched == []
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "en.wikipedia.org",
+        "example.org",
+        "google.example.org",  # a brand label not followed by a public suffix
+        "notgoogle.com",
+        "bingham.example.com",
+        "yahoo.com",  # news and finance, not the search host
+        "brave.com",
+        "www.googleblog.com",
+    ],
+)
+def test_uw4_search_engine_denylist_leaves_other_hosts_alone(host: str) -> None:
+    from atlas.egress.gateway import _is_search_engine_host
+
+    assert not _is_search_engine_host(host)
+
+
 def test_uw4_a_caller_denylist_adds_but_cannot_remove_integration_hosts() -> None:
     g = LocalResearchGateway(RecordingAuditSink("atlas-egress"), denylist=("evil.example",))
     assert g._host_denied("evil.example") and g._host_denied("discord.com")
