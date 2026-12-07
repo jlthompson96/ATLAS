@@ -1,89 +1,106 @@
-# ATLAS — Session Handoff (2026-12-07)
+# ATLAS — Session Handoff (2026-12-07, afternoon)
 
 Start a new chat with: **"Read `HANDOFF.md` and let's pick up from Next Steps."**
 
+## Read this first: the Pi research window is still open
+
+The Pi's read-only root overlay is **off**. Research is live on the Pi, but the window isn't closed. Close it (Next Steps 1) before starting anything else that touches the Pi.
+
 ## Branch & Working Tree
 
-- **Active branch:** `main` at `860686b`, pushed. All four backend checks pass on the Mac (2,550 tests).
-- **Merged 2026-12-07:**
-  - `fix/research-egress` (`b64065a`): egress review fixes for Phase C (see [Research on the Pi](#research-on-the-pi-2026-12-07)).
-  - `feat/research-prerouter` (`340d8f9`, `59a32b8`): writing requests go to `queue_research`, and replies can't claim a write-up that wasn't queued.
-  - `feat/link-recovery` (`1486054`): the HUD leaves "link down" on its own when the model answers again.
-- **Merged 2026-12-04:** `fix/research-writing` (Phases A and B), `deploy/pi-research` (ADR 0005, Phase C build).
-- **Old worktrees** under `.worktrees/` (`research`, `pi-research`, `research-egress`, `research-router`, `link-recovery`) are all merged and can be removed.
+- **`main` is at `ecc1b83`, pushed, and the working tree is clean.** The four backend checks last passed on these changes with 2,593 tests.
+- **Merged and pushed on 2026-12-07:**
+  - `fix/research-egress`, `feat/research-prerouter`, `feat/link-recovery` (`860686b`)
+  - `fix/voice-socket-off` (`c37b106`) and `fix/voice-reset-failed` (`23b863f`): `atlas-ui` no longer pulls in the voice socket; provisioning adds it only when `atlas-voice yes`.
+  - `feat/research-trail` (`7f787ee`): events.v1 1.12.0 and services.md 1.10.0. On a remote device, a research task's trail opens from the Research panel.
+  - `feat/egress-audit-panel` (`946f9a1`): atlas-core publishes the Egress / audit panel. **Mac dev server only.**
+  - Audit-status proposal approved and applied (`725dcf7`, `ecc1b83`): **services.md 1.11.0** adds `status` (atlas-core only) and `heartbeat` (atlas-egress only) to `audit.sock`. Defaults kept until measured on the Pi: hourly `verify_dir` (`--verify-every 3600`), and `heartbeat` carries no payload. **Contract only: no code yet.**
+- **Unmerged branches:**
+
+  | Branch | State | Action |
+  | --- | --- | --- |
+  | `feat/voice-pi-lock` (`862c917`, 4 commits) | Done and tested in the ARM64 VM, passes the suite. See [Voice](#voice-on-the-pi). | Merge **after** the window closes (Next Steps 3). |
+  | `feat/egress-audit-panel` | Already merged | Delete the branch. |
+  | `feat/panels-on-pi` (worktree `.worktrees/panels`) | 70 commits behind `main`. It has about 418 lines `main` lacks: an atlas-panels weather entrypoint, `docs/runbooks/panels-on-pi.md` and pi-verification notes. atlas-panels already runs on the Pi. | Diff it against `main`. Salvage anything missing, then delete the branch and worktree. |
+  | `feat/kiosk` (`de40c9b`, WIP) | Paused until the Pi has a display (2 known test failures). | Leave it. |
+
 - **Note for Windows `git`:** `core.autocrlf = true` is set locally. Do not include real LAN IPs, MAC addresses, WireGuard public keys, local usernames, or secrets in any committed file (`CLAUDE.md` public-repo rule).
 
 ## Live System State (2026-12-07)
 
-### Raspberry Pi (Debian Bookworm `aarch64`, read-only root overlay enabled)
+### Raspberry Pi (Debian Bookworm `aarch64`, **overlay currently OFF**)
 
-- **Enabled & `active` (Stage 1 + Stage 2):**
+- **Release 8 is active,** deployed during today's window. It predates the research-trail merge (`7f787ee`), the Egress / audit panel and the services.md 1.11.0 contract, so none of that is on the Pi yet. The next deploy brings it.
+- **Enabled & `active`:**
   - Stage 1: `atlas-audit`, `atlas-egress`, `atlas-core`, `atlas-ui` (HTTPS/WSS HUD on `:443`)
-  - Stage 2: `atlas-panels`, `atlas-google` (`serve` + `google.sock`), `atlas-discord` (`serve`), `atlas-market` (`market.sock`, `requirements-market.lock`), `atlas-executor` (`executor.sock`)
-  - The Pi still runs the release from 2026-12-04. Nothing merged since then is deployed.
-- **On `main` but not yet on the Pi:** `atlas-research` and `atlas-search` are `yes` in `deploy/provisioning/services.conf`, with the SearXNG venv (ADR 0005), `requirements-search.lock`, `settings.pi.yml`, the engine hosts in the egress allowlist (services.md 1.9.1), and `atlas-egress-research.socket`. They go live in the [Pi research window](#next-steps-priority-order).
-- **Disabled / Pending Future Phases:**
-  - `atlas-voice` (service remains `no` in `services.conf`)
-  - `atlas-fallback` (local `<1B` GGUF model on Pi)
-  - `atlas-kiosk` (Chromium display kiosk on Pi HDMI)
-  - `atlas-backup` (unit/timer installed; awaits two USB drives + console `gen-backup-key.sh` + `/etc/atlas/backup.conf`)
-- **Checked 2026-12-07 (read-only, over SSH):** `wg0` is up and the desktop answers through it; `atlas-core` has run since 2026-12-04 with no errors.
+  - Stage 2: `atlas-panels`, `atlas-google`, `atlas-discord`, `atlas-market`, `atlas-executor`
+  - **New today:** `atlas-search` (SearXNG venv, ADR 0005), `atlas-research`, `atlas-egress-research.socket`. Both services have run since 09:19 with no restarts.
+- **`pi-verify.sh` passed** after provisioning and after the voice-socket fix. No failed units.
+- **Disabled / pending:**
+  - `atlas-voice`: `no` in `services.conf`, and `atlas-ui` no longer starts the voice socket.
+  - `atlas-fallback`, `atlas-kiosk`
+  - `atlas-backup`: the unit and timer are installed; it still needs two USB drives, `gen-backup-key.sh` and `/etc/atlas/backup.conf`.
+- **sudo:** `sudo` asks for the owner's password. Agent sessions run root commands inside the owner's tmux session `clude` (`tmux attach -t clude`), after the owner runs `sudo -v` in it.
 
 ### Windows 11 Desktop (`10.77.0.2` on WireGuard `wg0` ↔ Pi `10.77.0.1`)
 
-- **LM Studio:** serves `google/gemma-4-e4b` on port 1234. "Serve on Local Network" is on, so it listens on every interface; the ATLAS firewall rules (`hostd/scripts/desktop-firewall.ps1`) admit ports 1234 and 8770 only from the Pi's tunnel address. **If the HUD says the link is down, first check that the model is loaded:** on 2026-12-07 the server was up with no model, and every request failed.
-- **Firewall:** a temporary rule for a Mac test was added and should have been removed on 2026-12-07. Confirm with the script's check mode that the three ATLAS rules match and that no `ATLAS-TEMP` rule is left.
-- **`atlas-hostd` (`ATLAS-hostd` scheduled task):** Launched via `hostd/scripts/desktop-hostd.ps1`, listening on `10.77.0.2:8770`.
-- **`atlas-hostd-helper` (`ATLAS-hostd-helper` scheduled task):** Launched via `hostd/scripts/run_task.py` at logon, posting idle/fullscreen status to `127.0.0.1:8771`.
-- **Testing from the Mac:** the desktop's firewall blocks the Mac, so Mac runs use the Mac's own LM Studio (`lms server start`, `lms load google/gemma-4-e4b --context-length 16384`, then `--base-url http://127.0.0.1:1234`).
+- **LM Studio:** serves `google/gemma-4-e4b` on port 1234 and is reachable from the Pi. **If the HUD says the link is down, first check that the model is loaded.**
+- **Firewall: cleanup still open.** The `ATLAS-TEMP: LM Studio from the Mac` rule is probably still there, and the ATLAS block rule may still be off. Until that's fixed, LM Studio is open to the Mac.
+- **`atlas-hostd` (`ATLAS-hostd` scheduled task)** on `10.77.0.2:8770`; **`atlas-hostd-helper`** at logon on `127.0.0.1:8771`.
+- **Open question, "HOST: UNKNOWN" on the Pi HUD:** atlas-core logs show the desktop as up and fetch its GPU reading every round. So the value is either lost between atlas-core and the browser, or the HUD gets no host status at all. Unanswered: which other badges show (`LINK: WG ✓` or `LINK: UNKNOWN`, any `CORE:` badge), and is the System panel filled in? Desktop-side check:
 
-## Research on the Pi (2026-12-07)
+  ```powershell
+  Get-ScheduledTask -TaskName 'ATLAS-hostd','ATLAS-hostd-helper' | Select-Object TaskName, State
+  netstat -ano | findstr :8770
+  ```
 
-**Done and merged:**
-- Phase A (honest failures) and Phase B (research, then write), 2026-12-04.
-- Phase C build, 2026-12-04. ADR 0005 accepted: SearXNG as a native venv from a pinned commit, `requirements-search.lock` (35 deps, aarch64 cp313 wheels), the `atlas-search` unit and settings, engine hosts in the allowlist with services.md 1.9.1, the Wikipedia denylist exemption, `atlas-egress-research.socket`, and KS-1 and PT-14 tests.
-- **Egress review of Phase C (2026-12-07): nothing blocking.** Fixed:
-  - research can no longer fetch any search engine directly (FI-11), only SearXNG's four;
-  - the plain-text query log (`/var/lib/atlas/egress/research-queries.jsonl*`) keeps one file per UTC day and deletes it after 30 days;
-  - `general.debug: false` is stated in `settings.pi.yml`.
+- **Testing from the Mac:** once the firewall is cleaned up, it blocks the Mac. Mac runs use the Mac's own LM Studio (`lms server start`, `lms load google/gemma-4-e4b --context-length 16384`, then `--base-url http://127.0.0.1:1234`).
 
-  The rest is PC-3 to PC-8 in `docs/known-issues.md`. PC-5 (drop `atlas-search` from the audit writers) needs a services.md proposal.
-- **Routing check (2026-12-07, Mac dev server, Mac LM Studio, Gemma 4 E4B, JARVIS voice, real SearXNG).** The plan called this "B6"; it is not the PLAN's B6 sleep/WoL benchmark.
-  - Without help, the model called `queue_research` for **0 of 10** writing requests: it wrote the call out as prose or claimed an essay was under way.
-  - With the pre-router (`atlas/core/writing_route.py`): **8 of 10**, all through the normal dispatch (taint check, schema, policy, audit).
-  - The other two ("a 300-word summary of …", "… walking every day") now get "I have not started that write-up …" from the writing-claim guard (`claims_unstarted_writing`) instead of a false claim.
-  - Write-ups were cited (1–3 sources, no `[unverified]`), but came out short: 191–378 words for 500/700 asked.
-  - The harness is not in the repo. It paired with the dev server and sent `text.input` frames, and the dev server does not write `tool_call` records to `.atlas-dev/audit`.
+## Research on the Pi
 
-**Open follow-ups (not blocking the window):**
-- Write-ups are shorter than asked (summarizer prompt or token budget).
-- A broad topic ("technology") can end with no usable sources: SearXNG returns index and dictionary pages, which the fetcher skips.
-- The HUD badge says "CORE: READY" when LM Studio answers with no model loaded.
+**Done in today's window:**
+
+- `provision-pi.sh`, `deploy.sh` (through `ship-to-pi.sh`) and `pi-verify.sh` all passed.
+- **Essay (10:42):** a writing request went through the research queue on the Pi, and the summary came back with 8 of 8 statements cited.
+- **Link recovery (10:41):** the orb went from `WAKE_FAILED` back to idle when the model answered again.
+
+**Earlier (Mac dev server):** egress review of Phase C found nothing blocking (FI-11 denylist, 30-day query-log retention, `general.debug: false`). The rest is PC-3 to PC-8 in `docs/known-issues.md`. PC-5 needs a services.md proposal. Routing check: with the pre-router, 8 of 10 writing requests reach `queue_research`; without it, 0 of 10. The other two get the writing-claim guard's "I have not started that write-up …".
+
+**Open follow-ups (not blocking):**
+
+- Write-ups come out shorter than asked: 191–378 words for 500 or 700 requested.
+- Broad topics ("technology") can end with no usable sources.
+- The HUD says "CORE: READY" when LM Studio answers with no model loaded.
+- Keep TCP 80 closed (PC-8).
+
+## Voice on the Pi
+
+`feat/voice-pi-lock` is finished, not merged:
+
+- The `aarch64` lock is now `backend/requirements-voice.lock`, reproduced and installed in the ARM64 VM. The Mac lock is renamed `requirements-voice-mac.lock` and stays in `mac_only_locks`.
+- `MemoryDenyWriteExecute=yes` stays. The selftest (Kokoro or Piper, then Moonshine) passes under the full `[Service]` sandbox, with a 620 MB peak against the 1300M cap.
+- `ORT_DISABLE_TELEMETRY=1` is set in `atlas/voice/__init__.py` and in the unit (commit `154a537`). On Linux, onnxruntime otherwise queues telemetry. The Mac has no `~/.cache/Microsoft/DeveloperTools/.onnxruntime`.
+- `ProcSubset=pid` hides `/proc/cpuinfo` from onnxruntime, at a possible speed cost (one Mac run: 0.59 s against about 0.8 s). Decide it from the Pi's B1/B3 numbers; it's unchanged for now.
+- **Why it waits:** every release then builds `venv/atlas-voice`. The first such deploy carries about 80 MB of wheels, in a tarball capped at 128 MB.
+- **Merge note:** the branch edits this file's old voice step. On a conflict, keep `main`'s HANDOFF.md, which already has the branch's facts.
+- The Lima `atlas` VM may still be running, with `/opt/voicecheck` and a test `atlas-voice` user. Stop it with `limactl stop atlas`.
 
 ## Next Steps (Priority Order)
 
-1. **Deploy `main` & run live Stage 2 HUD smoke test (Pi + Desktop):**
-   - Deploy `main` to the Pi (`deploy/provisioning/deploy.sh`), open the HUD (`https://<pi-lan-address>/`), unlock with the step-up PIN, verify a chat turn hits Desktop `google/gemma-4-e4b`, and confirm Weather, Email, Calendar, Discord, Markets, and Portfolio panels populate.
-   - *(Optional, maintenance window with overlay off)*: Install `/etc/atlas/allowlists.json` on the Pi if `atlas-core` should propose outbound `email.send` and `discord.post` actions to `atlas-executor`.
-2. **Complete Windows `hostd` / B6 Sleep & WoL checks (`hostd/README.md`):**
-   - Verify remaining unchecked items in `hostd/README.md`: `fullscreen_app` detection with a fullscreen app, `PUT /v1/leases`, `POST /v1/sleep`, Wake-on-LAN (`hostd/atlas_hostd/wol.py` + `mac` in `/etc/atlas/core-link.conf` on Pi), `last_resume_at` / `last_wake_source` recovery, FI-9 behavior at the Windows sign-in screen, and the 30-trial cold-start latency matrix (B6).
-3. **Pi research window (finishes Phase 5).** One window, overlay off. Have the owner's tmux session and `sudo -v` ready first:
-   - `provision-pi.sh`: creates the `atlas-search` user, installs the unit changes, and enables `atlas-egress-research.socket`.
-   - `deploy.sh`: ships `main`. The release builds the `atlas-search` venv from the pinned SearXNG wheel and `requirements-search.lock`.
-   - `pi-verify.sh` must pass. Then check that `atlas-search` and `atlas-research` are `active`.
-   - KS-1: kill a research task while it is fetching. It must stop within 2 s.
-   - From the Pi HUD, ask "research heat pumps", then "write a 500 word essay about heat pumps". The essay must arrive cited.
-   - Check link recovery: unload the model on the desktop, send a chat (the orb shows LINK DOWN), load the model. Within 30 s the orb must return to idle with "The core is back."
-   - Turn the overlay back on and re-run `pi-verify.sh`.
-   - Leave TCP 80 closed (PC-8) until the failure reasons show that `http://` pages matter.
-4. **Phase 3 — `atlas-voice` on Pi:**
-   - Build an `aarch64` lock for `onnxruntime` / voice packages in the Lima ARM64 VM and reconcile `requirements-voice.lock` in `deploy/provisioning/deploy.sh` (`mac_only_locks`) and `backend/tests/test_core_deps.py`.
-   - Measure whether `onnxruntime` requires dropping `MemoryDenyWriteExecute` in the VM (`docs/runbooks/pi-verification.md`).
-   - Provision SHA-256-verified ONNX models into `/var/lib/atlas/voice/models` and enable `atlas-voice yes` in `deploy/provisioning/services.conf`.
-5. **Hardware-attached Pi items (when monitor/keyboard & USB drives are connected):**
-   - Rotate HUD step-up PIN at the local console if desired (`sudo ~/atlas-deploy/provisioning/gen-ui-pin.sh --change`).
-   - Configure `atlas-kiosk` (HDMI display) and `atlas-backup` (two USB drives + `gen-backup-key.sh` + `/etc/atlas/backup.conf` per [`docs/runbooks/backup.md`](docs/runbooks/backup.md)).
-   - Configure `atlas-fallback` (`<1B` GGUF model for desktop-offline resilience).
+1. **Close the Pi research window.**
+   1. **KS-1:** start a research task from the HUD and kill it while it fetches. It must stop within 2 s; time the stop from the Pi's logs.
+   2. **Overlay back on**, then reboot. The owner runs `sudo -v` in the `clude` tmux session, then the agent re-runs `pi-verify.sh`.
+   3. **Desktop firewall cleanup:** remove the `ATLAS-TEMP` rule, turn the ATLAS block rule back on, then run `hostd/scripts/desktop-firewall.ps1` in check mode. The three ATLAS rules should match.
+   4. **Answer "HOST: UNKNOWN"** (questions above), then fix it.
+   5. Update README's Pi status: research is live on the Pi.
+2. **Build the audit `status` / `heartbeat` on the Pi** (services.md 1.11.0), on a feature branch: `status` and `heartbeat` in `atlas-audit`, the heartbeat sender in `atlas-egress`, and the `egress_audit` panel publisher in atlas-core on the Pi. `atlas-audit` and `atlas-egress` are **security-critical**: get one reviewer-agent pass before merging.
+3. **Merge `feat/voice-pi-lock`**, then deploy in a window. Then provision the SHA-256-verified ONNX models into `/var/lib/atlas/voice/models` and set `atlas-voice yes` in `services.conf`. `provision-pi.sh` then adds the `atlas-ui` voice drop-in.
+4. **Next deploy** (can share a window with 3): brings the research trail, the audit panel and 1.11.0 to the Pi. Then check from the HUD that a Pi research task's trail opens, and that the Egress / audit panel shows the chain state.
+5. **Windows `hostd` / B6 sleep & WoL checks** (`hostd/README.md`): fullscreen detection, `PUT /v1/leases`, `POST /v1/sleep`, Wake-on-LAN (`mac` in `/etc/atlas/core-link.conf`), `last_resume_at` / `last_wake_source`, FI-9 at the sign-in screen, and the 30-trial cold-start matrix.
+6. **Optional, in a window with the overlay off:** `/etc/atlas/allowlists.json` on the Pi if atlas-core should propose `email.send` / `discord.post` to atlas-executor.
+7. **When hardware is attached** (monitor/keyboard, USB drives): rotate the step-up PIN (`sudo ~/atlas-deploy/provisioning/gen-ui-pin.sh --change`), set up `atlas-kiosk` (resume `feat/kiosk`) and `atlas-backup` ([`docs/runbooks/backup.md`](docs/runbooks/backup.md)), and `atlas-fallback`.
+
+**Cleanup any time:** delete `feat/egress-audit-panel`; check `feat/panels-on-pi` and then delete it.
 
 ## Useful Commands
 
@@ -108,6 +125,6 @@ cd ..\hostd
 ### Mac / Linux / CI
 
 ```sh
-cd backend && pytest -q
-cd ../hostd && pytest -q
+cd backend && .venv/bin/ruff check . && .venv/bin/ruff format --check . && .venv/bin/mypy && .venv/bin/pytest -q
+cd ../hostd && ../backend/.venv/bin/pytest -q
 ```
