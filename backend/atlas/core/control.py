@@ -87,6 +87,7 @@ from typing import Any, Final, Protocol
 
 from atlas.audit.peercred import KernelPeerCredentials, PasswdDirectory, PeerCredentialError, SockLike
 from atlas.core.approvals import ApprovalService, DeviceDirectory, ExecutorLink, StepUpRegistry
+from atlas.core.health_figures import HealthFiguresRefused
 from atlas.core.orchestrator import Orchestrator, Phase
 from atlas.core.pending import PendingActionStore
 from atlas.core.portfolio_answer import alert_notice, portfolio_answer
@@ -174,6 +175,8 @@ PEER_OPS: Final[dict[str, frozenset[str]]] = {
     "atlas-google": frozenset({"ping", "panel.publish", "items.publish", "alert.publish"}),
     "atlas-discord": frozenset({"ping", "panel.publish", "items.publish"}),
     "atlas-panels": frozenset({"ping", "panel.publish"}),
+    "atlas-mcp": frozenset({"ping"}),
+    "atlas-health": frozenset({"ping", "health.figures", "alert.publish"}),
     "atlas-market": frozenset({"ping", "panel.publish", "portfolio.figures"}),
     "atlas-research": RESEARCH_OPS,
     "atlas-fallback": frozenset({"ping"}),
@@ -197,6 +200,7 @@ PEER_ITEM_KINDS: Final[dict[str, frozenset[str]]] = {
 #: ``alert.publish``: the alert codes each peer may raise (services.md 1.8.0 / 1.9.0).
 PEER_ALERT_CODES: Final[dict[str, frozenset[str]]] = {
     "atlas-google": frozenset({"GOOGLE_REAUTH_DUE"}),
+    "atlas-health": frozenset({"HEALTH_REAUTH_DUE"}),
     "atlas-research": frozenset({"WAKE_FAILED"}),
 }
 _ALERT_ID: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
@@ -770,6 +774,13 @@ class ControlServer:
         try:
             self._orchestrator.deps.portfolio.update(req.get("figures"))
         except FiguresRefused:
+            raise _Refuse("INVALID_MESSAGE") from None
+        return {"ok": True}
+
+    async def _op_health_figures(self, req: Json) -> Json:
+        try:
+            self._orchestrator.deps.health.update(req.get("figures"))
+        except HealthFiguresRefused:
             raise _Refuse("INVALID_MESSAGE") from None
         return {"ok": True}
 

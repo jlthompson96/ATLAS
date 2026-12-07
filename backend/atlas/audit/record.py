@@ -29,6 +29,8 @@ ACTORS: Final = frozenset(
         "atlas-discord",
         "atlas-executor",
         "atlas-panels",
+        "atlas-mcp",
+        "atlas-health",
         "atlas-market",
         "atlas-search",
         "atlas-fallback",
@@ -83,8 +85,8 @@ EVENT_ACTORS: Final[dict[str, dict[str, frozenset[str]]]] = {
         "stepup_failed": _UI,
         "portfolio_unlocked": frozenset({"atlas-market"}),
         "portfolio_unlock_failed": frozenset({"atlas-market"}),
-        "oauth_renewed": frozenset({"atlas-google", "atlas-executor"}),
-        "oauth_expired": frozenset({"atlas-google", "atlas-executor"}),
+        "oauth_renewed": frozenset({"atlas-google", "atlas-executor", "atlas-health"}),
+        "oauth_expired": frozenset({"atlas-google", "atlas-executor", "atlas-health"}),
     },
     "system": {
         "chain_verified": _AUDIT,
@@ -104,6 +106,9 @@ SERVICE_CREDENTIALS: Final[dict[str, frozenset[str]]] = {
     "atlas-discord": frozenset({"discord-reader-bot-token"}),
     "atlas-executor": frozenset({"google-oauth-client", "google-send-refresh-token", "discord-poster-bot-token"}),
     "atlas-market": frozenset({"twelvedata-api-key"}),
+    "atlas-health": frozenset(
+        {"withings-oauth-client", "withings-refresh-token", "oura-oauth-client", "oura-refresh-token"}
+    ),
 }
 # Kinds acknowledged only after fsync (PLAN 2.12: write actions are write-ahead logged; the rest of
 # these are low-volume, security-relevant records that should survive a power cut).

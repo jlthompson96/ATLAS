@@ -3,7 +3,7 @@
   "$id": "urn:atlas:contracts:audit-record:v1",
   "title": "ATLAS audit record, v1",
   "description": "One line of an atlas-audit JSONL segment. Source: PLAN.md §2.12. Hashing: hash = lowercase hex SHA-256 of the RFC 8785 (JCS) serialization of the record with the 'hash' member removed. prev_hash is the previous record's hash; the genesis record uses 64 zeros. No floating-point numbers anywhere in a record (they make canonical serialization fragile), so every numeric field is an integer. Records hold resource IDs, byte counts and SHA-256 hashes, never private content (D7).",
-  "x-atlas-schema-revision": "1.2.0",
+  "x-atlas-schema-revision": "1.3.0",
   "type": "object",
   "additionalProperties": false,
   "required": ["v", "seq", "ts", "kind", "actor", "context", "prev_hash", "hash"],
@@ -20,7 +20,7 @@
     "actor": {
       "enum": [
         "atlas-core", "atlas-voice", "atlas-egress", "atlas-audit", "atlas-ui", "atlas-research",
-        "atlas-google", "atlas-discord", "atlas-executor", "atlas-panels", "atlas-market",
+        "atlas-google", "atlas-discord", "atlas-executor", "atlas-panels", "atlas-mcp", "atlas-health", "atlas-market",
         "atlas-search", "atlas-fallback"
       ],
       "description": "The service that submitted the record, from its Unix socket peer credentials (SO_PEERCRED), never from the message body. See contracts/services.md. Most kinds, and some auth and system events, may only be written by specific services: see allOf."
@@ -95,7 +95,7 @@
     { "if": { "required": ["auth"], "properties": { "kind": { "const": "auth" }, "auth": { "required": ["event"], "properties": { "event": { "enum": ["portfolio_unlocked", "portfolio_unlock_failed"] } } } } },
       "then": { "properties": { "actor": { "const": "atlas-market" } } } },
     { "if": { "required": ["auth"], "properties": { "kind": { "const": "auth" }, "auth": { "required": ["event"], "properties": { "event": { "enum": ["oauth_renewed", "oauth_expired"] } } } } },
-      "then": { "properties": { "actor": { "enum": ["atlas-google", "atlas-executor"] } } } },
+      "then": { "properties": { "actor": { "enum": ["atlas-google", "atlas-executor", "atlas-health"] } } } },
     { "$comment": "credential_rotated: any service, but only for one of its own credentials (contracts/services.md section 4; a contract test keeps these lists equal to that table).",
       "if": { "required": ["auth"], "properties": { "kind": { "const": "auth" }, "auth": { "required": ["event"], "properties": { "event": { "const": "credential_rotated" } } } } },
       "then": {
@@ -107,7 +107,8 @@
           { "properties": { "actor": { "const": "atlas-google" }, "auth": { "properties": { "subject": { "enum": ["google-oauth-client", "google-read-refresh-token"] } } } } },
           { "properties": { "actor": { "const": "atlas-discord" }, "auth": { "properties": { "subject": { "enum": ["discord-reader-bot-token"] } } } } },
           { "properties": { "actor": { "const": "atlas-executor" }, "auth": { "properties": { "subject": { "enum": ["google-oauth-client", "google-send-refresh-token", "discord-poster-bot-token"] } } } } },
-          { "properties": { "actor": { "const": "atlas-market" }, "auth": { "properties": { "subject": { "enum": ["twelvedata-api-key"] } } } } }
+          { "properties": { "actor": { "const": "atlas-market" }, "auth": { "properties": { "subject": { "enum": ["twelvedata-api-key"] } } } } },
+          { "properties": { "actor": { "const": "atlas-health" }, "auth": { "properties": { "subject": { "enum": ["withings-oauth-client", "withings-refresh-token", "oura-oauth-client", "oura-refresh-token"] } } } } }
         ]
       } },
     { "if": { "required": ["system"], "properties": { "kind": { "const": "system" }, "system": { "required": ["event"], "properties": { "event": { "enum": ["chain_verified", "chain_broken", "retention_run"] } } } } },

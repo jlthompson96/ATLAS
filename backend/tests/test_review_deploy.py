@@ -280,7 +280,7 @@ def test_f7_loopback_dns_is_dropped_for_everyone_but_egress_and_root() -> None:
 
 def test_f7_proxy_port_squatters_cannot_answer() -> None:
     out = chain("output")
-    rule = 'oifname "lo" tcp sport 3131-3136 meta skuid != "atlas-egress" counter drop'
+    rule = 'oifname "lo" tcp sport 3131-3138 meta skuid != "atlas-egress" counter drop'
     assert rule in out
     assert out.index(rule) < out.index('oifname "lo" accept')
 

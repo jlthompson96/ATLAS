@@ -14,6 +14,7 @@ from pathlib import Path
 
 from atlas.core.auditing import AuditSink
 from atlas.core.index import ItemIndex
+from atlas.core.mcp_link import SocketMcpLink
 from atlas.core.orchestrator import Budget, Orchestrator
 from atlas.core.pending import ActionProposer, EventSink, PendingActionStore
 from atlas.core.persona import DEFAULT_PERSONA
@@ -60,6 +61,7 @@ def build_runtime(
     research_unavailable: str | None = None,
     persona: str = DEFAULT_PERSONA,
     trail_dir: Path | None = None,
+    mcp: SocketMcpLink | None = None,
 ) -> CoreRuntime:
     store = VariableStore(clock_ms)
     index = ItemIndex(contacts)
@@ -87,6 +89,7 @@ def build_runtime(
         reader=reader,
         allowlists=allowlists or Allowlists(),
         channel_labels=dict(channel_labels or {}),
+        mcp=mcp,
     )
     orchestrator = Orchestrator(backend, deps, audit, budgets=budgets, monotonic=monotonic, persona=persona)
     return CoreRuntime(store, index, memory, pending, research, proposer, reader, deps, orchestrator)

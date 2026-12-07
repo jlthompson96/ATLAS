@@ -364,3 +364,6 @@ class CoreBridge:
 
     async def publish_portfolio_figures(self, figures: Json | None) -> None:
         await self.call("portfolio.figures", figures=figures)
+
+    async def publish_health_figures(self, figures: Json | None) -> None:
+        await self.call("health.figures", figures=figures)

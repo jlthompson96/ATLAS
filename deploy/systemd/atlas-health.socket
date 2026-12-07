@@ -1,0 +1,17 @@
+# atlas-health.socket: /run/atlas/health.sock
+# Client: atlas-ui only. Group atlas-ui.
+# Mode 0660 (contracts/services.md section 2).
+
+[Unit]
+Description=ATLAS health socket
+
+[Socket]
+ListenStream=/run/atlas/health.sock
+SocketUser=atlas-health
+SocketGroup=atlas-ui
+SocketMode=0660
+DirectoryMode=0755
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

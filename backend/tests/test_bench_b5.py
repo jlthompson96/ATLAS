@@ -98,6 +98,10 @@ def test_graded_turn_sees_real_tool_results_and_no_raw_content() -> None:
         "search_memory",
         "ask_reader",
         "queue_research",
+        "mcp_weather",
+        "mcp_search",
+        "get_withings",
+        "get_oura",
         "propose_action",
     }
     assert call.messages[0].role is Role.SYSTEM and call.messages[1].content == "Summarize my newest email."

@@ -27,7 +27,9 @@ from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any, ClassVar, Final, Protocol
 
 from atlas.core.auditing import AuditSink, DataRef, tool_call_record
+from atlas.core.health_figures import HealthFigures
 from atlas.core.index import ItemIndex
+from atlas.core.mcp_link import SocketMcpLink
 from atlas.core.pending import (
     PROPOSE_ARGS,
     ActionProposer,
@@ -903,6 +905,126 @@ class ResearchQueue:
         )
 
 
+class McpWeather(Tool):
+    """Home weather via atlas-mcp (Open-Meteo); structured ATLAS fields only."""
+
+    name = "mcp_weather"
+    tag = ToolTag.READ
+    description = (
+        "Current weather at the owner's home (Open-Meteo via ATLAS). Returns temperature, condition and wind. "
+        "Use for 'what's the weather' questions about home; not for arbitrary cities."
+    )
+    args = Obj({})
+
+    def __init__(self, mcp: SocketMcpLink | None) -> None:
+        self._mcp = mcp
+
+    async def run(self, args: Mapping[str, Any], prepared: Prepared, decision: Decision, rc: RequestCtx) -> ToolOutput:
+        if self._mcp is None:
+            return text_output(
+                t("weather unavailable: mcp bridge is not configured"), status="error", code="NOT_AVAILABLE"
+            )
+        reply = await self._mcp.call("call_tool", name="weather.get", args={})
+        if not reply.get("ok"):
+            code = str(reply.get("code") or "NOT_AVAILABLE")
+            return text_output(gen("weather unavailable ({code})", code=code), status="error", code=code)
+        result = reply.get("result")
+        if not isinstance(result, dict):
+            return text_output(t("weather unavailable: bad reply"), status="error", code="NOT_AVAILABLE")
+        label = str(result.get("location_label") or "home")[:40]
+        condition = str(result.get("condition") or "Unknown").replace(" ", "-")[:40]
+
+        def _n(key: str) -> str:
+            value = result.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                return f"{float(value):.1f}"
+            return "?"
+
+        return text_output(
+            gen(
+                "weather at {label}: {temp} C (feels {feels}), {condition}, high {high} / low {low}, wind {wind} kph",
+                label=label,
+                temp=_n("temp_c"),
+                feels=_n("feels_like_c"),
+                condition=condition,
+                high=_n("high_c"),
+                low=_n("low_c"),
+                wind=_n("wind_kph"),
+            )
+        )
+
+
+class McpSearch(Tool):
+    """Web search equivalent: enqueue research summary (never returns page text)."""
+
+    name = "mcp_search"
+    tag = ToolTag.QUEUE
+    description = (
+        "Search the web for a current fact and summarize it; the write-up appears in chat when done. "
+        "Use instead of inventing up-to-date facts. Never returns page text to you directly."
+    )
+    args = Obj(
+        {"question": PlainText(300, min_len=1, single_line=True)},
+        required=frozenset({"question"}),
+    )
+
+    def __init__(self, queue: ResearchQueue) -> None:
+        self._queue = queue
+
+    async def run(self, args: Mapping[str, Any], prepared: Prepared, decision: Decision, rc: RequestCtx) -> ToolOutput:
+        task = await self._queue.enqueue(args["question"], unattended=False, style=None)
+        if not task.dispatched:
+            return text_output(
+                t("search unavailable: web research is not running here, so nothing was queued"),
+                status="error",
+                code="NOT_AVAILABLE",
+            )
+        rc.queued_research += 1
+        return text_output(gen("queued search as research task {task_id}", task_id=task.task_id))
+
+
+class GetWithings(Tool):
+    name = "get_withings"
+    tag = ToolTag.READ
+    description = (
+        "The owner's latest Withings daily figures (weight and related measures) held by ATLAS. "
+        "Repeat the numbers; do not invent measurements."
+    )
+    args = Obj({})
+
+    def __init__(self, health: HealthFigures) -> None:
+        self._health = health
+
+    async def run(self, args: Mapping[str, Any], prepared: Prepared, decision: Decision, rc: RequestCtx) -> ToolOutput:
+        fig = self._health.latest
+        block = fig.get("withings") if isinstance(fig, dict) else None
+        if not isinstance(block, dict) or not block:
+            return text_output(t("withings: not connected or no recent figures"))
+        parts = [f"{k}={v}" for k, v in sorted(block.items()) if k != "source"]
+        return text_output(gen("withings: {body}", body=", ".join(parts)[:400] or "no fields"))
+
+
+class GetOura(Tool):
+    name = "get_oura"
+    tag = ToolTag.READ
+    description = (
+        "The owner's latest Oura daily scores (sleep, readiness, activity) held by ATLAS. "
+        "Repeat the numbers; do not invent scores."
+    )
+    args = Obj({})
+
+    def __init__(self, health: HealthFigures) -> None:
+        self._health = health
+
+    async def run(self, args: Mapping[str, Any], prepared: Prepared, decision: Decision, rc: RequestCtx) -> ToolOutput:
+        fig = self._health.latest
+        block = fig.get("oura") if isinstance(fig, dict) else None
+        if not isinstance(block, dict) or not block:
+            return text_output(t("oura: not connected or no recent figures"))
+        parts = [f"{k}={v}" for k, v in sorted(block.items()) if k != "source"]
+        return text_output(gen("oura: {body}", body=", ".join(parts)[:400] or "no fields"))
+
+
 class QueueResearch(Tool):
     name = "queue_research"
     tag = ToolTag.QUEUE
@@ -1038,7 +1160,21 @@ class ToolDeps:
     allowlists: Allowlists = field(default_factory=Allowlists)
     channel_labels: Mapping[str, str] = field(default_factory=dict)
     portfolio: PortfolioFigures = field(default_factory=PortfolioFigures)
+    health: HealthFigures = field(default_factory=HealthFigures)
+    mcp: SocketMcpLink | None = None
 
 
 def all_tool_types() -> Sequence[type[Tool]]:
-    return (GetTime, GetPortfolio, ReadIndex, SearchMemory, AskReader, QueueResearch, ProposeAction)
+    return (
+        GetTime,
+        GetPortfolio,
+        ReadIndex,
+        SearchMemory,
+        AskReader,
+        QueueResearch,
+        McpWeather,
+        McpSearch,
+        GetWithings,
+        GetOura,
+        ProposeAction,
+    )

@@ -50,6 +50,7 @@ from atlas.core.executor_link import SocketExecutorLink
 from atlas.core.fallback import LocalResponder, parse_intent
 from atlas.core.hoststatus import HostMetrics, HostStatusPublisher, PiMetrics
 from atlas.core.link import Link, LinkTextHooks, add_link_arguments, build_link, recovery_hook
+from atlas.core.mcp_link import SocketMcpLink
 from atlas.core.persona import DEFAULT_PERSONA
 from atlas.core.runtime import CoreRuntime, build_runtime
 from atlas.executor.approval_record import ApprovalKeyError, ApprovalSigner, load_signing_key
@@ -75,6 +76,7 @@ log = logging.getLogger("atlas.core")
 
 STATE_DIR: Final = Path("/var/lib/atlas/core")  # the unit's StateDirectory=atlas/core
 EXECUTOR_SOCKET: Final = Path("/run/atlas/executor.sock")
+MCP_SOCKET: Final = Path("/run/atlas/mcp.sock")
 DEFAULT_ALLOWLISTS: Final = Path("/etc/atlas/allowlists.json")
 SIGNING_KEY_CRED: Final = "approval-signing-key"
 SD_LISTEN_FDS_START: Final = 3
@@ -221,8 +223,10 @@ def core_runtime(
     persona: str = DEFAULT_PERSONA,
     allowlists: Allowlists | None = None,
     channel_labels: Mapping[str, str] | None = None,
+    mcp_socket: Path | None = MCP_SOCKET,
 ) -> CoreRuntime:
     state_dir.mkdir(parents=True, exist_ok=True)
+    mcp = SocketMcpLink(mcp_socket) if mcp_socket is not None else None
     return build_runtime(
         backend,
         audit=audit,
@@ -233,6 +237,7 @@ def core_runtime(
         channel_labels=channel_labels,
         persona=persona,
         trail_dir=state_dir,  # research-trail.jsonl* (services.md 1.10.0)
+        mcp=mcp,
     )
 
 

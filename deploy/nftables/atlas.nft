@@ -80,14 +80,16 @@ table inet atlas {
         # --- loopback: the proxy ports belong to one caller each (services.md section 2) -------------------------
         # Port squatting: whatever binds a proxy port but is not atlas-egress cannot answer anyone (its replies carry
         # the proxy port as source port and are dropped), so a squatter cannot impersonate the proxy to a caller.
-        oifname "lo" tcp sport 3131-3136 meta skuid != "atlas-egress" counter drop
+        oifname "lo" tcp sport 3131-3138 meta skuid != "atlas-egress" counter drop
         oifname "lo" tcp dport 3131 meta skuid "atlas-google" accept
         oifname "lo" tcp dport 3132 meta skuid "atlas-discord" accept
         oifname "lo" tcp dport 3133 meta skuid "atlas-executor" accept
         oifname "lo" tcp dport 3134 meta skuid "atlas-panels" accept
         oifname "lo" tcp dport 3135 meta skuid "atlas-market" accept
         oifname "lo" tcp dport 3136 meta skuid "atlas-search" accept
-        oifname "lo" tcp dport 3131-3136 counter drop
+        oifname "lo" tcp dport 3137 meta skuid "atlas-mcp" accept
+        oifname "lo" tcp dport 3138 meta skuid "atlas-health" accept
+        oifname "lo" tcp dport 3131-3138 counter drop
         # SearXNG (127.0.0.1:8888) is reachable by atlas-egress only; the research API queries it for atlas-research.
         oifname "lo" tcp dport 8888 meta skuid "atlas-egress" accept
         oifname "lo" tcp dport 8888 counter drop

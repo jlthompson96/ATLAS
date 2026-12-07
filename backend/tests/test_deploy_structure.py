@@ -126,7 +126,7 @@ def unit(name: str) -> Unit:
 
 
 def test_one_unit_per_pi_service_and_no_strays() -> None:
-    assert len(PI_SERVICES) == 15
+    assert len(PI_SERVICES) == 17
     assert sorted(p.stem for p in SYSTEMD.glob("*.service")) == sorted(PI_SERVICES + HELPER_UNITS)
 
 
@@ -149,6 +149,7 @@ def test_services_conf_lists_exactly_the_pi_services() -> None:
         "atlas-research",
         "atlas-search",
         "atlas-panels",
+        "atlas-mcp",
         "atlas-market",
     }
 
@@ -301,6 +302,8 @@ def test_proxy_ports_cover_the_expected_callers() -> None:
         "atlas-panels": 3134,
         "atlas-market": 3135,
         "atlas-search": 3136,
+        "atlas-mcp": 3137,
+        "atlas-health": 3138,
     }
 
 
@@ -482,6 +485,8 @@ def test_socket_units_match_services_md() -> None:
         "/run/atlas/voice.sock",
         "/run/atlas/market.sock",
         "/run/atlas/google.sock",
+        "/run/atlas/mcp.sock",
+        "/run/atlas/health.sock",
     }
     files = {p.stem: Unit(p) for p in SYSTEMD.glob("*.socket")}
     assert len(files) == len(sockets)
@@ -543,13 +548,13 @@ def test_proxy_ports_are_pinned_to_their_caller_and_precede_the_catch_all() -> N
         assert accept in out, accept
         assert (
             out.index(accept)
-            < out.index('oifname "lo" tcp dport 3131-3136 counter drop')
+            < out.index('oifname "lo" tcp dport 3131-3138 counter drop')
             < out.index('oifname "lo" accept')
         )
     assert out.index('oifname "lo" tcp dport 8888 meta skuid "atlas-egress" accept') < out.index(
         'oifname "lo" tcp dport 8888 counter drop'
     )
-    assert min(md_proxy_ports().values()) == 3131 and max(md_proxy_ports().values()) == 3136
+    assert min(md_proxy_ports().values()) == 3131 and max(md_proxy_ports().values()) == 3138
 
 
 def test_only_atlas_egress_reaches_the_internet() -> None:
@@ -696,7 +701,8 @@ def test_provision_dry_run_changes_nothing_and_lists_every_service() -> None:
     assert (
         "systemctl enable atlas-egress.service atlas-voice.service atlas-voice.socket "
         "atlas-research.service atlas-egress-research.socket "
-        "atlas-search.service atlas-panels.service atlas-audit.socket"
+        "atlas-search.service atlas-panels.service atlas-mcp.service atlas-mcp.socket "
+        "atlas-audit.socket"
     ) in result.stderr
     for name in (
         "atlas-audit",

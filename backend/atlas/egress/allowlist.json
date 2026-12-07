@@ -31,6 +31,14 @@
         "www.bing.com",
         "www.google.com"
       ]
+    },
+    "atlas-mcp": {
+      "port": 3137,
+      "hosts": ["api.open-meteo.com"]
+    },
+    "atlas-health": {
+      "port": 3138,
+      "hosts": ["wbsapi.withings.net", "api.ouraring.com"]
     }
   }
 }
