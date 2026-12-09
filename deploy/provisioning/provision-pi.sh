@@ -160,6 +160,11 @@ if [ -n "$ui_ip" ]; then
   ui_conf+="
 Environment=ATLAS_UI_LAN_IP=$ui_ip"
 fi
+ui_name="$(pi_ui_name "$site_file")"
+if [ -n "$ui_name" ]; then
+  ui_conf+="
+Environment=\"ATLAS_UI_NAME_ARGS=--origin https://$ui_name\""
+fi
 write_file /etc/systemd/system/atlas-ui.service.d/lan.conf 644 "$ui_conf"
 # Voice only once atlas-voice is "yes": the drop-in pulls in its socket and tells atlas-ui where it is. While it is "no",
 # nothing may start the socket (a service without models fails until its start limit, then shows in --failed), so

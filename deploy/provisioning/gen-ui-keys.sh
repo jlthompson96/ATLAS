@@ -7,7 +7,7 @@
 #
 # The ATLAS local CA keeps NO private key: it signs the one server certificate, then its key is deleted (it only ever
 # exists in RAM, under /run). A stolen card therefore can't mint a certificate the owner's devices trust, and the CA's
-# name constraints limit it to this Pi's LAN address, 127.0.0.1 and localhost even if it could. Renewing makes a new CA;
+# name constraints limit it to this Pi's LAN address, 127.0.0.1, localhost and the optional PI_UI_NAME even if it could. Renewing makes a new CA;
 # each device then trusts the new ca.crt once.
 #
 # Outputs: /etc/atlas/tls/ca.crt and /etc/atlas/tls/atlas-ui.crt (public), the credentials atlas-ui/tls-key and
@@ -35,6 +35,13 @@ site=/etc/atlas/nftables-site.nft
 [ -f "$site" ] || die "$site missing: run provision-pi.sh first"
 ip="$(pi_lan_ip "$site")"
 [ -n "$ip" ] || die "set 'define PI_LAN_IP = <the Pi's reserved LAN address>' in $site first"
+name="$(pi_ui_name "$site")" # optional: the HUD's DNS name (empty = address only, as before)
+permitted="permitted;IP:$ip/255.255.255.255,permitted;IP:127.0.0.1/255.255.255.255,permitted;DNS:localhost"
+san="IP:$ip,IP:127.0.0.1,DNS:localhost"
+if [ -n "$name" ]; then
+  permitted+=",permitted;DNS:$name"
+  san+=",DNS:$name"
+fi
 [ -d "$UI_CRED_DIR" ] || die "$UI_CRED_DIR missing: run provision-pi.sh first"
 
 key_cred="$UI_CRED_DIR/tls-key.cred"
@@ -54,12 +61,12 @@ openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$tmp/ca.key
 openssl req -x509 -new -key "$tmp/ca.key" -sha256 -days "$UI_CERT_DAYS" -subj "/CN=ATLAS local CA $today" \
   -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
   -addext "keyUsage=critical,keyCertSign,cRLSign" \
-  -addext "nameConstraints=critical,permitted;IP:$ip/255.255.255.255,permitted;IP:127.0.0.1/255.255.255.255,permitted;DNS:localhost" \
+  -addext "nameConstraints=critical,$permitted" \
   -out "$tmp/ca.crt"
 openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$tmp/server.key" 2>/dev/null
 openssl req -new -key "$tmp/server.key" -subj "/CN=$ip" -out "$tmp/server.csr"
 printf '%s\n' "basicConstraints=critical,CA:FALSE" "keyUsage=critical,digitalSignature" \
-  "extendedKeyUsage=serverAuth" "subjectAltName=IP:$ip,IP:127.0.0.1,DNS:localhost" >"$tmp/ext"
+  "extendedKeyUsage=serverAuth" "subjectAltName=$san" >"$tmp/ext"
 openssl x509 -req -in "$tmp/server.csr" -CA "$tmp/ca.crt" -CAkey "$tmp/ca.key" -set_serial "0x$(openssl rand -hex 16)" \
   -days "$UI_CERT_DAYS" -sha256 -extfile "$tmp/ext" -out "$tmp/server.crt" 2>/dev/null
 rm -f "$tmp/ca.key"
@@ -86,7 +93,7 @@ fi
 fingerprint="$(openssl x509 -in "$UI_TLS_DIR/ca.crt" -noout -fingerprint -sha256 | cut -d= -f2)"
 until="$(openssl x509 -in "$UI_TLS_DIR/atlas-ui.crt" -noout -enddate | cut -d= -f2)"
 cat <<EOF
-atlas-ui certificate for https://$ip (and 127.0.0.1, localhost), valid until $until.
+atlas-ui certificate for https://$ip${name:+ and https://$name} (and 127.0.0.1, localhost), valid until $until.
 Trust $UI_TLS_DIR/ca.crt on each device that opens the HUD (runbook ui-on-pi.md). Before trusting, check that the
 device shows this SHA-256 fingerprint:
   $fingerprint

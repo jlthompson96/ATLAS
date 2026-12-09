@@ -44,7 +44,7 @@ def test_ui_unit_starts_the_server_with_its_certificate_and_addresses() -> None:
     assert (
         "ExecStart=/var/lib/atlas/current/venv/atlas-ui/bin/python -m atlas.ui_server serve "
         "--tls-cert /etc/atlas/tls/atlas-ui.crt \\\n"
-        "    --host 127.0.0.1 --host ${ATLAS_UI_LAN_IP} --origin https://${ATLAS_UI_LAN_IP}\n"
+        "    --host 127.0.0.1 --host ${ATLAS_UI_LAN_IP} --origin https://${ATLAS_UI_LAN_IP} $ATLAS_UI_NAME_ARGS\n"
     ) in unit
     assert "After=network-online.target" in unit and "Wants=network-online.target" in unit
     assert "TEMPLATE" not in unit
@@ -187,6 +187,49 @@ def test_pi_lan_ip_ignores_the_placeholder_and_refuses_junk(tmp_path: Path) -> N
     assert r.returncode == 1 and "plain IPv4" in r.stderr
 
 
+def test_pi_ui_name_is_optional_lowercased_and_refuses_junk(tmp_path: Path) -> None:
+    site = tmp_path / "site.nft"
+    for line, out in (
+        ("define LAN_CIDR = 10.0.0.0/24\n", ""),  # not set: address only, as before
+        ('# define PI_UI_NAME = "atlas.home.example.net"\n', ""),  # commented out
+        ('define PI_UI_NAME = "atlas.home.example.com"\n', ""),  # the example's placeholder
+        ('define PI_UI_NAME = "Atlas.Home.Example.NET"   # comment\n', "atlas.home.example.net\n"),
+        ("define PI_UI_NAME = atlas.home.example.net\n", "atlas.home.example.net\n"),
+    ):
+        site.write_text(line)
+        r = bash('pi_ui_name "$1"', str(site))
+        assert r.returncode == 0 and r.stdout == out, line
+    for bad in (
+        "atlas",
+        "10.0.0.48",
+        "-atlas.example.net",
+        "atlas_ui.example.net",
+        "atlas.example.net;rm",
+        "*.example.net",
+    ):
+        site.write_text(f'define PI_UI_NAME = "{bad}"\n')
+        r = bash('pi_ui_name "$1"', str(site))
+        assert r.returncode == 1 and "plain DNS name" in r.stderr, bad
+
+
+def test_the_hud_name_reaches_the_certificate_its_ca_and_the_allowed_origins() -> None:
+    keys = text("gen-ui-keys.sh")
+    assert 'name="$(pi_ui_name "$site")"' in keys
+    assert 'permitted+=",permitted;DNS:$name"' in keys and 'san+=",DNS:$name"' in keys
+    prov = text("provision-pi.sh")
+    assert 'ui_name="$(pi_ui_name "$site_file")"' in prov
+    assert 'Environment=\\"ATLAS_UI_NAME_ARGS=--origin https://$ui_name\\""' in prov
+    verify = text("pi-verify.sh")
+    assert 'ui_name="$(pi_ui_name "$SITE")"' in verify and "DNS:$ui_name" in verify
+    # the Origin is all atlas-ui needs: the Host check accepts the netloc of any allowed Origin
+    from atlas.ui_server.security import default_origins, host_allowed, origin_allowed
+
+    allowed = default_origins(443, ("https://10.0.0.48", "https://atlas.home.example.net"))
+    assert origin_allowed("https://atlas.home.example.net", allowed)
+    assert host_allowed("atlas.home.example.net", allowed) and host_allowed("10.0.0.48", allowed)
+    assert not host_allowed("evil.example.net", allowed)
+
+
 def test_provision_enables_only_services_that_can_start() -> None:
     t = text("provision-pi.sh")
     assert 'missing="$(missing_credentials "$deploy_dir/systemd/$name.service"' in t
@@ -202,8 +245,8 @@ def test_gen_ui_keys_keeps_no_ca_key_and_prints_no_secret() -> None:
     assert "mktemp -d -p /run" in t  # keys only in RAM
     assert t.index('rm -f "$tmp/ca.key"') < t.index("store-credential.sh")  # the CA key is gone before anything is kept
     assert "-CAkey" in t and t.count('"$tmp/ca.key"') == 4  # created, self-signed, signs once, deleted
-    assert "nameConstraints=critical,permitted;IP:$ip/255.255.255.255" in t
-    assert "subjectAltName=IP:$ip,IP:127.0.0.1,DNS:localhost" in t
+    assert 'permitted="permitted;IP:$ip/255.255.255.255,' in t and '"nameConstraints=critical,$permitted"' in t
+    assert 'san="IP:$ip,IP:127.0.0.1,DNS:localhost"' in t and '"subjectAltName=$san"' in t
     assert "extendedKeyUsage=serverAuth" in t
     assert re.search(r"^UI_CERT_DAYS=(\d+)", text("lib.sh"), flags=re.M).group(1) == "800"  # type: ignore[union-attr]
     # never printed: the server key goes to store-credential.sh on stdin, the device key through a pipe

@@ -79,11 +79,26 @@ For a first PIN (no `.cred` yet), leave out the `sudo rm` line. If the `python` 
 
 After a theft ([theft.md](theft.md)): the attacker has the card's credentials, but not the CA key (there is none). Remove the old CA from every device, then renew the certificate and rotate the device-token key on the replacement card.
 
+### Optional: a DNS name for the HUD
+
+To open the HUD as `https://atlas.home.example.com` (for example, from a LAN resolver such as AdGuard Home, or over a home VPN that uses it) instead of only by address (proposal `contracts/proposals/2026-12-09-hud-dns-name.md`):
+
+1. On the resolver, answer the name with `PI_LAN_IP`. In AdGuard Home, add an exact DNS rewrite, which takes precedence over any `*.home…` wildcard. The Pi doesn't need to resolve the name itself.
+2. Turn the overlay off. In `/etc/atlas/nftables-site.nft`, add `define PI_UI_NAME = "atlas.home.example.com"` (quoted). Then run `sudo gen-ui-keys.sh --renew-tls` and `sudo provision-pi.sh`, which writes `ATLAS_UI_NAME_ARGS` into the `atlas-ui` drop-in. Restart `atlas-ui`.
+3. On each device, trust the new `ca.crt` (check the printed fingerprint), open `https://atlas.home.example.com` and pair again. Pairing is per origin.
+4. Check the result:
+   - `pi-verify.sh` passes `[ui] certificate names …` and `[ui] atlas-ui allows the Origin …`.
+   - From another machine, `curl --cacert ca.crt -sS -o /dev/null -w '%{http_code}\n' https://atlas.home.example.com/` prints a status, not a TLS error.
+   - `curl --cacert ca.crt -H 'Host: evil.example.com' https://<PI_LAN_IP>/` gets `421 Unknown host`.
+5. Turn the overlay back on.
+
+To remove the name, delete the define and repeat steps 2–3.
+
 ## When something goes wrong
 
 - **`atlas-ui` won't start:** `journalctl -u atlas-ui -b`. *"credential … not readable"* or status `243/CREDENTIALS`: a `.cred` is missing (`provision-pi.sh` names it). *"Cannot assign requested address"*: `PI_LAN_IP` isn't the Pi's current address.
 - **`atlas-core` exits with status 2:** the message names the problem (no signing key, or `--backend lmstudio` without `--model`).
-- **The browser warns about the certificate:** the device doesn't trust this CA (or still trusts an old one), or you used a name the certificate doesn't cover. Use the IP address, not the hostname.
+- **The browser warns about the certificate:** the device doesn't trust this CA (or still trusts an old one), or you used a name the certificate doesn't cover. Use the IP address, or the `PI_UI_NAME` once it is set.
 - **"core unreachable" on the orb:** `atlas-core` is down or restarting; `atlas-ui` reconnects by itself.
 - **A deploy fails the health check on `atlas-ui` or `atlas-core`:** it rolls back. Check the journal as above.
 
