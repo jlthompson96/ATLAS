@@ -3,7 +3,7 @@
 **Date:** 2026-12-09
 **Target:** `contracts/audit-record.v1.schema.json` (MINOR: one new enum value that old consumers can ignore). Bump 1.3.0 → 1.4.0.
 **Affected:** `atlas-health` (audit `auth` records), `backend/atlas/audit/record.py` (`SERVICE_CREDENTIALS`).
-**Status:** Proposed. Waiting on the owner.
+**Status:** Approved by the owner 2026-12-09; applied in audit-record.v1 1.4.0.
 
 ## Why
 
