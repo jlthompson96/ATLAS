@@ -456,8 +456,9 @@ def test_r1_venvs_are_built_in_ram_streamed_back_and_lose_pip(tmp_path: Path) ->
     result = install(tmp_path, sha, fake_builder(tmp_path))
     assert result.returncode == 0, result.stderr
     args = (tmp_path / "args").read_text()
-    assert "RuntimeDirectory=atlas-build/atlas-audit" in args
-    assert "StateDirectory" not in args and "RuntimeDirectoryPreserve" not in args  # nothing left under a dynamic UID
+    # PC-7: no RuntimeDirectory (the build uses its PrivateTmp, not /run/atlas-build), and no StateDirectory:
+    # nothing is left under a dynamic UID
+    assert "RuntimeDirectory" not in args and "StateDirectory" not in args
     assert "pip --isolated uninstall --quiet --yes --no-cache-dir pip" in args and "tar -C" in args
     venv = base / "releases" / V / "venv" / "atlas-audit"
     assert (venv / "lib" / "x").read_text() == "built\n"
