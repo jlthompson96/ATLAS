@@ -38,7 +38,7 @@
     },
     "atlas-health": {
       "port": 3138,
-      "hosts": ["wbsapi.withings.net", "api.ouraring.com"]
+      "hosts": ["wbsapi.withings.net", "api.ouraring.com", "api.hevyapp.com"]
     }
   }
 }

@@ -26,6 +26,7 @@ JOURNALED: Final = frozenset(
         "alert",
         "privacy.mode",
         "google.reauth.state",
+        "health.reauth.state",
     }
 )
 

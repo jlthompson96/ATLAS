@@ -29,8 +29,8 @@ After=atlas-audit.socket
 # Not atlas-voice: with no voice models a pulled-in voice socket starts a service that can only fail (2026-12-04 loop,
 # then a failed unit after the start limit). provision-pi.sh adds atlas-ui.service.d/voice.conf (the socket and
 # ATLAS_UI_VOICE_SOCKET) only while atlas-voice is "yes" in services.conf; without it the HUD shows voice unavailable.
-Wants=atlas-google.socket atlas-market.socket
-After=atlas-google.socket atlas-market.socket
+Wants=atlas-google.socket atlas-market.socket atlas-health.socket
+After=atlas-google.socket atlas-market.socket atlas-health.socket
 
 [Service]
 Type=simple
@@ -86,6 +86,7 @@ Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONPATH=/var/lib/atlas/current/backend
 Environment=ATLAS_UI_GOOGLE_SOCKET=/run/atlas/google.sock
 Environment=ATLAS_UI_MARKET_SOCKET=/run/atlas/market.sock
+Environment=ATLAS_UI_HEALTH_SOCKET=/run/atlas/health.sock
 
 # --- code runs from the active release through the symlink, never a versioned path (services.md section 6) ---
 ExecStart=/var/lib/atlas/current/venv/atlas-ui/bin/python -m atlas.ui_server serve --tls-cert /etc/atlas/tls/atlas-ui.crt \

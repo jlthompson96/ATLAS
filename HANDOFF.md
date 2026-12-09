@@ -49,14 +49,16 @@ Start a new chat with: **"Read `HANDOFF.md` and let's pick up from Next Steps."*
 
 ## Next Steps (Priority Order)
 
-1. **Close the overlay window.** Restore `overlayroot=tmpfs:recurse=0` on `/boot/firmware/cmdline.txt`, reboot, confirm `/` is `overlay` and `/var/lib/atlas` stays ext4; `pi-verify.sh` if useful.
-2. **HUD smoke on Release 10:** research trail; Egress/audit panel; Talk → answer (badge TAP TO TALK).
-3. **Desktop firewall cleanup** + **HOST: UNKNOWN**.
-4. **Windows `hostd` / B6** (`hostd/README.md`): fullscreen, leases, sleep, WoL, FI-9, cold-start matrix.
-5. **Optional, overlay-off again:** `/etc/atlas/allowlists.json` for proposed `email.send` / `discord.post`.
-6. **When hardware exists:** PIN rotate, `feat/kiosk`, `atlas-backup`, `atlas-fallback`.
+**Forward track:** [docs/ROADMAP.md](docs/ROADMAP.md) (R1 ops → R2 mcp/health → R3 overnight/writes → R4 hardware → R5 cleanup). Do not reopen PLAN §0.5.
 
-**Cleanup:** merged feature branches; `limactl stop atlas` if the voice-lock VM is still up.
+1. **R1 — Close the overlay window.** Restore `overlayroot=tmpfs:recurse=0` on `/boot/firmware/cmdline.txt`, reboot, confirm `/` is `overlay` and `/var/lib/atlas` stays ext4; `pi-verify.sh` if useful.
+2. **R1 — HUD smoke:** research trail; Egress/audit panel; Talk → answer (badge TAP TO TALK).
+3. **R1 — Desktop firewall cleanup** + **HOST: UNKNOWN**.
+4. **R2 — MCP + health** (Hevy / Withings / Oura; enable `atlas-mcp` / `atlas-health` after provision + creds). See ROADMAP R2; never paste API keys into a chat.
+5. **R3 — Overnight 7-night** + `/etc/atlas/allowlists.json` for `email.send` / `discord.post` (overlay-off window).
+6. **R4 — When hardware exists:** PIN rotate, `feat/kiosk`, `atlas-backup`, `atlas-fallback`.
+
+**Cleanup:** merged feature branches; `limactl stop atlas` if the voice-lock VM is still up; known-issues batch in ROADMAP R5.
 
 ## Useful Commands
 

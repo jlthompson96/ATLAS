@@ -26,7 +26,6 @@ The owner merged C's branch at `68d3945` before the second fix round. The review
 | ID | Severity | Blocks | Where | Problem | Agreed fix |
 |---|---|---|---|---|---|
 | DR-N6 | Low | atlas-discord on the Pi | `backend/atlas/core/index.py`, `backend/atlas/integrations/discord/reader.py` | Items stay in atlas-core's index after their channel leaves the allowlist, the message is deleted in Discord, or `revoke` runs, until evicted or restart. The allowlist is the T2 control, so a channel removed for privacy stays answerable through `read_index`. Gmail has the same gap. | A core.sock op for integrations to retain/remove their own items (scoped by `PEER_ITEM_KINDS`); needs a services.md note. Until then: restart after narrowing the allowlist (runbook). |
-| DR-N7 | Low | — | `backend/atlas/integrations/discord/api.py` | A 429's `Retry-After` is ignored; at one request per channel every 30 seconds (≤ 20 channels, so ≤ 0.7 requests a second) that's within Discord's limits. | Honour `Retry-After` if 429s show up in logs. |
 | DR-N10 | Low | — | `backend/atlas/core/control.py` `check_item` | atlas-core doesn't check that a Discord channel ID is allowlisted; only the reader does. Adds nothing while atlas-discord holds both the token and the list. | Check in core if the allowlist moves into core's config on the Pi. |
 
 ### From the Phase 5/6 security review (2026-12-03, fixes on `fix/phase56-hardening`)
@@ -37,7 +36,6 @@ The review found no blockers. Fixed on that branch: F1 journal payloads, file mo
 |---|---|---|---|---|---|
 | PR-F11 | Low | — | `backend/atlas/ui_server/session.py` `_on_stepup_verify` | A step-up token is not bound to one action: events.v1 `StepupVerify` has no `action_id`. The token is single-use, bound to one device, lasts 60 s and the payload hash must still match. | A contract proposal adding an optional `action_id` to `stepup.verify`; the registry already supports binding. |
 | PR-F5b | Low | — | `backend/atlas/egress/gateway.py` live fetch | The dev Mac refuses its own global IPv6 /64, but not the home router's public IPv4 (a hairpin fetch to the router's WAN address). On the Pi the egress proxy takes `ATLAS_EGRESS_LAN_PREFIXES`. | Accept the WAN address in the same site-prefix list when the research gateway moves behind atlas-egress. |
-| PR-N8 | Low | — | `backend/atlas/ui_server/app.py` `_journal`, `backend/atlas/research/page_text.py` | `/api/journal` reads the file, and trafilatura parses a page (≤ 0.6 s at 512 KB), on the event loop. Retention is now daily. | `asyncio.to_thread` for both. |
 
 ### From the Phase C egress review (2026-12-07, fixes on `fix/research-egress`)
 
@@ -47,8 +45,6 @@ The review of `08eba56` and `a4f1d7d` found no blockers. Fixed on that branch: F
 |---|---|---|---|---|---|
 | PC-3 | Low | — | `backend/atlas/egress/gateway.py` `searx_search` | A killed search keeps its urllib thread to SearXNG until the engine fan-out ends. The query had already left, so this costs bandwidth only. | Document under KS-1; no code change. |
 | PC-4 | Low | — | `gateway.py` live fetch | A kill cannot interrupt DNS, TCP connect or the TLS handshake, which can last up to `FETCH_TIMEOUT_S`. No request bytes are sent after the kill. | Accept, or move the connect onto a cancellable socket. |
-| PC-5 | Low | — | `deploy/systemd/atlas-search.service`, `contracts/services.md` | `atlas-search` is in `atlas-audit-clients` but SearXNG writes no audit records, so a compromised parser could spend the audit budget under its actor. services.md lists it as an audit writer, and `test_socket_group_membership_is_exactly_the_permitted_clients` pins that. | A services.md proposal that drops `atlas-search` from the audit writers, then remove the group. |
-| PC-7 | Low | — | `deploy/provisioning/atlas-release.sh` | Since `a4f1d7d` venvs are built under `/dev/shm`, which any user can fill, making a deploy fail its free-space check. `mktemp -d` keeps it safe. `RuntimeDirectory=atlas-build/$name` in `build_venv` is now unused. | Remove the unused `RuntimeDirectory`; accept the DoS (local users are the services). |
 | PC-8 | Low | — | `deploy/nftables/atlas.nft` | Research fetches over TCP 80 stay commented out, so `http://` sources fail with `FETCH_FAILED` (fail closed). | Open it only if the failure reasons show that `http://` pages matter (HANDOFF). |
 
 ### Accepted (no fix planned)
@@ -77,6 +73,10 @@ These are not bugs, just unverified. The full list is `docs/runbooks/pi-verifica
 
 | ID | Closed by | Note |
 |---|---|---|
+| PC-5 | Forward Roadmap | `atlas-search` left `atlas-audit-clients`; services.md 1.13.1; proposal 2026-12-08-drop-search-from-audit-writers. |
+| PC-7 | Forward Roadmap | Removed unused `RuntimeDirectory` from `build_venv` in `atlas-release.sh`. |
+| DR-N7 | Forward Roadmap | Discord API honours `Retry-After` once on 429. |
+| PR-N8 | Forward Roadmap | Journal `api_rows` off-thread; research already uses `asyncio.to_thread` for extract. |
 | F1–F4, F6, F9, MDWE | `2f7ba8e`..`68d3945` | First review round. F5, F7 and F8 partly fixed; the remainder was N3 and D1–D4. |
 | N1 | `336ca7f` | `AuditLog.open` signs a checkpoint whenever the recovered (or new) chain has unsigned records; the verifier's wall-clock tail rule is gone, the 1,000-record rule stays. Tests: `test_known_issues_audit.py::test_n1_*`. |
 | G1 | `464936e` | Genesis is signed at once. With `--pubkey`, a chain with no verified checkpoint is an error. New `--expect-genesis HASH` (recorded off-box with the public key at provisioning). Without `--expect-head`, `verify` prints `UNANCHORED:` instead of `OK:` (exit code still 0). Tests: `test_known_issues_audit.py::test_g1_*`. |

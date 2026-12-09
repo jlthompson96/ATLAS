@@ -8,6 +8,7 @@ import type {
   DeviceEntry,
   DeviceRole,
   GoogleReauthState,
+  HealthReauthState,
   HostStatus,
   LayoutProfile,
   LayoutSlots,
@@ -69,8 +70,12 @@ export const MAX_IMPORT_FILE_BYTES = 1_000_000;
 const SYMBOL_RE = /^[A-Z0-9.^-]{1,12}$/;
 /** events.v1 GoogleReauthState.consent_url: Google's consent page and nothing else. */
 export const CONSENT_URL_RE = /^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?/;
+/** events.v1 HealthReauthState.consent_url: Withings or Oura consent pages only. */
+export const HEALTH_CONSENT_URL_RE =
+  /^https:\/\/(account\.withings\.com\/oauth2_user\/authorize2|cloud\.ouraring\.com\/oauth\/authorize)\?/;
 /** What the browser lands on after consent: a loopback redirect carrying state and code. */
 const REDIRECT_RE = /^http:\/\/127\.0\.0\.1:\d{1,5}\/?\?\S*\bstate=\S*$/;
+export type HealthVendor = 'withings' | 'oura';
 const RULE_VALUE_RE = /^(0|[1-9][0-9]{0,11})(\.[0-9]{1,8})?$/;
 
 /** events.v1 DeviceName: 1–40 characters. */
@@ -138,6 +143,7 @@ export class HudStore {
   importPreview = $state<PortfolioPreview | null>(null);
   /** The Google reconnect flow this device started (events.v1 1.8.0): this device only, gone on reconnect. */
   reauth = $state<GoogleReauthState | null>(null);
+  healthReauth = $state<HealthReauthState | null>(null);
   /**
    * The pairing code this device just made (events.v1 1.10.0): shown once, in memory only, never logged or
    * persisted. Gone when it's used, cancelled or privacy mode turns on.
@@ -317,6 +323,11 @@ export class HudStore {
       case 'google.reauth.state':
         // Only Google's own consent page is ever offered as a link (it is built by atlas-google, never from mail).
         if (msg.payload.state !== 'consent' || CONSENT_URL_RE.test(msg.payload.consent_url)) this.reauth = msg.payload;
+        break;
+      case 'health.reauth.state':
+        if (msg.payload.state !== 'consent' || HEALTH_CONSENT_URL_RE.test(msg.payload.consent_url)) {
+          this.healthReauth = msg.payload;
+        }
         break;
       case 'pairing.code':
         if (!this.privacy.on) {
@@ -699,6 +710,51 @@ export class HudStore {
     const flow = this.reauth;
     this.reauth = null;
     if (flow && flow.state === 'consent') await this.ask('google.reauth', { step: 'cancel', flow_id: flow.flow_id }, { silent: true });
+  }
+
+  /** Reconnect Withings or Oura (events.v1 1.13.0). Hevy uses a stored API key, not this flow. */
+  async startHealthReauth(vendor: HealthVendor): Promise<Outcome> {
+    this.healthReauth = null;
+    return this.ask('health.reauth', { step: 'start', vendor }, { silent: true });
+  }
+
+  async finishHealthReauth(address: string): Promise<Outcome> {
+    const flow = this.healthReauth;
+    if (!flow || flow.state !== 'consent') {
+      return fail('UNKNOWN_FLOW', REQUEST_RESULT_MESSAGES.UNKNOWN_FLOW ?? 'Start again.');
+    }
+    const url = address.trim();
+    if (!REDIRECT_RE.test(url) || url.length > 2048) {
+      return fail('REAUTH_INVALID', REQUEST_RESULT_MESSAGES.REAUTH_INVALID ?? 'Paste the address from the browser.');
+    }
+    if (!this.stepUp || !this.stepUpValid) {
+      return fail('STEP_UP_REQUIRED', REQUEST_RESULT_MESSAGES.STEP_UP_REQUIRED ?? 'Enter your PIN.');
+    }
+    const token = this.stepUp.token;
+    this.stepUp = null;
+    return this.ask(
+      'health.reauth',
+      {
+        step: 'finish',
+        vendor: flow.vendor,
+        flow_id: flow.flow_id,
+        redirect_url: url,
+        step_up_token: token
+      },
+      { silent: true }
+    );
+  }
+
+  async cancelHealthReauth(): Promise<void> {
+    const flow = this.healthReauth;
+    this.healthReauth = null;
+    if (flow && flow.state === 'consent') {
+      await this.ask(
+        'health.reauth',
+        { step: 'cancel', vendor: flow.vendor, flow_id: flow.flow_id },
+        { silent: true }
+      );
+    }
   }
 
   // --- devices (events.v1 1.10.0) -------------------------------------------------------------------

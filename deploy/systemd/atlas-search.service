@@ -16,19 +16,15 @@ After=nftables.service
 # (systemd-time-wait-sync, 90 s), so a Pi without internet still starts.
 Wants=time-sync.target
 After=time-sync.target
-# Audit is mandatory: no audit socket, no service (fail closed).
-Requires=atlas-audit.socket
-After=atlas-audit.socket
 # Survives an atlas-egress restart (the proxy just refuses until it is back).
 Wants=atlas-egress.service
 After=atlas-egress.service
+# PC-5 / services.md 1.13.1: SearXNG writes no audit records; not in atlas-audit-clients.
 
 [Service]
 Type=simple
 User=atlas-search
 Group=atlas-search
-# Membership of the shared socket groups (see the .socket units and contracts/proposals).
-SupplementaryGroups=atlas-audit-clients
 
 # --- services.md section 5 baseline ---
 DynamicUser=no

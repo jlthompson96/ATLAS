@@ -2,11 +2,11 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.12.0" as const;
+export const SCHEMA_REVISION = "1.13.0" as const;
 
-export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail"] as const;
+export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
-export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke","task.trail.get"] as const;
+export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","health.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke","task.trail.get"] as const;
 export type ClientType = (typeof CLIENT_TYPES)[number];
 
 /** Fields that must never be logged (x-atlas-sensitive). */
@@ -661,6 +661,42 @@ export type GoogleReauthState = {
   code: Code;
 };
 
+/** Since 1.13.0. Reconnect Withings or Oura (proposal 2026-12-08-hevy-and-health-reauth). Only from a device with can_approve (FORBIDDEN_DEVICE). Goes from atlas-ui to atlas-health (health.sock) only, never through atlas-core. Answered by request.result (codes REAUTH_INVALID, UNKNOWN_FLOW, UNKNOWN_VENDOR, EXPIRED, FORBIDDEN_DEVICE, STEP_UP_REQUIRED, RATE_LIMITED, NOT_AVAILABLE). start: a health.reauth.state {state: consent} follows to this device only; at most 5 in 10 minutes per device. finish: the address the browser landed on after consent, with a step-up token. cancel: drops the flow. Hevy uses an API key, not this message. */
+export type HealthReauth = {
+  step: "start";
+  vendor: "withings" | "oura";
+} | {
+  step: "finish";
+  vendor: "withings" | "oura";
+  flow_id: Id;
+  /** Carries a one-time authorization code. Held in memory only, never logged. */
+  redirect_url: string;
+  step_up_token: string;
+} | {
+  step: "cancel";
+  vendor: "withings" | "oura";
+  flow_id: Id;
+};
+
+/** Since 1.13.0. A Withings/Oura reconnect flow's progress, to the device that started it only; never in sync.snapshot. consent: open consent_url only if it matches the vendor pattern (built by atlas-health). done / failed as for Google. */
+export type HealthReauthState = {
+  flow_id: Id;
+  vendor: "withings" | "oura";
+  state: "consent";
+  consent_url: string;
+  expires_at: EpochMs;
+} | {
+  flow_id: Id;
+  vendor: "withings" | "oura";
+  state: "done";
+  expires_at: EpochMs;
+} | {
+  flow_id: Id;
+  vendor: "withings" | "oura";
+  state: "failed";
+  code: Code;
+};
+
 /** Since 1.4.0. Save replaces the holdings (alert rules kept) and the Portfolio panel updates as usual; codes UNKNOWN_IMPORT, STEP_UP_REQUIRED, PRIVACY_MODE, PORTFOLIO_LOCKED. */
 export type PortfolioImportDecide = {
   import_id: Id;
@@ -812,6 +848,7 @@ export interface ServerPayloads {
   "tts.audio": TtsAudio;
   "portfolio.preview": PortfolioPreview;
   "google.reauth.state": GoogleReauthState;
+  "health.reauth.state": HealthReauthState;
   "pairing.code": PairingCode;
   "pairing.redeemed": PairingRedeemed;
   "devices.listed": DevicesListed;
@@ -838,6 +875,7 @@ export interface ClientPayloads {
   "portfolio.import.decide": PortfolioImportDecide;
   "portfolio.alert_rule": PortfolioAlertRule;
   "google.reauth": GoogleReauth;
+  "health.reauth": HealthReauth;
   "markets.refresh": Empty;
   "pairing.create": PairingCreate;
   "pairing.cancel": PairingCancel;

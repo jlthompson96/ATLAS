@@ -73,6 +73,10 @@ class Backend(Protocol):
         """One google.sock call (services.md 1.8.0): (code, message, reply); code None on success."""
         ...
 
+    async def health_reauth(self, op: str, **fields: Any) -> tuple[str | None, str | None, Json]:
+        """One health.sock call (services.md 1.13.0): (code, message, reply); code None on success."""
+        ...
+
     def pairing_create(self, role: str, name: str, by: str) -> tuple[str | None, str | None, Json | None]:
         """A pairing code for a new device, made by device ``by``: (code, message, events.v1 PairingCode)."""
         ...
@@ -105,7 +109,11 @@ class Backend(Protocol):
 
 
 _CONSENT_URL: Final = re.compile(r"^https://accounts\.google\.com/o/oauth2/v2/auth\?")  # events.v1 GoogleReauthState
+_HEALTH_CONSENT_URL: Final = re.compile(
+    r"^https://(account\.withings\.com/oauth2_user/authorize2|cloud\.ouraring\.com/oauth/authorize)\?"
+)
 _FLOW_ID: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
+_HEALTH_VENDOR: Final = frozenset({"withings", "oura"})
 
 
 def _consent_ok(consent: Json) -> bool:
@@ -114,6 +122,25 @@ def _consent_ok(consent: Json) -> bool:
         isinstance(url, str)
         and len(url) <= 2048
         and _CONSENT_URL.match(url) is not None
+        and isinstance(flow_id, str)
+        and _FLOW_ID.fullmatch(flow_id) is not None
+        and isinstance(expires, int)
+        and not isinstance(expires, bool)
+    )
+
+
+def _health_consent_ok(consent: Json) -> bool:
+    url, flow_id, expires, vendor = (
+        consent.get("consent_url"),
+        consent.get("flow_id"),
+        consent.get("expires_at"),
+        consent.get("vendor"),
+    )
+    return (
+        vendor in _HEALTH_VENDOR
+        and isinstance(url, str)
+        and len(url) <= 2048
+        and _HEALTH_CONSENT_URL.match(url) is not None
         and isinstance(flow_id, str)
         and _FLOW_ID.fullmatch(flow_id) is not None
         and isinstance(expires, int)
@@ -557,6 +584,57 @@ class Session:
             return
         self._watch_reauth(None)
         code, message, _ = await self._backend.google_reauth("reauth.cancel", flow_id=p["flow_id"])
+        await self._result(seq, code is None, code, message)
+
+    async def _on_health_reauth(self, seq: int, p: Json) -> None:
+        if not self.device.can_approve:
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't reconnect health vendors")
+            return
+        vendor = p.get("vendor")
+        if vendor not in _HEALTH_VENDOR:
+            await self._result(seq, False, "UNKNOWN_VENDOR", "Unknown health vendor")
+            return
+        step = p["step"]
+        if step == "start":
+            now = self._mono()
+            self._reauth_starts = [t for t in self._reauth_starts if now - t < REAUTH_WINDOW_S]
+            if len(self._reauth_starts) >= REAUTH_STARTS:
+                await self._result(seq, False, "RATE_LIMITED", "Too many reconnects; try again in a few minutes")
+                return
+            self._reauth_starts.append(now)
+            code, message, reply = await self._backend.health_reauth("reauth.start", vendor=vendor)
+            consent = {k: reply.get(k) for k in ("flow_id", "consent_url", "expires_at", "vendor")}
+            if code is None and not _health_consent_ok(consent):
+                code, message = "NOT_AVAILABLE", "Health sign-in answered something unexpected"
+            if code is not None:
+                await self._result(seq, False, code, message)
+                return
+            await self._result(seq, True)
+            await self.emit("health.reauth.state", {**consent, "state": "consent"})
+            return
+        if step == "finish":
+            token = p.get("step_up_token")
+            if not self._step_up_ok(token):
+                await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to reconnect health")
+                return
+            await self._spend(str(token))
+            code, message, reply = await self._backend.health_reauth(
+                "reauth.finish",
+                vendor=vendor,
+                flow_id=p["flow_id"],
+                redirect_url=p["redirect_url"],
+            )
+            await self._result(seq, code is None, code, message)
+            expires = reply.get("expires_at")
+            if code is None and isinstance(expires, int) and not isinstance(expires, bool):
+                await self.emit(
+                    "health.reauth.state",
+                    {"flow_id": p["flow_id"], "vendor": vendor, "state": "done", "expires_at": expires},
+                )
+            return
+        code, message, _ = await self._backend.health_reauth(
+            "reauth.cancel", vendor=vendor, flow_id=p["flow_id"]
+        )
         await self._result(seq, code is None, code, message)
 
     def _watch_reauth(self, flow_id: str | None) -> None:

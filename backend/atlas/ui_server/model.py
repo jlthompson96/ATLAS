@@ -24,16 +24,16 @@ DEFAULT_LAYOUTS: Final[Json] = {
     "kiosk": {
         "top": "clock",
         "left": ["system", "email", "discord", "calendar"],
-        "right": ["pending", "research", "egress_audit", "markets"],
+        "right": ["pending", "research", "digest", "egress_audit", "markets"],
         "bottom": "transcript",
     },
     "remote": {
         "top": "clock",
         "left": ["system", "weather", "email", "discord", "calendar"],
-        "right": ["pending", "research", "markets", "portfolio", "egress_audit"],
+        "right": ["pending", "research", "digest", "markets", "portfolio", "egress_audit"],
         "bottom": "transcript",
     },
-    "compact": {"left": ["pending", "research", "system", "portfolio"], "right": [], "bottom": "transcript"},
+    "compact": {"left": ["pending", "research", "digest", "system", "portfolio"], "right": [], "bottom": "transcript"},
 }
 
 _DROP_ON: Final = frozenset({"denied", "expired", "executed", "failed", "withdrawn"})

@@ -8,6 +8,7 @@
   import Alerts from './ui/Alerts.svelte';
   import LiveRegions from './ui/LiveRegions.svelte';
   import Notices from './ui/Notices.svelte';
+  import HealthReauthDialog from './panels/HealthReauthDialog.svelte';
   import ReauthDialog from './panels/ReauthDialog.svelte';
   import TopBar from './ui/TopBar.svelte';
 
@@ -76,6 +77,7 @@
 
 <Notices />
 {#if store.reauth}<ReauthDialog />{/if}
+{#if store.healthReauth}<HealthReauthDialog />{/if}
 
 <style>
   .skip {

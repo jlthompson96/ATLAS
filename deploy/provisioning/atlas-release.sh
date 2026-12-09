@@ -242,11 +242,11 @@ restart_units() {
 }
 
 # build_venv NAME LOCK WHEELS DEST: create the venv and install the locked wheels as an unprivileged user, in RAM
-# (RuntimeDirectory, tmpfs, removed by systemd when the builder exits). pip itself is removed afterwards unless the lock
-# pins it: the services never need it, and it is ~13 MB a venv. The venv comes back as a tar stream on stdout (the
-# builder's own output goes to stderr), so no file is left behind under a dynamic UID that systemd may hand out again.
-# Root extracts it without owners or modes and accepts only regular files (no hard links), directories, and the
-# interpreter symlinks a venv has (bin/python* -> python3 or /usr/bin/python3, lib64 -> lib).
+# (PrivateTmp tmpfs via mktemp; PC-7: no RuntimeDirectory — builds do not use /run/atlas-build). pip itself is removed
+# afterwards unless the lock pins it: the services never need it, and it is ~13 MB a venv. The venv comes back as a tar
+# stream on stdout (the builder's own output goes to stderr), so no file is left behind under a dynamic UID that systemd
+# may hand out again. Root extracts it without owners or modes and accepts only regular files (no hard links),
+# directories, and the interpreter symlinks a venv has (bin/python* -> python3 or /usr/bin/python3, lib64 -> lib).
 build_venv() {
   local name="$1" lock="$2" wheels="$3" dest="$4" target
   command -v systemd-run >/dev/null || die "systemd-run is required to build as an unprivileged user"
@@ -254,7 +254,7 @@ build_venv() {
   # The single quotes are intended (SC2016): /tmp inside PrivateTmp=yes, $1 and $2 expand in the unprivileged inner shell.
   # shellcheck disable=SC2016
   systemd-run --quiet --pipe --wait --collect \
-    -p DynamicUser=yes -p RuntimeDirectory="atlas-build/$name" \
+    -p DynamicUser=yes \
     -p PrivateTmp=yes -p PrivateNetwork=yes -p NoNewPrivileges=yes -p ProtectSystem=strict -p ProtectHome=yes \
     /bin/sh -c 'set -eu; exec 3>&1 1>&2; v="$(mktemp -d /tmp/venv.XXXXXX)"; /usr/bin/python3 -I -m venv "$v"
       "$v/bin/python" -I -m pip --isolated install --quiet --no-cache-dir --no-index --find-links "$1" \
@@ -263,7 +263,6 @@ build_venv() {
       tar -C "$v" -cf - . >&3' sh "$wheels" "$lock" </dev/null |
     tar -x -C "$dest" --no-same-owner --no-same-permissions --no-overwrite-dir ||
     die "building the venv for $name failed"
-  rmdir /run/atlas-build 2>/dev/null || true # systemd removed atlas-build/<name>, but not the parent it created
   if [ -n "$(find "$dest" \( -type b -o -type c -o -type p -o -type s \) -print -quit)" ]; then
     die "the venv for $name contains special files"
   fi

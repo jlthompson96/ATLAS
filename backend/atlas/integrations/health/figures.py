@@ -1,4 +1,4 @@
-"""Fetch and normalize daily Withings / Oura summaries for ``health.figures``."""
+"""Fetch and normalize daily Withings / Oura / Hevy summaries for ``health.figures``."""
 
 from __future__ import annotations
 
@@ -13,13 +13,15 @@ log = logging.getLogger("atlas.health.figures")
 
 WITHINGS_HOST: Final = "wbsapi.withings.net"
 OURA_HOST: Final = "api.ouraring.com"
+HEVY_HOST: Final = "api.hevyapp.com"
+ALLOWED_HOSTS: Final = frozenset({WITHINGS_HOST, OURA_HOST, HEVY_HOST})
 MAX_BYTES: Final = 256 * 1024
 UA: Final = "atlas-health/1.0"
 
 
 def _https_get(url: str, headers: dict[str, str], timeout: float = 20.0) -> bytes:
     parsed = urllib.parse.urlsplit(url)
-    if parsed.scheme != "https" or parsed.hostname not in {WITHINGS_HOST, OURA_HOST} or parsed.port is not None:
+    if parsed.scheme != "https" or parsed.hostname not in ALLOWED_HOSTS or parsed.port is not None:
         raise ValueError("host not allowlisted")
     opener = urllib.request.build_opener()
     req = urllib.request.Request(url, headers={**headers, "User-Agent": UA})  # noqa: S310
@@ -34,7 +36,7 @@ def _https_get(url: str, headers: dict[str, str], timeout: float = 20.0) -> byte
 
 def _https_post_form(url: str, fields: dict[str, str], headers: dict[str, str] | None = None) -> bytes:
     parsed = urllib.parse.urlsplit(url)
-    if parsed.scheme != "https" or parsed.hostname not in {WITHINGS_HOST, OURA_HOST} or parsed.port is not None:
+    if parsed.scheme != "https" or parsed.hostname not in ALLOWED_HOSTS or parsed.port is not None:
         raise ValueError("host not allowlisted")
     data = urllib.parse.urlencode(fields).encode("utf-8")
     opener = urllib.request.build_opener()
@@ -160,3 +162,127 @@ def fetch_oura_daily(access_token: str) -> dict[str, Any]:
         if isinstance(day, str) and len(day) <= 16:
             out[f"{key}_day"] = day
     return out
+
+
+def fetch_hevy_last_workout(api_key: str) -> dict[str, Any]:
+    """Last workout summary only (title, day, counts). Never includes set lists or notes."""
+    try:
+        body = _https_get(
+            f"https://{HEVY_HOST}/v1/workouts?page=1&pageSize=1",
+            {"api-key": api_key, "Accept": "application/json"},
+        )
+        doc = json.loads(body.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError, urllib.error.URLError):
+        log.warning("hevy workouts fetch failed")
+        return {}
+    if not isinstance(doc, dict):
+        return {}
+    workouts = doc.get("workouts")
+    if not isinstance(workouts, list) or not workouts or not isinstance(workouts[0], dict):
+        return {"source": "hevy"}
+    w = workouts[0]
+    out: dict[str, Any] = {"source": "hevy"}
+    title = w.get("title")
+    if isinstance(title, str) and title.strip() and len(title) <= 80:
+        out["last_title"] = title.strip()[:80]
+    start = w.get("start_time")
+    if isinstance(start, str) and len(start) >= 10:
+        # ISO date prefix only (no full timestamp prose in the planner).
+        out["last_day"] = start[:10]
+    exercises = w.get("exercises")
+    if isinstance(exercises, list):
+        out["exercise_count"] = min(len(exercises), 200)
+        sets = 0
+        for ex in exercises[:50]:
+            if not isinstance(ex, dict):
+                continue
+            ex_sets = ex.get("sets")
+            if isinstance(ex_sets, list):
+                sets += len(ex_sets)
+        out["set_count"] = min(sets, 2000)
+    start_s, end_s = w.get("start_time"), w.get("end_time")
+    if isinstance(start_s, str) and isinstance(end_s, str) and len(start_s) >= 19 and len(end_s) >= 19:
+        try:
+            # Rough duration from ISO strings without importing datetime parsers that log.
+            from datetime import datetime
+
+            t0 = datetime.fromisoformat(start_s.replace("Z", "+00:00"))
+            t1 = datetime.fromisoformat(end_s.replace("Z", "+00:00"))
+            secs = int((t1 - t0).total_seconds())
+            if 0 < secs < 86_400:
+                out["duration_min"] = secs // 60
+        except ValueError:
+            pass
+    return out
+
+
+def exchange_withings_code(client_id: str, client_secret: str, code: str, redirect_uri: str) -> dict[str, str]:
+    body = _https_post_form(
+        f"https://{WITHINGS_HOST}/v2/oauth2",
+        {
+            "action": "requesttoken",
+            "grant_type": "authorization_code",
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "code": code,
+            "redirect_uri": redirect_uri,
+        },
+    )
+    doc = json.loads(body.decode("utf-8"))
+    if not isinstance(doc, dict) or doc.get("status") != 0:
+        raise OSError("withings code exchange refused")
+    inner = doc.get("body")
+    if not isinstance(inner, dict):
+        raise OSError("withings exchange shape")
+    access = inner.get("access_token")
+    refresh = inner.get("refresh_token")
+    if not isinstance(access, str) or not isinstance(refresh, str):
+        raise OSError("withings tokens missing")
+    return {"access_token": access, "refresh_token": refresh}
+
+
+def exchange_oura_code(client_id: str, client_secret: str, code: str, redirect_uri: str) -> dict[str, str]:
+    body = _https_post_form(
+        f"https://{OURA_HOST}/oauth/token",
+        {
+            "grant_type": "authorization_code",
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "code": code,
+            "redirect_uri": redirect_uri,
+        },
+    )
+    doc = json.loads(body.decode("utf-8"))
+    if not isinstance(doc, dict):
+        raise OSError("oura exchange shape")
+    access = doc.get("access_token")
+    refresh = doc.get("refresh_token")
+    if not isinstance(access, str) or not isinstance(refresh, str):
+        raise OSError("oura tokens missing")
+    return {"access_token": access, "refresh_token": refresh}
+
+
+def withings_consent_url(client_id: str, redirect_uri: str, state: str) -> str:
+    q = urllib.parse.urlencode(
+        {
+            "response_type": "code",
+            "client_id": client_id,
+            "state": state,
+            "scope": "user.metrics,user.activity",
+            "redirect_uri": redirect_uri,
+        }
+    )
+    return f"https://account.withings.com/oauth2_user/authorize2?{q}"
+
+
+def oura_consent_url(client_id: str, redirect_uri: str, state: str) -> str:
+    q = urllib.parse.urlencode(
+        {
+            "response_type": "code",
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "scope": "daily",
+            "state": state,
+        }
+    )
+    return f"https://cloud.ouraring.com/oauth/authorize?{q}"

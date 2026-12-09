@@ -283,8 +283,14 @@ class UiServer:
             if bad:
                 return _text(HTTPStatus.BAD_REQUEST, f"Unknown type: {bad[0]}")
             types = frozenset(raw_types)
+        # PR-N8: file read off the event-loop thread (api_rows scans journal files).
+        from concurrent.futures import ThreadPoolExecutor
+
+        journal = self.journal
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            entries = pool.submit(journal.api_rows, limit=limit, types=types).result(timeout=10)
         body = json.dumps(
-            {"ok": True, "entries": self.journal.api_rows(limit=limit, types=types)},
+            {"ok": True, "entries": entries},
             ensure_ascii=False,
             separators=(",", ":"),
         ).encode("utf-8")
@@ -587,6 +593,13 @@ class UiServer:
         if self.cfg.google_socket is None:
             return "NOT_AVAILABLE", "Google isn't connected to this ATLAS", {}
         return await GoogleClient(self.cfg.google_socket).call(op, **fields)
+
+    async def health_reauth(self, op: str, **fields: Any) -> tuple[str | None, str | None, Json]:
+        if self.cfg.health_socket is None:
+            return "NOT_AVAILABLE", "Health isn't connected to this ATLAS", {}
+        from atlas.integrations.health.link import HealthClient
+
+        return await HealthClient(self.cfg.health_socket).call(op, **fields)
 
     # --- devices from the HUD (events.v1 1.10.0) ----------------------------------------------------
 

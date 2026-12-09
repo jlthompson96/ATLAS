@@ -1025,6 +1025,27 @@ class GetOura(Tool):
         return text_output(gen("oura: {body}", body=", ".join(parts)[:400] or "no fields"))
 
 
+class GetHevy(Tool):
+    name = "get_hevy"
+    tag = ToolTag.READ
+    description = (
+        "The owner's latest Hevy workout summary held by ATLAS (title, day, exercise and set counts). "
+        "Repeat those fields; do not invent workouts or set details."
+    )
+    args = Obj({})
+
+    def __init__(self, health: HealthFigures) -> None:
+        self._health = health
+
+    async def run(self, args: Mapping[str, Any], prepared: Prepared, decision: Decision, rc: RequestCtx) -> ToolOutput:
+        fig = self._health.latest
+        block = fig.get("hevy") if isinstance(fig, dict) else None
+        if not isinstance(block, dict) or not block:
+            return text_output(t("hevy: not connected or no recent workout"))
+        parts = [f"{k}={v}" for k, v in sorted(block.items()) if k != "source"]
+        return text_output(gen("hevy: {body}", body=", ".join(parts)[:400] or "no fields"))
+
+
 class QueueResearch(Tool):
     name = "queue_research"
     tag = ToolTag.QUEUE
@@ -1176,5 +1197,6 @@ def all_tool_types() -> Sequence[type[Tool]]:
         McpSearch,
         GetWithings,
         GetOura,
+        GetHevy,
         ProposeAction,
     )

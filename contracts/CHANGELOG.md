@@ -2,6 +2,9 @@
 
 | Date | Contract | Revision | Change |
 |---|---|---|---|
+| 2026-12-08 | services.md | 1.13.1 | Proposal 2026-12-08-drop-search-from-audit-writers (PC-5): `atlas-search` is not an `atlas-audit-clients` member (SearXNG writes no audit records). |
+| 2026-12-08 | services.md | 1.13.0 | Proposal 2026-12-08-hevy-and-health-reauth, approved by the owner (Forward Roadmap): `atlas-health` gains Hevy (`hevy-api-key`, CONNECT `api.hevyapp.com`), planner tool `get_hevy`, and `health.figures.hevy`. |
+| 2026-12-08 | events.v1 | 1.13.0 | Same proposal: client `health.reauth` and server `health.reauth.state` (Withings/Oura; mirror Google reauth; HUD paste; step-up on finish). |
 | 2026-11-16 | all | 1.0.0 | Initial v1 contracts from Step C0, approved by the owner, including the 12 decisions beyond PLAN.md (calendar in `atlas-google`, two Discord bots, `atlas-fallback`, per-caller proxy ports, server-side per-device privacy, hash-bound approvals, new event types, `host.status` fields, extra state transitions, hostd leases, hostd source-IP access, code releases). |
 | 2026-11-16 | hostd.v1 | 1.1.0 | Proposal 2026-11-16-hostd-1.1, approved by the owner: `PowerInfo.booted_at`; wake claims measured from the wake-cycle start (resume or boot) with a 90 s upper bound; nullable `preferred_sleep_state`; `default` error response (404/405/500); `BODY_TOO_LARGE`, `INVALID_LEASE_ID`, `LEASE_LIMIT` under 400; GPU and activity description clarifications. |
 | 2026-11-16 | events.v1 | 1.1.0 | Proposal 2026-11-16-hud-activity-heartbeat, approved by the owner: client message `activity.ping` (empty payload, no reply, at most once every 30 s on real input); inactivity rule stated in `PrivacyMode` and README. |

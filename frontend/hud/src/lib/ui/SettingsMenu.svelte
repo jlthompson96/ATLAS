@@ -141,6 +141,10 @@
         {#if store.canManageDevices}
           <button class="btn" type="button" onclick={() => (devicesOpen = true)}>Devices…</button>
         {/if}
+        {#if store.canApprove}
+          <button class="btn" type="button" onclick={() => void store.startHealthReauth('withings')}>Reconnect Withings…</button>
+          <button class="btn" type="button" onclick={() => void store.startHealthReauth('oura')}>Reconnect Oura…</button>
+        {/if}
         <button class="btn" type="button" onclick={() => store.requestSync()}>Resync</button>
       </div>
 

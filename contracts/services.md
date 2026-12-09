@@ -1,6 +1,6 @@
 # ATLAS services, v1
 
-**Schema revision:** 1.12.0 · **Sources:** PLAN.md §0.2, §1.2, §2.9–2.16, §5.1–5.3 · Versioning rules: [README.md](README.md)
+**Schema revision:** 1.13.1 · **Sources:** PLAN.md §0.2, §1.2, §2.9–2.16, §5.1–5.3 · Versioning rules: [README.md](README.md)
 
 This file is the single source for service names, Unix users, listeners, secrets and egress allowlists. nftables rules, systemd units, the egress proxy config and the audit `actor` enum are all generated from or checked against it.
 
@@ -22,7 +22,7 @@ Each Pi service runs as its own system user, named the same as the service (`atl
 | `atlas-search` | `atlas-search` | Pi | SearXNG, private instance | Phase 5 |
 | `atlas-panels` | `atlas-panels` | Pi | Weather (Open-Meteo) | Phase 4 |
 | `atlas-mcp` | `atlas-mcp` | Pi | MCP tool bridge for planner weather/search (ATLAS-owned tools behind `mcp.sock`) | Phase 5 |
-| `atlas-health` | `atlas-health` | Pi | Withings + Oura **reader** (OAuth; structured daily figures into core) | Phase 5 |
+| `atlas-health` | `atlas-health` | Pi | Withings + Oura **reader** (OAuth) and Hevy **reader** (personal API key); structured daily / last-workout figures into core | Phase 5 |
 | `atlas-market` | `atlas-market` | Pi | Quotes, portfolio ledger, encrypted portfolio file | Phase 4 |
 | `atlas-fallback` | `atlas-fallback` | Pi | Pi fallback LLM for intent routing (`PiLocalBackend`), separate process so it can be preempted and memory-capped | Phase 1 (**new in C0**) |
 | `atlas-kiosk` | `atlas-kiosk` | Pi | Chromium kiosk session (loopback only) | Phase 2 |
@@ -41,7 +41,7 @@ Each Pi service runs as its own system user, named the same as the service (`atl
 | Listener | Bound to | Who connects | Notes |
 |---|---|---|---|
 | `atlas-ui` HTTPS + WSS (`/ws/events`) | Pi LAN IP `:443` and `127.0.0.1:443` | LAN browsers, the kiosk | TLS from the ATLAS local CA; device token cookie + Origin check (§4.5). Binds 443 via `AmbientCapabilities=CAP_NET_BIND_SERVICE`. |
-| `atlas-core` control socket | `/run/atlas/core.sock` | `atlas-ui`, `atlas-voice`, `atlas-google`, `atlas-discord`, `atlas-panels`, `atlas-mcp`, `atlas-health`, `atlas-market`, `atlas-research`, `atlas-fallback` | Unix socket; peer identity from `SO_PEERCRED`. `atlas-research` may call `ping`, `research.subscribe` (receives `research.enqueue`, `research.kill`, `research.kill_all`, and `research.schedule_sync` — never HUD events or private items), `research.progress`, `research.complete`, `research.summarize` (runs the `tools=None` evidence summary on `atlas-core`'s LLM link so `atlas-research` keeps `PrivateNetwork=yes`), `research.schedule_ack`, `research.power_state`, `research.wake`, `research.wake_complete`, `research.sleep` (`SCHEDULED_RESEARCH` / `QUEUE_DRAINED` only, policy-checked in `atlas-core`), `panel.publish` (`digest` only), `alert.publish` (`WAKE_FAILED` only), and `research.trail` (one `TrailEntry` for a task it reported in `research.progress`; since 1.10.0). `atlas-ui` may call `task.trail.get` (since 1.10.0). `atlas-health` may call `health.figures` (structured daily Withings/Oura figures for planner tools; kept in atlas-core memory only, never sent to the HUD) and `alert.publish` (`HEALTH_REAUTH_DUE` only). `atlas-core` keeps trails in `research-trail.jsonl*` in its `StateDirectory`: one file per UTC day, deleted after 30 days, at most 4 MiB per file. |
+| `atlas-core` control socket | `/run/atlas/core.sock` | `atlas-ui`, `atlas-voice`, `atlas-google`, `atlas-discord`, `atlas-panels`, `atlas-mcp`, `atlas-health`, `atlas-market`, `atlas-research`, `atlas-fallback` | Unix socket; peer identity from `SO_PEERCRED`. `atlas-research` may call `ping`, `research.subscribe` (receives `research.enqueue`, `research.kill`, `research.kill_all`, and `research.schedule_sync` — never HUD events or private items), `research.progress`, `research.complete`, `research.summarize` (runs the `tools=None` evidence summary on `atlas-core`'s LLM link so `atlas-research` keeps `PrivateNetwork=yes`), `research.schedule_ack`, `research.power_state`, `research.wake`, `research.wake_complete`, `research.sleep` (`SCHEDULED_RESEARCH` / `QUEUE_DRAINED` only, policy-checked in `atlas-core`), `panel.publish` (`digest` only), `alert.publish` (`WAKE_FAILED` only), and `research.trail` (one `TrailEntry` for a task it reported in `research.progress`; since 1.10.0). `atlas-ui` may call `task.trail.get` (since 1.10.0). `atlas-health` may call `health.figures` (structured daily Withings/Oura and Hevy last-workout figures for planner tools `get_withings` / `get_oura` / `get_hevy`; kept in atlas-core memory only, never sent to the HUD) and `alert.publish` (`HEALTH_REAUTH_DUE` only). `atlas-core` keeps trails in `research-trail.jsonl*` in its `StateDirectory`: one file per UTC day, deleted after 30 days, at most 4 MiB per file. |
 | `atlas-voice` socket | `/run/atlas/voice.sock` | `atlas-ui` only | Newline JSON; peer identity from `SO_PEERCRED`. `ping` (no payload). `stt` (one recording of base64 PCM, answered with the text). `tts` (text in, optional `voice` id, a stream of PCM chunks out). `set_voice` (a `voice` id; switches the default). An unknown id is `INVALID_MESSAGE`. The id list stays in `backend/atlas/voice/models.py`, not in this contract. Audio is held in memory only, never logged or written to disk (ADR 0003). |
 | `atlas-market` socket | `/run/atlas/market.sock` | `atlas-ui` only | Newline JSON, one request per connection; peer identity from `SO_PEERCRED`. Operations: `portfolio.unlock` (the passphrase), `portfolio.import.preview` (the CSV text), `portfolio.import.save`, `portfolio.import.discard` (the HUD's CSV import, events.v1 1.4.0), `portfolio.alert_rule` (one alert-rule change, events.v1 1.7.0), `markets.refresh` (one quote round now if credits allow, events.v1 1.9.0), `ping` (no payload). Answers are `{"ok": true, ...}` or `{"ok": false, "code", "message"?}` with codes `BAD_PASSPHRASE`, `RATE_LIMITED`, `BUSY`, `NOT_AVAILABLE`, `PORTFOLIO_LOCKED`, `IMPORT_INVALID`, `UNKNOWN_IMPORT`, `RULE_INVALID`, `UNKNOWN_RULE`, and `INVALID_MESSAGE` for anything malformed, too long or unknown. The passphrase and the derived key never leave atlas-market's memory and are never logged (D21). The CSV text is held in atlas-market's memory only while it is parsed, and the parsed pending import until it is saved, discarded or 10 minutes pass; neither is logged or written anywhere but the encrypted portfolio file. |
 | `atlas-google` socket | `/run/atlas/google.sock` | `atlas-ui` only | Newline JSON, one request per connection; peer identity from `SO_PEERCRED`. Operations: `reauth.start`, `reauth.finish` (the address the browser landed on after consent), `reauth.cancel` (the HUD's Google reconnect, events.v1 1.8.0), `reauth.status` (read-only: a flow's state; atlas-ui asks it only for a flow that can finish on its own, i.e. on the Mac dev server), `ping` (no payload). Answers are `{"ok": true, ...}` or `{"ok": false, "code", "message"?}` with codes `REAUTH_INVALID`, `UNKNOWN_FLOW`, `EXPIRED`, `GOOGLE_REFUSED`, `ACCOUNT_CHANGED`, `RATE_LIMITED`, `NOT_AVAILABLE`, and `INVALID_MESSAGE` for anything malformed, too long or unknown. atlas-ui checks the device and consumes the step-up token on `core.sock` (`stepup.consume`) before forwarding `reauth.finish`; the token never reaches atlas-google. The pasted address, the code, the PKCE verifier and the tokens stay in atlas-google's memory and are never logged. No loopback redirect listener on the Pi (the Mac dev server only). atlas-google may also call `alert.publish` on `core.sock`, for `GOOGLE_REAUTH_DUE` only. |
@@ -80,7 +80,7 @@ Unix sockets live in `/run/atlas/` (tmpfs), created by systemd socket units with
 | Socket | Group | Members |
 |---|---|---|
 | `core.sock` | `atlas-core-clients` | the `atlas-core` clients listed above |
-| `audit.sock` | `atlas-audit-clients` | every Pi service that writes audit records |
+| `audit.sock` | `atlas-audit-clients` | every Pi service that writes audit records (`atlas-search` is not a member: SearXNG writes none; PC-5) |
 | `executor.sock` | `atlas-core` | `atlas-core` only |
 | `fallback.sock` | `atlas-core` | `atlas-core` only |
 | `egress-research.sock` | `atlas-research` | `atlas-research` only |
@@ -105,7 +105,7 @@ Hostnames each caller may reach **through `atlas-egress`**:
 | `atlas-executor` | CONNECT | `gmail.googleapis.com`, `oauth2.googleapis.com`, `discord.com` | Phase 6 |
 | `atlas-panels` | CONNECT | `api.open-meteo.com` | Fixed URL template (§2.15) |
 | `atlas-mcp` | CONNECT | `api.open-meteo.com` | Same Open-Meteo host as panels; ATLAS-owned weather tool only |
-| `atlas-health` | CONNECT | `wbsapi.withings.net`, `api.ouraring.com` | Token exchange + daily summaries; browser consent off-Pi |
+| `atlas-health` | CONNECT | `wbsapi.withings.net`, `api.ouraring.com`, `api.hevyapp.com` | Withings/Oura token exchange + daily summaries (browser consent off-Pi); Hevy personal API (read-only last workout) |
 | `atlas-market` | CONNECT | `api.twelvedata.com` | Provider per D19; switching provider changes this row |
 | `atlas-search` | CONNECT | `cse.google.com`, `en.wikipedia.org`, `search.brave.com`, `www.bing.com`, `www.google.com` | Phase 5 (ADR 0005: `brave`, `google cse`, `bing`, `wikipedia`) |
 | `atlas-research` | research API | Any public host, subject to the denylist, provenance rules, budgets and the private-address block (§2.13) | Phase 5 |
@@ -128,7 +128,7 @@ Credential names are the `LoadCredentialEncrypted=` IDs. A service can read only
 | `atlas-discord` | `discord-reader-bot-token` |
 | `atlas-executor` | `google-oauth-client`, `google-send-refresh-token` (`gmail.send`), `discord-poster-bot-token` |
 | `atlas-market` | `twelvedata-api-key`. The portfolio key is **not** a credential: it is derived from the passphrase and held in RAM only (D21). |
-| `atlas-health` | `withings-oauth-client`, `withings-refresh-token`, `oura-oauth-client`, `oura-refresh-token` |
+| `atlas-health` | `withings-oauth-client`, `withings-refresh-token`, `oura-oauth-client`, `oura-refresh-token`, `hevy-api-key` |
 | `atlas-backup` | `backup-repo-password` (restic repository password; the owner keeps a paper copy offline) |
 | `atlas-egress`, `atlas-voice`, `atlas-research`, `atlas-search`, `atlas-panels`, `atlas-mcp`, `atlas-fallback`, `atlas-kiosk` | none |
 

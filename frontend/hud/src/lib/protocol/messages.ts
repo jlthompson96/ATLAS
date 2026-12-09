@@ -48,6 +48,7 @@ const SHAPES: Record<ServerType, Shape> = {
   'tts.audio': { utterance_id: 'string', chunk: 'number', t_play: 'number', sample_rate: 'number', pcm: 'string', final: 'boolean' },
   'portfolio.preview': { import_id: 'string', expires_at: 'number', changes: 'array', skipped: 'array', unchanged: 'number' },
   'google.reauth.state': { flow_id: 'string', state: 'string' },
+  'health.reauth.state': { flow_id: 'string', vendor: 'string', state: 'string' },
   'pairing.code': { code_id: 'string', pairing_code: 'string', role: 'string', expires_at: 'number' },
   'pairing.redeemed': { code_id: 'string', device: 'object' },
   'devices.listed': { devices: 'array' },

@@ -9,9 +9,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -69,6 +71,11 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _open(opener: urllib.request.OpenerDirector, request: urllib.request.Request) -> bytes:
+    with opener.open(request, timeout=HTTP_TIMEOUT_S) as resp:
+        return bytes(resp.read(MAX_RESPONSE + 1))
+
+
 def _request(url: str, token: str, *, data: bytes | None = None) -> Json | list[Any]:
     """One GET or POST. Blocking: call it in a thread. ``data`` set ⇒ POST JSON body."""
     parts = urllib.parse.urlsplit(url)
@@ -86,15 +93,31 @@ def _request(url: str, token: str, *, data: bytes | None = None) -> Json | list[
     )
     opener = urllib.request.build_opener(_NoRedirect)  # HTTPS_PROXY (atlas-egress on the Pi) is honoured
     try:
-        with opener.open(request, timeout=HTTP_TIMEOUT_S) as resp:
-            raw = resp.read(MAX_RESPONSE + 1)
+        raw = _open(opener, request)
     except urllib.error.HTTPError as exc:
+        code = exc.code
+        retry_after = exc.headers.get("Retry-After") if exc.headers else None
         exc.close()
-        if exc.code == 401:
+        if code == 429:
+            # DR-N7: honour Retry-After once.
+            delay = 1.0
+            if isinstance(retry_after, str):
+                with contextlib.suppress(ValueError):
+                    delay = min(max(float(retry_after), 0.1), 30.0)
+            time.sleep(delay)
+            try:
+                raw = _open(opener, request)
+            except urllib.error.HTTPError as retry_exc:
+                retry_exc.close()
+                raise ApiError(f"{parts.path.rsplit('/', 1)[-1] or 'call'}: HTTP {retry_exc.code}") from None
+            except (OSError, ValueError, http.client.HTTPException) as retry_exc:
+                raise ApiError(f"Discord isn't reachable ({type(retry_exc).__name__})") from None
+        elif code == 401:
             raise AccessExpired("bot token rejected") from None
-        if exc.code == 403:
+        elif code == 403:
             raise Forbidden(f"{parts.path.rsplit('/', 1)[-1] or 'call'}: HTTP 403") from None
-        raise ApiError(f"{parts.path.rsplit('/', 1)[-1] or 'call'}: HTTP {exc.code}") from None
+        else:
+            raise ApiError(f"{parts.path.rsplit('/', 1)[-1] or 'call'}: HTTP {code}") from None
     except (OSError, ValueError, http.client.HTTPException) as exc:
         raise ApiError(f"Discord isn't reachable ({type(exc).__name__})") from None
     if len(raw) > MAX_RESPONSE:

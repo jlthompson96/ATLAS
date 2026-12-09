@@ -47,6 +47,10 @@ def summarize_entry(entry_type: str, payload: Mapping[str, Any]) -> str:
         return f"alert {payload.get('code')} {payload.get('message', '')}".rstrip()
     if entry_type == "privacy.mode":
         return f"privacy {'on' if payload.get('on') else 'off'}"
+    if entry_type == "health.reauth.state":
+        vendor = payload.get("vendor")
+        state = payload.get("state")
+        return f"Health reauth ({vendor}): {state}"
     if entry_type == "google.reauth.state":
         return f"google reauth {payload.get('state', '?')}"
     return json.dumps(dict(payload), ensure_ascii=False)[:200]

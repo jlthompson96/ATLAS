@@ -35,6 +35,8 @@ class UiConfig:
     market_socket: Path | None = None
     #: atlas-google (``/run/atlas/google.sock``, services.md 1.8.0). ``None``: google.reauth answers NOT_AVAILABLE.
     google_socket: Path | None = None
+    #: atlas-health (``/run/atlas/health.sock``, services.md 1.13.0). ``None``: health.reauth answers NOT_AVAILABLE.
+    health_socket: Path | None = None
     #: Addresses to bind: the Pi's LAN IP and loopback (services.md section 2). Never 0.0.0.0 by default.
     hosts: tuple[str, ...] = ("127.0.0.1",)
     #: Extra Origins (``https://atlas.lan``) besides the loopback names.
@@ -77,6 +79,7 @@ def load_config(
     voice_socket: Path | None = None,
     market_socket: Path | None = None,
     google_socket: Path | None = None,
+    health_socket: Path | None = None,
     hosts: tuple[str, ...] = ("127.0.0.1",),
     extra_origins: tuple[str, ...] = (),
 ) -> UiConfig:
@@ -100,6 +103,7 @@ def load_config(
         voice_socket=voice_socket,
         market_socket=market_socket,
         google_socket=google_socket,
+        health_socket=health_socket,
         hosts=hosts,
         extra_origins=extra_origins,
     )

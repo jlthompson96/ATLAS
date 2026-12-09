@@ -1,10 +1,11 @@
-"""Structured Withings / Oura daily figures in atlas-core memory (services.md 1.12.0)."""
+"""Structured Withings / Oura / Hevy figures in atlas-core memory (services.md 1.13.0)."""
 
 from __future__ import annotations
 
 from typing import Any, Final
 
 MAX_KEYS: Final = 32
+VENDORS: Final = frozenset({"withings", "oura", "hevy"})
 
 
 class HealthFiguresRefused(ValueError):
@@ -16,7 +17,7 @@ def _num(value: Any, lo: float, hi: float) -> bool:
 
 
 def check_health_figures(payload: Any) -> dict[str, Any] | None:
-    """``None`` clears; otherwise ``{as_of, withings?, oura?}`` with bounded numeric daily fields."""
+    """``None`` clears; otherwise ``{as_of, withings?, oura?, hevy?}`` with bounded fields."""
     if payload is None:
         return None
     if not isinstance(payload, dict) or "as_of" not in payload:
@@ -25,7 +26,7 @@ def check_health_figures(payload: Any) -> dict[str, Any] | None:
     if not isinstance(as_of, int) or isinstance(as_of, bool) or as_of < 0:
         raise HealthFiguresRefused("as_of")
     out: dict[str, Any] = {"as_of": as_of}
-    for vendor in ("withings", "oura"):
+    for vendor in ("withings", "oura", "hevy"):
         if vendor not in payload:
             continue
         block = payload[vendor]

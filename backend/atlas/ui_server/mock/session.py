@@ -62,16 +62,16 @@ DEFAULT_LAYOUTS: Final[Json] = {
     "kiosk": {
         "top": "clock",
         "left": ["system", "email", "discord", "calendar"],
-        "right": ["pending", "research", "egress_audit", "markets"],
+        "right": ["pending", "research", "digest", "egress_audit", "markets"],
         "bottom": "transcript",
     },
     "remote": {
         "top": "clock",
         "left": ["system", "weather", "email", "discord", "calendar"],
-        "right": ["pending", "research", "markets", "portfolio", "egress_audit"],
+        "right": ["pending", "research", "digest", "markets", "portfolio", "egress_audit"],
         "bottom": "transcript",
     },
-    "compact": {"left": ["pending", "research", "system", "portfolio"], "right": [], "bottom": "transcript"},
+    "compact": {"left": ["pending", "research", "digest", "system", "portfolio"], "right": [], "bottom": "transcript"},
 }
 
 
@@ -137,6 +137,7 @@ class Session:
         self._tokens: dict[str, int] = {}  # step-up token -> expires_at
         self._import_id: str | None = None  # the pending portfolio.import (canned)
         self._reauth: tuple[str, str, int] | None = None  # (flow_id, state, port) of the canned Google reconnect
+        self._health_reauth: tuple[str, str, str, int] | None = None  # flow_id, vendor, state, port
         t0 = self.clock.now()
         self._devices: list[Json] = [  # canned paired devices (events.v1 1.10.0 DeviceEntry, minus this_device)
             {"device_id": "dev-0a1b2c3d4e5f", "role": "kiosk", "device_name": "Kitchen display",
@@ -561,6 +562,70 @@ class Session:
             if panel is not None:
                 data = {**panel["data"], "auth": {"status": "ok", "expires_at": expires}}
                 await self.emit("panel.update", {**panel, "updated_at": self.clock.now(), "data": data})
+
+    async def _on_health_reauth(self, seq: int, p: Json) -> None:
+        """Canned Withings/Oura reconnect (events.v1 1.13.0)."""
+        if not self.device["can_approve"]:
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't reconnect health vendors")
+            return
+        vendor = p.get("vendor")
+        if vendor not in ("withings", "oura"):
+            await self._result(seq, False, "UNKNOWN_VENDOR", "Unknown health vendor")
+            return
+        if p["step"] == "start":
+            flow_id, state, port = (
+                f"h-{vendor}-{secrets.token_hex(4)}",
+                secrets.token_urlsafe(12),
+                49152 + secrets.randbelow(16000),
+            )
+            self._health_reauth = (flow_id, vendor, state, port)
+            host = (
+                "https://account.withings.com/oauth2_user/authorize2"
+                if vendor == "withings"
+                else "https://cloud.ouraring.com/oauth/authorize"
+            )
+            url = f"{host}?client_id=mock&redirect_uri=http%3A%2F%2F127.0.0.1%3A{port}%2F&state={state}&response_type=code"
+            await self._result(seq, True)
+            await self.emit(
+                "health.reauth.state",
+                {
+                    "flow_id": flow_id,
+                    "vendor": vendor,
+                    "state": "consent",
+                    "consent_url": url,
+                    "expires_at": self.clock.now() + 600_000,
+                },
+            )
+            return
+        flow = self._health_reauth
+        if flow is None or p["flow_id"] != flow[0]:
+            await self._result(seq, False, "UNKNOWN_FLOW", "That reconnect has ended; start again")
+            return
+        if p["step"] == "cancel":
+            self._health_reauth = None
+            await self._result(seq, True)
+            return
+        if not self._step_up_ok(p.get("step_up_token")):
+            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to reconnect health")
+            return
+        self._tokens.pop(str(p.get("step_up_token")), None)
+        flow_id, flow_vendor, state, port = flow
+        url = str(p["redirect_url"]).strip()
+        if (
+            vendor != flow_vendor
+            or not url.startswith(f"http://127.0.0.1:{port}/")
+            or f"state={state}" not in url
+            or "code=" not in url
+        ):
+            await self._result(seq, False, "REAUTH_INVALID", "That isn't the address this reconnect sent you to")
+            return
+        self._health_reauth = None
+        expires = self.clock.now() + 7 * 24 * 3600 * 1000
+        await self._result(seq, True)
+        await self.emit(
+            "health.reauth.state",
+            {"flow_id": flow_id, "vendor": vendor, "state": "done", "expires_at": expires},
+        )
 
     async def _on_action_decide(self, seq: int, p: Json) -> None:
         action = self.model.actions.get(p["action_id"])

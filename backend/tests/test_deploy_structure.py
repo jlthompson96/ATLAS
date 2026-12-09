@@ -26,6 +26,8 @@ SERVICES_MD = (REPO / "contracts" / "services.md").read_text(encoding="utf-8")
 PI_SERVICES = sorted(_services_md_pi_services())
 # Services that never write audit records: the kiosk (a browser), and the backup (no socket, no network; ADR 0002).
 NON_AUDIT = {"atlas-kiosk", "atlas-backup"}
+# PC-5: still an audit-record actor enum value, but not in atlas-audit-clients (writes none).
+NO_AUDIT_SOCKET = {"atlas-search"}
 # Root helper units that belong to a service but are not service users (services.md section 1, atlas-backup row).
 HELPER_UNITS = ["atlas-backup-mount"]
 
@@ -464,7 +466,7 @@ MULTI_CONSUMER_GROUPS = {p: g for p, g in md_socket_groups().items() if g.endswi
 
 
 def md_audit_writers() -> set[str]:
-    return set(PI_SERVICES) - NON_AUDIT
+    return set(PI_SERVICES) - NON_AUDIT - NO_AUDIT_SOCKET
 
 
 def md_core_clients() -> set[str]:
