@@ -632,9 +632,7 @@ class Session:
                     {"flow_id": p["flow_id"], "vendor": vendor, "state": "done", "expires_at": expires},
                 )
             return
-        code, message, _ = await self._backend.health_reauth(
-            "reauth.cancel", vendor=vendor, flow_id=p["flow_id"]
-        )
+        code, message, _ = await self._backend.health_reauth("reauth.cancel", vendor=vendor, flow_id=p["flow_id"])
         await self._result(seq, code is None, code, message)
 
     def _watch_reauth(self, flow_id: str | None) -> None:

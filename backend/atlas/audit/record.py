@@ -107,7 +107,7 @@ SERVICE_CREDENTIALS: Final[dict[str, frozenset[str]]] = {
     "atlas-executor": frozenset({"google-oauth-client", "google-send-refresh-token", "discord-poster-bot-token"}),
     "atlas-market": frozenset({"twelvedata-api-key"}),
     "atlas-health": frozenset(
-        {"withings-oauth-client", "withings-refresh-token", "oura-oauth-client", "oura-refresh-token"}
+        {"withings-oauth-client", "withings-refresh-token", "oura-oauth-client", "oura-refresh-token", "hevy-api-key"}
     ),
 }
 # Kinds acknowledged only after fsync (PLAN 2.12: write actions are write-ahead logged; the rest of

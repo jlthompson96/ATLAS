@@ -75,6 +75,7 @@ resolve_target() {
   case "$PI_HOST" in *.example.org | *.example.com | *.example.net) die "PI_HOST is still a placeholder" ;; esac
 }
 
+# shellcheck disable=SC2029 # the remote command is composed here on purpose and expands on the Pi
 pi() { ssh "${ssh_opts[@]}" "$PI_USER@$PI_HOST" "$@"; }
 
 # git_gate: the worktree is exactly HEAD, and HEAD is the pushed origin/main (unless --allow-branch).
@@ -202,6 +203,7 @@ verify() {
   services="$(enabled_services "$repo/deploy/provisioning/services.conf" | tr '\n' ' ')"
   # shellcheck disable=SC2086 # one word per service name
   states="$(pi systemctl is-active $services || true)"
+  # shellcheck disable=SC2086 # one positional parameter per service name
   set -- $services
   while IFS= read -r state; do
     name="${1:-?}"

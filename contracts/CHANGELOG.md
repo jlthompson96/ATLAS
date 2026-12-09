@@ -2,6 +2,7 @@
 
 | Date | Contract | Revision | Change |
 |---|---|---|---|
+| 2026-12-09 | audit-record.v1 | 1.4.0 | Proposal 2026-12-09-audit-hevy-credential, approved by the owner: `credential_rotated` may name `hevy-api-key` for `atlas-health` (follow-up to 2026-12-08-hevy-and-health-reauth). |
 | 2026-12-08 | services.md | 1.13.1 | Proposal 2026-12-08-drop-search-from-audit-writers (PC-5): `atlas-search` is not an `atlas-audit-clients` member (SearXNG writes no audit records). |
 | 2026-12-08 | services.md | 1.13.0 | Proposal 2026-12-08-hevy-and-health-reauth, approved by the owner (Forward Roadmap): `atlas-health` gains Hevy (`hevy-api-key`, CONNECT `api.hevyapp.com`), planner tool `get_hevy`, and `health.figures.hevy`. |
 | 2026-12-08 | events.v1 | 1.13.0 | Same proposal: client `health.reauth` and server `health.reauth.state` (Withings/Oura; mirror Google reauth; HUD paste; step-up on finish). |
