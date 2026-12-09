@@ -1,6 +1,6 @@
 # ATLAS — Session Handoff (2026-12-07, evening)
 
-Start a new chat with: **"Read `HANDOFF.md` and let's pick up from Next Steps."**
+Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runbooks/forward-ops-guide.md`. Continue from the first unchecked step."**
 
 ## Read this first
 
@@ -49,16 +49,14 @@ Start a new chat with: **"Read `HANDOFF.md` and let's pick up from Next Steps."*
 
 ## Next Steps (Priority Order)
 
-**Forward track:** [docs/ROADMAP.md](docs/ROADMAP.md) (R1 ops → R2 mcp/health → R3 overnight/writes → R4 hardware → R5 cleanup). Do not reopen PLAN §0.5.
+**Forward track:** [docs/ROADMAP.md](docs/ROADMAP.md). **Step-by-step owner guide:** [docs/runbooks/forward-ops-guide.md](docs/runbooks/forward-ops-guide.md) (R1 → R2 → R3 with checkboxes). Do not reopen PLAN §0.5. Never paste API keys into chat.
 
-1. **R1 — Close the overlay window.** Restore `overlayroot=tmpfs:recurse=0` on `/boot/firmware/cmdline.txt`, reboot, confirm `/` is `overlay` and `/var/lib/atlas` stays ext4; `pi-verify.sh` if useful.
-2. **R1 — HUD smoke:** research trail; Egress/audit panel; Talk → answer (badge TAP TO TALK).
-3. **R1 — Desktop firewall cleanup** + **HOST: UNKNOWN**.
-4. **R2 — MCP + health** (Hevy / Withings / Oura; enable `atlas-mcp` / `atlas-health` after provision + creds). See ROADMAP R2; never paste API keys into a chat.
-5. **R3 — Overnight 7-night** + `/etc/atlas/allowlists.json` for `email.send` / `discord.post` (overlay-off window).
-6. **R4 — When hardware exists:** PIN rotate, `feat/kiosk`, `atlas-backup`, `atlas-fallback`.
+1. **R1** — Guide Part B: overlay on, HUD smoke, desktop firewall + HOST not UNKNOWN, wake spot-check.
+2. **R2** — Guide Part C: ship `main` (≥ `9debb1e`), overlay-off provision, weather.json, store health creds, enable mcp/health, HUD Withings/Oura reconnect.
+3. **R3** — Guide Part D: 7-night overnight trial; Pi write allowlists + email/Discord Approve+PIN.
+4. **R4** — When hardware exists: backup USB, kiosk, RTC (guide Part E).
 
-**Cleanup:** merged feature branches; `limactl stop atlas` if the voice-lock VM is still up; known-issues batch in ROADMAP R5.
+**Cleanup:** merged feature branches; known-issues batch in ROADMAP R5; optional security review of health egress/reauth.
 
 ## Useful Commands
 

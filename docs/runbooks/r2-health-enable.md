@@ -1,6 +1,6 @@
 # Runbook: R2 enable atlas-mcp + atlas-health
 
-Owner ops after the Forward Roadmap code is released. Never paste API keys into a chat or commit them.
+Owner ops after the Forward Roadmap code is released. **Full walkthrough:** [forward-ops-guide.md](forward-ops-guide.md) Part C. Never paste API keys into a chat or commit them.
 
 ## 1. Provision (overlay off)
 

@@ -2,6 +2,8 @@
 
 **Status:** live forward track (2026-12-08). Historical phases stay in [PLAN.md](PLAN.md) §7. Do not reopen §0.5 decisions. Open bugs: [known-issues.md](known-issues.md). Session pointer: [HANDOFF.md](../HANDOFF.md).
 
+**Owner walkthrough:** [runbooks/forward-ops-guide.md](runbooks/forward-ops-guide.md) — detailed R1 → R2 → R3 steps with checkboxes. Short checklists: [r1](runbooks/r1-ops-hygiene.md) · [r2](runbooks/r2-health-enable.md) · [r3](runbooks/r3-phase56-close.md).
+
 Secrets never enter chat or the repo. Store Pi credentials with `store-credential.sh` on the console only.
 
 ## Baseline
@@ -42,7 +44,7 @@ flowchart LR
 
 ## R1 — Ops hygiene (owner / Pi + desktop)
 
-Little new code. **Checklist:** [r1-ops-hygiene.md](runbooks/r1-ops-hygiene.md).
+Little new code. **Guide:** [forward-ops-guide.md](runbooks/forward-ops-guide.md) Part B · short [r1-ops-hygiene.md](runbooks/r1-ops-hygiene.md).
 
 **Done when:** overlay on, HUD voice+research smoke green, host status not UNKNOWN.
 
@@ -50,7 +52,7 @@ Little new code. **Checklist:** [r1-ops-hygiene.md](runbooks/r1-ops-hygiene.md).
 
 ## R2 — MCP + health
 
-Code for R2a–R2d is in this wave. **Owner ops:** [r2-health-enable.md](runbooks/r2-health-enable.md). Never paste keys into a session.
+Code for R2a–R2d is in this wave. **Guide:** [forward-ops-guide.md](runbooks/forward-ops-guide.md) Part C · short [r2-health-enable.md](runbooks/r2-health-enable.md). Never paste keys into a session.
 
 ### R2a — Contracts (Hevy + health reauth)
 
@@ -70,7 +72,7 @@ Consent URLs; `reauth.finish`; StateDirectory refresh tokens; HUD Settings → R
 
 ### R2e — Enable and ship
 
-`services.conf`: both `yes`. Follow [r2-health-enable.md](runbooks/r2-health-enable.md).
+`services.conf`: both `yes`. Follow forward-ops guide Part C / [r2-health-enable.md](runbooks/r2-health-enable.md).
 
 **Done when:** both units active; three health tools + weather/search work; no secrets in logs.
 
@@ -78,7 +80,7 @@ Consent URLs; `reauth.finish`; StateDirectory refresh tokens; HUD Settings → R
 
 ## R3 — Close Phase 5 / 6
 
-Default layouts now include `digest`. **Owner ops:** [r3-phase56-close.md](runbooks/r3-phase56-close.md).
+Default layouts now include `digest`. **Guide:** [forward-ops-guide.md](runbooks/forward-ops-guide.md) Part D · short [r3-phase56-close.md](runbooks/r3-phase56-close.md).
 
 1. Overnight research: 7-night hostd/WoL trial.
 2. Write path: allowlists + send/poster creds; supervised trial.
@@ -118,10 +120,8 @@ Health/finance sub-agents; Hevy write APIs; calendar writes; VAD / wake word; fu
 
 ## Next concrete PRs / ops
 
-1. This roadmap + HANDOFF pointer  
-2. Contracts: Hevy + health reauth  
-3. Hevy figures + `get_hevy`  
-4. Withings/Oura `reauth.finish` + HUD  
-5. Owner: R1 ops, then provision + store creds + enable units  
-6. Overnight 7-night + Pi write allowlists  
-7. Cleanup batches as bandwidth allows  
+1. Owner: walk [forward-ops-guide.md](runbooks/forward-ops-guide.md) from R1 (overlay + HUD + hostd)  
+2. Owner: R2 provision + store creds + enable mcp/health + HUD OAuth reconnect  
+3. Owner: R3 overnight 7-night + Pi write allowlists  
+4. Cleanup batches as bandwidth allows  
+5. Optional: security review of health egress / reauth path  

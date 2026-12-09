@@ -1,6 +1,6 @@
 # Runbook: R1 ops hygiene
 
-Owner checklist from [ROADMAP.md](../ROADMAP.md) R1. Do this before enabling `atlas-mcp` / `atlas-health`. No secrets in this file.
+Owner checklist from [ROADMAP.md](../ROADMAP.md) R1. **Full walkthrough:** [forward-ops-guide.md](forward-ops-guide.md) Part B. Do this before enabling `atlas-mcp` / `atlas-health`. No secrets in this file.
 
 ## 1. Restore the read-only overlay (Pi console)
 

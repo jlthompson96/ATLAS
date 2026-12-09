@@ -1,6 +1,6 @@
 # Runbook: R3 Phase 5/6 closeout
 
-From [ROADMAP.md](../ROADMAP.md) R3. Code already includes overnight workers, executor, and digest in default layouts. This runbook is the Pi proof.
+From [ROADMAP.md](../ROADMAP.md) R3. **Full walkthrough:** [forward-ops-guide.md](forward-ops-guide.md) Part D. Code already includes overnight workers, executor, and digest in default layouts. This runbook is the Pi proof.
 
 ## Overnight research (7 nights)
 
