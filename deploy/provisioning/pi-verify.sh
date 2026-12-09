@@ -250,10 +250,12 @@ if systemctl is-active --quiet atlas-ui.service; then
     else
       fail "[ui] PI_UI_NAME is $ui_name but the certificate doesn't name it (gen-ui-keys.sh --renew-tls)"
     fi
-    if systemctl show -p Environment atlas-ui.service | grep -q "ATLAS_UI_NAME_ARGS=--origin https://$ui_name"; then
-      pass "[ui] atlas-ui allows the Origin https://$ui_name"
+    # The running process, not the unit file: after provision-pi.sh the unit has the name before a restart does.
+    ui_pid="$(systemctl show -p MainPID --value atlas-ui.service)"
+    if [ "${ui_pid:-0}" != 0 ] && tr '\0' ' ' <"/proc/$ui_pid/cmdline" | grep -q -- "--origin https://$ui_name "; then
+      pass "[ui] running atlas-ui allows the Origin https://$ui_name"
     else
-      fail "[ui] atlas-ui doesn't allow https://$ui_name yet (provision-pi.sh, then restart atlas-ui)"
+      fail "[ui] running atlas-ui doesn't allow https://$ui_name yet (provision-pi.sh, then restart atlas-ui)"
     fi
   fi
   if grep -rlq "PRIVATE KEY" /etc/atlas 2>/dev/null; then fail "[ui] a private key file is in /etc/atlas"; else pass "[ui] no private key in /etc/atlas (the CA keeps none)"; fi

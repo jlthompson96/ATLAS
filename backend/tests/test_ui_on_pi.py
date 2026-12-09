@@ -221,6 +221,9 @@ def test_the_hud_name_reaches_the_certificate_its_ca_and_the_allowed_origins() -
     assert 'Environment=\\"ATLAS_UI_NAME_ARGS=--origin https://$ui_name\\""' in prov
     verify = text("pi-verify.sh")
     assert 'ui_name="$(pi_ui_name "$SITE")"' in verify and "DNS:$ui_name" in verify
+    # checks the live process's arguments, not the unit's Environment (true before a restart)
+    assert '"/proc/$ui_pid/cmdline"' in verify and '"--origin https://$ui_name "' in verify
+    assert "systemctl show -p Environment atlas-ui" not in verify
     # the Origin is all atlas-ui needs: the Host check accepts the netloc of any allowed Origin
     from atlas.ui_server.security import default_origins, host_allowed, origin_allowed
 
