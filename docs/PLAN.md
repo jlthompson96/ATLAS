@@ -1,6 +1,6 @@
 # ATLAS — Build Plan
 
-**Status:** Rev 2.6 is the decision record ([§7.0](#70-execution-approach-parallel-agents-rev-24), [§2.16](#216-market-and-portfolio-tracking-rev-22), [§0.5](#05-decision-record-rev-2)) · **Date:** 2026-11-16, with a factual pass on 2026-12-04. Implementation has landed; current status is the repository README. Contract revisions after that pass are in [contracts/CHANGELOG.md](../contracts/CHANGELOG.md) (events.v1 1.14.0, services.md 1.14.0, audit-record.v1 1.4.0). §0.1 below is the 2026-11-16 inspection, not the tree today.
+**Status:** Rev 2.6 is the decision record ([§7.0](#70-execution-approach-parallel-agents-rev-24), [§2.16](#216-market-and-portfolio-tracking-rev-22), [§0.5](#05-decision-record-rev-2)) · **Date:** 2026-11-16, with a factual pass on 2026-12-04. Implementation has landed; current status is the repository README. Contract revisions after that pass are in [contracts/CHANGELOG.md](../contracts/CHANGELOG.md) (events.v1 1.14.1, services.md 1.14.1, audit-record.v1 1.4.0). §0.1 below is the 2026-11-16 inspection, not the tree today.
 
 ATLAS is a single-user, privacy-first, locally hosted voice assistant with a cinematic HUD. It runs on a Raspberry Pi 5 (always on) and a separate LLM host (woken on demand).
 
@@ -163,7 +163,7 @@ flowchart LR
   subgraph PI["Trust zone P: Raspberry Pi 5 (home LAN) — trust anchor"]
     direction TB
     MIC["Mic array + speaker"]
-    VOICE["atlas-voice<br/>wake word · VAD · STT · TTS · AEC"]
+    VOICE["atlas-voice<br/>STT · TTS (tap-to-talk)"]
     CORE["atlas-core<br/>orchestrator · policy engine · task queue · state machine"]
     PLLM["Privileged planner ctx<br/>(tools: read-only + propose)"]
     QLLM["Quarantined reader ctx<br/>(no tools)"]
@@ -839,7 +839,7 @@ The decoys cost credits, but they fit the free-tier budget above.
 | Component | CPU (steady / peak) | RAM budget | Disk writes | Notes / priority |
 |---|---|---|---|---|
 | OS, PipeWire, systemd | 3% / 10% | 500 MB | Minimal (journal capped at 256 MB) | — |
-| Wake word + VAD (always on) | ≤ 10% of 1 core / same | 150 MB | 0 | Highest priority; audio I/O real-time |
+| Wake word + VAD (always on) | ≤ 10% of 1 core / same | 150 MB | 0 | Not running (ADR 0003: no wake word or VAD). The 150 MB stays in atlas-voice's MemoryMax sum. |
 | STT Moonshine (streaming) | 0 / up to 4 cores during speech | 800 MB (unverified, B1) | 0 (tmpfs) | High |
 | TTS Piper | 0 / 1–4 cores per sentence | 300 MB | 0 | High |
 | Fallback LLM (≤ 1B, Q8) | 0 / 4 cores while generating | 1.0 GB | 0 | Low; preempted by voice |
@@ -1055,7 +1055,7 @@ The authoritative schema is [contracts/events.v1.schema.json](../contracts/event
 | `action.decide` | `{action_id, decision: "approve"\|"deny", payload_sha256, step_up_token}` |
 | `task.kill` / `killswitch.all` | `{task_id?}` |
 | `privacy.set` | `{on: bool}` |
-| `portfolio.unlock` | `{passphrase}`: TLS only, never logged, rate-limited, refused from the kiosk unless it's allowed in settings (rev 2.2) |
+| `portfolio.unlock` | `{passphrase}`: TLS only, never logged, rate-limited. A kiosk is `FORBIDDEN_DEVICE` (remote devices only; no settings exception). Errata, events.v1 1.14.1 |
 | `layout.save` | `{profile: "kiosk"\|"remote"\|"compact", slots: {...}}` |
 | `clock.ping` | `{client_t}` |
 | `sync.request` | `{}` |
@@ -1553,7 +1553,7 @@ All development happens on one Mac (Apple Silicon, `arm64`, macOS). It builds fo
 
 **Deliverables**
 
-- `atlas-voice`: VAD, Moonshine STT, Piper or Kokoro TTS (§2.5), barge-in, PTT, with audio from the HUD in a browser (tap-to-talk, [ADR 0003](adr/0003-voice-from-client-device.md)) through a source interface that a room microphone can join later.
+- `atlas-voice`: Moonshine STT and Piper or Kokoro TTS (§2.5) for tap-to-talk from the HUD ([ADR 0003](adr/0003-voice-from-client-device.md)). The recording ends when Talk or Space is released. No wake word, VAD or AEC in this service. Barge-in is a new `ptt.start` while ATLAS is speaking. A room microphone can join later as a second source.
 - *Only with a room microphone (optional, later):* wake word (custom "Hey Atlas") and the speakerphone spike (R-HW1: pickup at 1/3/5 m, self-trigger rate, barge-in).
 - Precomputed TTS envelope streaming with clock sync.
 - **Benchmarks B1, B2, B3, B4, B9.**
