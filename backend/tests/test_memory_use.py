@@ -3,17 +3,24 @@
 from __future__ import annotations
 
 import asyncio
+import io
 from pathlib import Path
 
-from atlas.core.control import SameUserPeers
+import pytest
+
+from atlas.core.auditing import RecordingAuditSink
+from atlas.core.cli import main
+from atlas.core.control import EventHub, SameUserPeers
 from atlas.core.fake_llm import ScriptedBackend, text_turn
+from atlas.core.service import STATE_DIR, core_runtime
 from atlas.core.taint import Provenance, Source, SourceKind, TaintedStr, VariableStore
 from atlas.memory.commands import apply_memory_command, match_memory
 from atlas.memory.extract import extract_facts, learn_from_utterance
 from atlas.memory.inject import PROMPT_CAP, injected_fact_chars, injection_parts
-from atlas.memory.settings import default_memory_path, load_auto_extract
+from atlas.memory.settings import DB_NAME, SETTINGS_NAME, load_auto_extract, mac_dev_memory_path
 from atlas.memory.store import DEFAULT_TTL_MS, MemoryStore
-from atlas.ui_server.dev import build_core
+from atlas.ui_server import dev as dev_server
+from atlas.ui_server.dev import build_core, dev_memory
 from tests.core_support import Harness
 
 _EMAIL = Provenance.of(Source(SourceKind.EMAIL, "gmail:msg/m1", 1))
@@ -154,12 +161,126 @@ def test_learning_cap_is_ten_new_rows_a_day() -> None:
     assert len(mem.trusted_refs()) == 10
 
 
-def test_settings_default_on_and_cli_path(tmp_path: Path) -> None:
+def test_settings_default_on_and_mac_dev_is_ram(tmp_path: Path) -> None:
     assert load_auto_extract(tmp_path) is True
-    (tmp_path / "memory-settings.json").write_text('{"auto_extract": false}\n', encoding="utf-8")
+    (tmp_path / SETTINGS_NAME).write_text('{"auto_extract": false}\n', encoding="utf-8")
     assert load_auto_extract(tmp_path) is False
-    assert default_memory_path().name == "memory.sqlite3"
-    assert default_memory_path().parent.name == "state"
+    assert mac_dev_memory_path() == ":memory:"
+    assert dev_memory() == (":memory:", True)
+    assert DB_NAME == "memory.sqlite3"
+    source = Path(dev_server.__file__).read_text(encoding="utf-8")
+    assert DB_NAME not in source
+    assert SETTINGS_NAME not in source
+    assert "dev_memory()" in source
+
+
+def _stamp(path: Path) -> int | None:
+    return path.stat().st_mtime_ns if path.exists() else None
+
+
+def test_cli_default_remembers_in_ram_and_writes_no_dev_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    disk = Path(dev_server.__file__).resolve().parents[2] / ".atlas-dev" / "state"
+    sqlite_stamp = _stamp(disk / DB_NAME)
+    settings_stamp = _stamp(disk / SETTINGS_NAME)
+    out = io.StringIO()
+    lines = "remember that my sister is called Dana\nmy name is Sam\nwhat do you remember\n/quit\n"
+    assert main([], io.StringIO(lines), out) == 0
+    text = out.getvalue()
+    assert "I'll remember that, sir." in text
+    assert "my sister is called Dana" in text and "my name is Sam" in text
+    assert list(tmp_path.iterdir()) == []
+    assert _stamp(disk / DB_NAME) == sqlite_stamp
+    assert _stamp(disk / SETTINGS_NAME) == settings_stamp
+    again = io.StringIO()
+    assert main([], io.StringIO("what do you remember\n/quit\n"), again) == 0
+    assert again.getvalue().count("I don't remember anything yet, sir.") == 1
+    assert "Dana" not in again.getvalue()
+
+
+def test_cli_no_memory_extract_still_skips_learning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    out = io.StringIO()
+    assert main(["--no-memory-extract"], io.StringIO("my name is Sam\nwhat do you remember\n/quit\n"), out) == 0
+    text = out.getvalue()
+    assert "I don't remember anything yet, sir." in text
+    assert "Sam" not in text
+    assert list(tmp_path.rglob(DB_NAME)) == []
+    assert list(tmp_path.rglob(SETTINGS_NAME)) == []
+
+
+def test_cli_file_memory_still_persists_and_honors_settings_and_the_flag(tmp_path: Path) -> None:
+    db = tmp_path / DB_NAME
+    out = io.StringIO()
+    assert (
+        main(
+            ["--memory", str(db), "--persona", "plain"],
+            io.StringIO("remember that my sister is called Dana\n/quit\n"),
+            out,
+        )
+        == 0
+    )
+    assert db.is_file()
+    assert not (tmp_path / SETTINGS_NAME).exists()
+    listed = io.StringIO()
+    assert main(["--memory", str(db), "--persona", "plain"], io.StringIO("what do you remember\n/quit\n"), listed) == 0
+    assert "my sister is called Dana" in listed.getvalue()
+    (tmp_path / SETTINGS_NAME).write_text('{"auto_extract": false}\n', encoding="utf-8")
+    quiet = io.StringIO()
+    assert (
+        main(
+            ["--memory", str(db), "--persona", "plain"],
+            io.StringIO("my name is Sam\nwhat do you remember\n/quit\n"),
+            quiet,
+        )
+        == 0
+    )
+    assert "Sam" not in quiet.getvalue() and "Dana" in quiet.getvalue()
+    (tmp_path / SETTINGS_NAME).write_text('{"auto_extract": true}\n', encoding="utf-8")
+    flagged = io.StringIO()
+    assert (
+        main(
+            ["--memory", str(db), "--no-memory-extract", "--persona", "plain"],
+            io.StringIO("I like chess\nwhat do you remember\n/quit\n"),
+            flagged,
+        )
+        == 0
+    )
+    assert "chess" not in flagged.getvalue() and "Dana" in flagged.getvalue()
+
+
+def test_dev_server_memory_works_in_process_and_leaves_no_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    path, auto = dev_memory()
+    core = build_core(peers=SameUserPeers(), memory_path=path, auto_extract=auto)
+
+    async def go() -> None:
+        await core.control._run_text("remember that my sister is called Dana")
+        await core.control._run_text("my name is Sam", privacy=False)
+        await core.control._run_text("what do you remember")
+
+    asyncio.run(go())
+    refs = core.runtime.memory.trusted_refs()
+    assert any(ref.pinned and ref.text == "my sister is called Dana" for ref in refs)
+    assert any(not ref.pinned and "Sam" in ref.text for ref in refs)
+    core.runtime.memory.close()
+    assert list(tmp_path.rglob("*")) == []
+
+
+def test_pi_runtime_keeps_a_memory_file_in_the_state_dir(tmp_path: Path) -> None:
+    assert Path("/var/lib/atlas/core") == STATE_DIR
+    state = tmp_path / "core"
+    runtime = core_runtime(ScriptedBackend([]), EventHub(), RecordingAuditSink("atlas-core"), state, mcp_socket=None)
+    db = state / DB_NAME
+    assert db.is_file()
+    assert not (state / SETTINGS_NAME).exists()
+    runtime.memory.remember_user_fact("my sister is called Dana", utterance_id="u1", pinned=True)
+    runtime.memory.close()
+    again = MemoryStore(db, lambda: 2_000)
+    assert [ref.text for ref in again.trusted_refs()] == ["my sister is called Dana"]
+    again.close()
 
 
 def test_control_remember_skips_the_model_and_privacy_skips_learning() -> None:

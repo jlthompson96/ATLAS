@@ -17,6 +17,8 @@ Commands::
     /quit
 
 Audit records go to ``--audit-socket`` if given, otherwise to an in-memory validating sink.
+The memory store defaults to SQLite ``:memory:`` and lasts for this process. Pass ``--memory``
+for a file. ``--no-memory-extract`` skips learning from what you type.
 Approvals are deliberately not available here: only the HUD, with a step-up PIN, can approve.
 """
 
@@ -42,7 +44,7 @@ from atlas.core.runtime import CoreRuntime, build_runtime
 from atlas.core.taint import Source, SourceKind, TaintedStr, UntrustedContent, VariableStore
 from atlas.memory.commands import apply_memory_command
 from atlas.memory.extract import learn_from_utterance
-from atlas.memory.settings import default_memory_path, load_auto_extract
+from atlas.memory.settings import load_auto_extract, mac_dev_memory_path
 from atlas.power.controller import HostPowerController
 from atlas.power.flow import emit_state
 
@@ -157,7 +159,7 @@ async def run(args: argparse.Namespace, stdin: TextIO, stdout: TextIO) -> int:
         backend, audit=audit, events=events, clock_ms=now_ms, memory_path=args.memory, persona=args.persona
     )
     runtime.memory.purge_expired()
-    if args.no_memory_extract or args.memory == ":memory:":
+    if args.no_memory_extract or args.memory == mac_dev_memory_path():
         auto_extract = not args.no_memory_extract
     else:
         auto_extract = load_auto_extract(Path(args.memory).parent)
@@ -251,13 +253,13 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO = sys.stdin, stdout: T
     parser = argparse.ArgumentParser(prog="python -m atlas.core.cli", description=__doc__.splitlines()[0])
     parser.add_argument(
         "--memory",
-        default=str(default_memory_path()),
-        help="sqlite path for the memory store (default: backend/.atlas-dev/state/memory.sqlite3)",
+        default=mac_dev_memory_path(),
+        help="sqlite path for the memory store (default: :memory:, kept only for this process)",
     )
     parser.add_argument(
         "--no-memory-extract",
         action="store_true",
-        help="do not learn facts from what you type (auto_extract in memory-settings.json also turns this off)",
+        help="do not learn facts from what you type (a file-backed --memory also reads memory-settings.json)",
     )
     parser.add_argument("--audit-socket", default=None, help="atlas-audit socket (default: in-memory sink)")
     add_link_arguments(parser)

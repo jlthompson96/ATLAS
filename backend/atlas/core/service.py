@@ -68,7 +68,7 @@ from atlas.llm.interface import (
     ToolSpec,
 )
 from atlas.memory.retention import run_retention
-from atlas.memory.settings import load_auto_extract
+from atlas.memory.settings import DB_NAME, load_auto_extract
 from atlas.policy.engine import Allowlists
 from atlas.policy.payloads import normalize_address
 from atlas.power.interface import PowerController
@@ -233,7 +233,7 @@ def core_runtime(
         audit=audit,
         events=hub,
         clock_ms=clock_ms,
-        memory_path=state_dir / "memory.sqlite3",
+        memory_path=state_dir / DB_NAME,
         allowlists=allowlists if allowlists is not None else Allowlists(),
         channel_labels=channel_labels,
         persona=persona,
