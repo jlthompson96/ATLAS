@@ -102,6 +102,8 @@ class VoiceDesk:
         #: When True, typed chat replies are spoken to the device that sent ``text.input``.
         self.speak_text_replies: bool = False
         self._apply_task: asyncio.Task[None] | None = None
+        #: When this says the device is in privacy mode, the utterance is not learned from.
+        self.privacy_on: Callable[[str], bool] | None = None
 
     def voice_catalog(self) -> list[dict[str, str]]:
         return [{"id": v.id, "label": v.label} for v in TTS_VOICES.values()]
@@ -190,7 +192,11 @@ class VoiceDesk:
             await self._core("voice.cancel", device_id=device_id)
             return Outcome(False, "NOT_HEARD", "I didn't catch that")
         self.speaker = device_id
-        reply = await self._core("voice.input", device_id=device_id, text=text[:2000])
+        private = self.privacy_on is not None and self.privacy_on(device_id)
+        fields: dict[str, Any] = {"device_id": device_id, "text": text[:2000]}
+        if private:
+            fields["privacy"] = True
+        reply = await self._core("voice.input", **fields)
         if reply is None or not reply.get("ok"):
             self.speaker = None
             if reply is not None and reply.get("code") != "NOT_LISTENING":

@@ -50,6 +50,7 @@ from atlas.llm.interface import (
     ToolCall,
     ToolSpec,
 )
+from atlas.memory.inject import injection_parts
 from atlas.policy.engine import ArgTaint, PolicyInput, Verdict, decide
 from atlas.policy.types import Context
 
@@ -214,6 +215,13 @@ class Orchestrator:
         specs = registry.specs()
         corpus = [s.description for s in specs] + [str(s.parameters) for s in specs]
         planner = PlannerContext(self._system_prompt, store, corpus)
+        remembered = injection_parts(
+            self._deps.memory,
+            store.index,
+            self._deps.index.list(None, limit=self._deps.index.MAX_ITEMS, unread_only=False),
+        )
+        if remembered is not None:
+            planner.add_user_parts(remembered)
         for earlier, reply in tuple(history)[-MAX_HISTORY_TURNS:]:
             if isinstance(earlier, str) and earlier:
                 planner.add_exchange(earlier, reply)

@@ -75,14 +75,27 @@ def _sources_from(text: str) -> Provenance:
     return Provenance(frozenset(Source(SourceKind(k), r, int(t)) for k, r, t in json.loads(text)))
 
 
+@dataclass(frozen=True, slots=True)
+class TrustedRef:
+    """One non-expired trusted row, in injection order (pinned, then newest)."""
+
+    row_id: int
+    text: str
+    pinned: bool
+
+
 class MemoryStore:
     def __init__(self, path: Path | str, clock_ms: Callable[[], int]) -> None:
         self._clock = clock_ms
+        self._file = str(path) != ":memory:"
+        if self._file:
+            Path(path).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self._db = sqlite3.connect(str(path))
-        self._db.execute("PRAGMA journal_mode=WAL" if str(path) != ":memory:" else "PRAGMA journal_mode=MEMORY")
+        self._db.execute("PRAGMA journal_mode=WAL" if self._file else "PRAGMA journal_mode=MEMORY")
         self._db.execute("PRAGMA synchronous=FULL")
         self._db.execute("PRAGMA secure_delete=ON")  # freed pages are zeroed, not left readable (PT-12)
-        self._file = str(path) != ":memory:"
+        if self._file:
+            Path(path).chmod(0o600)
         self._db.executescript(_SCHEMA)
         self.fts = self._has_fts5()
         self._fts_secure = False
@@ -212,3 +225,80 @@ class MemoryStore:
 
     def count(self) -> int:
         return int(self._db.execute("SELECT count(*) FROM memories").fetchone()[0])
+
+    def trusted_refs(self, *, limit: int = 80) -> list[TrustedRef]:
+        """Non-expired trusted rows: pinned first, then most recently written."""
+        now = self._clock()
+        limit = max(1, min(limit, 100))
+        rows = self._db.execute(
+            "SELECT id, text, pinned FROM memories WHERE tainted = 0 "
+            "AND (expires_at IS NULL OR expires_at > ?) ORDER BY pinned DESC, created_at DESC, id DESC LIMIT ?",
+            (now, limit),
+        ).fetchall()
+        return [TrustedRef(int(row_id), str(text), bool(pinned)) for row_id, text, pinned in rows]
+
+    def find_trusted_exact(self, text: str) -> TrustedRef | None:
+        want = " ".join(text.casefold().split())
+        if not want:
+            return None
+        for ref in self.trusted_refs(limit=100):
+            if " ".join(ref.text.casefold().split()) == want:
+                return ref
+        return None
+
+    def find_trusted_prefix(self, prefixes: tuple[str, ...]) -> TrustedRef | None:
+        """The newest trusted row whose text starts with one of ``prefixes`` (already case-folded)."""
+        folded = tuple(" ".join(p.casefold().split()) for p in prefixes if p.strip())
+        if not folded:
+            return None
+        for ref in self.trusted_refs(limit=100):
+            norm = " ".join(ref.text.casefold().split())
+            if any(norm.startswith(prefix) for prefix in folded):
+                return ref
+        return None
+
+    def recent_unpinned_count(self) -> int:
+        """Unpinned trusted rows written in the last day (the automatic-learning cap)."""
+        return self.unpinned_created_since(self._clock() - 24 * 3600 * 1000)
+
+    def unpinned_created_since(self, since_ms: int) -> int:
+        row = self._db.execute(
+            "SELECT count(*) FROM memories WHERE tainted = 0 AND pinned = 0 AND created_at >= ?",
+            (since_ms,),
+        ).fetchone()
+        return int(row[0])
+
+    def update_trusted(self, row_id: int, text: str, *, utterance_id: str, pinned: bool, ttl_ms: int | None) -> bool:
+        """Replace a trusted row's text and lifetime. A tainted row is left alone."""
+        if not text or len(text) > MAX_ROW_CHARS:
+            raise ValueError("memory text must be 1..2000 characters")
+        now = self._clock()
+        expires = None if pinned or ttl_ms is None else now + ttl_ms
+        source = Source(SourceKind.USER, f"utterance:{utterance_id}", now)
+        with self._db:
+            row = self._db.execute("SELECT text, tainted FROM memories WHERE id = ?", (row_id,)).fetchone()
+            if row is None or row[1]:
+                return False
+            self._db.execute(
+                "UPDATE memories SET text = ?, sources = ?, created_at = ?, expires_at = ?, pinned = ? WHERE id = ?",
+                (text, _sources_json(Provenance.of(source)), now, expires, int(pinned), row_id),
+            )
+            if self.fts:
+                self._db.execute(
+                    "INSERT INTO memories_fts (memories_fts, rowid, text) VALUES ('delete', ?, ?)",
+                    (row_id, row[0]),
+                )
+                self._db.execute("INSERT INTO memories_fts (rowid, text) VALUES (?, ?)", (row_id, text))
+        return True
+
+    def forget_containing(self, needle: str) -> int:
+        """Delete non-expired trusted rows whose text contains ``needle``. Short needles delete nothing."""
+        norm = " ".join(needle.casefold().split())
+        if len(norm) < 3:
+            return 0
+        ids = [ref.row_id for ref in self.trusted_refs(limit=100) if norm in " ".join(ref.text.casefold().split())]
+        for row_id in ids:
+            self._delete(row_id)
+        if ids:
+            self._scrub()
+        return len(ids)

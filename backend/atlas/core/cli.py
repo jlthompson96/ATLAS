@@ -40,6 +40,9 @@ from atlas.core.pending import EventSink, ListEventSink
 from atlas.core.prompt import PromptPart, TrustedText
 from atlas.core.runtime import CoreRuntime, build_runtime
 from atlas.core.taint import Source, SourceKind, TaintedStr, UntrustedContent, VariableStore
+from atlas.memory.commands import apply_memory_command
+from atlas.memory.extract import learn_from_utterance
+from atlas.memory.settings import default_memory_path, load_auto_extract
 from atlas.power.controller import HostPowerController
 from atlas.power.flow import emit_state
 
@@ -117,6 +120,7 @@ async def _answer(
     """One model request through the orchestrator, with the state events the HUD would see.
 
     ``thinking``: the state is already ``thinking`` (the gate emitted it); otherwise it is emitted here.
+    Memory commands and automatic learning run before this, so they do not wake the desktop.
     """
     if link is not None:
         if not thinking:
@@ -152,6 +156,11 @@ async def run(args: argparse.Namespace, stdin: TextIO, stdout: TextIO) -> int:
     runtime = build_runtime(
         backend, audit=audit, events=events, clock_ms=now_ms, memory_path=args.memory, persona=args.persona
     )
+    runtime.memory.purge_expired()
+    if args.no_memory_extract or args.memory == ":memory:":
+        auto_extract = not args.no_memory_extract
+    else:
+        auto_extract = load_auto_extract(Path(args.memory).parent)
     print(banner, file=stdout)
     loop = asyncio.get_running_loop()
     try:
@@ -191,6 +200,14 @@ async def run(args: argparse.Namespace, stdin: TextIO, stdout: TextIO) -> int:
             if len(text) > 2000:
                 print("input too long", file=stdout)
                 continue
+            command = apply_memory_command(
+                runtime.memory, text, persona=runtime.orchestrator.persona, utterance_id=f"cli-{now_ms()}"
+            )
+            if command is not None:
+                print(command, file=stdout)
+                continue
+            if auto_extract:
+                learn_from_utterance(runtime.memory, text, utterance_id=f"cli-{now_ms()}", enabled=True, privacy=False)
             if responder is not None and (intent := parse_intent(text)) is not None:
                 print(await responder.respond(intent), file=stdout)
                 continue
@@ -232,7 +249,16 @@ async def _retry_queue(runtime: CoreRuntime, link: Link, events: EventSink, stdo
 
 def main(argv: Sequence[str] | None = None, stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout) -> int:
     parser = argparse.ArgumentParser(prog="python -m atlas.core.cli", description=__doc__.splitlines()[0])
-    parser.add_argument("--memory", default=":memory:", help="sqlite path for the memory store")
+    parser.add_argument(
+        "--memory",
+        default=str(default_memory_path()),
+        help="sqlite path for the memory store (default: backend/.atlas-dev/state/memory.sqlite3)",
+    )
+    parser.add_argument(
+        "--no-memory-extract",
+        action="store_true",
+        help="do not learn facts from what you type (auto_extract in memory-settings.json also turns this off)",
+    )
     parser.add_argument("--audit-socket", default=None, help="atlas-audit socket (default: in-memory sink)")
     add_link_arguments(parser)
     args = parser.parse_args(argv)

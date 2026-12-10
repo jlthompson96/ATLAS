@@ -391,6 +391,26 @@ class TaintIndex:
         )
 
 
+def overlaps_items(text: str, items: Iterable[UntrustedContent]) -> bool:
+    """True when ``text`` shares a leak window with an item already in the index.
+
+    Used before a trusted memory row is shown to the planner. The row is the user's words, but if
+    those words are sitting in an email or a message the index holds, showing them would skip the
+    reader. The check runs in this module because only it may read the raw item.
+    """
+    if not text:
+        return False
+    probe = TaintIndex()
+    for item in items:
+        chunks = [item._raw_bytes().decode("utf-8", "replace")]
+        if item.subject is not None:
+            chunks.append(item.subject._reveal())
+        if item.sender is not None:
+            chunks.append(item.sender._reveal())
+        probe.add(item.source.resource_id, "\n".join(chunks))
+    return probe.contains(text)
+
+
 def size_bucket(n: int) -> str:
     """Sizes shown to the planner are bucketed, so exact lengths can't carry data (review, covert channels)."""
     for limit, label in ((1024, "under 1 KB"), (4096, "1-4 KB"), (16384, "4-16 KB"), (65536, "16-64 KB")):

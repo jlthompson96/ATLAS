@@ -137,6 +137,12 @@ class PlannerContext:
     def add_user(self, text: TrustedText) -> None:
         self._entries.append(_Entry(Role.USER, check_parts([text])))
 
+    def add_user_parts(self, parts: Sequence[PromptPart]) -> None:
+        """A user message built from several parts (the memory block). Not added to the trusted corpus."""
+        checked = check_parts(parts)
+        if checked:
+            self._entries.append(_Entry(Role.USER, checked))
+
     def add_exchange(self, user: str, reply: Sequence[PromptPart]) -> None:
         """One earlier turn, ahead of the new request.
 

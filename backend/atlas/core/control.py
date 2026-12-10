@@ -97,6 +97,8 @@ from atlas.core.taint import Source, SourceKind, TaintedStr, UntrustedContent, V
 from atlas.core.tools import ResearchQueue
 from atlas.core.writing_route import acknowledgement, match_writing_request
 from atlas.llm.interface import LLMBackend
+from atlas.memory.commands import apply_memory_command
+from atlas.memory.extract import learn_from_utterance
 from atlas.policy.payloads import display_clean
 from atlas.policy.types import DecisionChannel
 from atlas.power.interface import (
@@ -463,6 +465,7 @@ class ControlServer:
         power: PowerController | None = None,
         power_available: bool = False,
         state_dir: Path | None = None,
+        auto_extract: bool = True,
     ) -> None:
         self._hub = hub
         self._text_hooks = text_hooks
@@ -487,6 +490,7 @@ class ControlServer:
         self._busy = False
         self._utterance = 0
         self._announced_alerts: set[str] = set()  # portfolio alert ids already mentioned (RAM only)
+        self._auto_extract = auto_extract
         self._chat: list[tuple[str, tuple[PromptPart, ...]]] = []  # recent turns, parts only (not revealed text)
         self._listening: str | None = None  # device recording right now (voice.start .. voice.input/cancel)
         self._voice_rest: Json | None = None  # the resting state a voice turn returns to
@@ -1042,10 +1046,12 @@ class ControlServer:
         if self._busy or self._hub.model.state["state"] not in ("idle", "llm_unreachable"):
             raise _Refuse("BUSY")
         self._busy = True
-        self._spawn(self._run_text(text))
+        self._spawn(self._run_text(text, privacy=req.get("privacy") is True))
         return {"ok": True}
 
-    async def _run_text(self, text: str, source: str = "text", rest: Json | None = None) -> None:
+    async def _run_text(
+        self, text: str, source: str = "text", rest: Json | None = None, *, privacy: bool = False
+    ) -> None:
         """One request. Typed: from a resting state. Spoken: from ``listening``, which ``rest`` was before."""
         self._utterance += 1
         uid = f"u{self._utterance}"
@@ -1057,6 +1063,16 @@ class ControlServer:
             await emit("transcript.final", {"utterance_id": uid, "role": "user", "text": text, "source": source})
             if voice:  # listening -> thinking first: listening -> speaking is not a legal transition
                 await emit("state.changed", {"state": "thinking"})
+            memory = self._orchestrator.deps.memory
+            command = apply_memory_command(memory, text, persona=self._orchestrator.persona, utterance_id=uid)
+            if command is not None:
+                spoken += await self._say(f"a{self._utterance}", command, source)
+                self._remember(text, (TrustedText(command),))
+                return
+            if self._auto_extract and not privacy:
+                learned = learn_from_utterance(memory, text, utterance_id=uid, enabled=True, privacy=False)
+                if learned:
+                    log.info("memory: learned %d row(s) from the user", learned)
             hooks = self._text_hooks
             notice = alert_notice(self._hub.model.panels.get("portfolio"), self._announced_alerts)
             if notice is not None:  # §2.16: new portfolio alerts are mentioned first, once
@@ -1206,7 +1222,9 @@ class ControlServer:
             raise _Refuse("NOT_LISTENING")
         self._listening = None
         self._busy = True
-        self._spawn(self._run_text(text, "voice", self._voice_rest or {"state": "idle"}))
+        self._spawn(
+            self._run_text(text, "voice", self._voice_rest or {"state": "idle"}, privacy=req.get("privacy") is True)
+        )
         return {"ok": True}
 
     async def _op_voice_spoken(self, req: Json) -> Json:
