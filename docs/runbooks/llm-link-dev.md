@@ -68,7 +68,7 @@ With `atlas-hostd` and Wake-on-LAN (once hostd runs on the desktop):
   --model <model-id> --reasoning-effort none --model-vram-mb 7200
 ```
 
-Put the desktop to sleep, then type a question. You should see `One moment, sir. Waking the core.`, `[waking host: stage ...]` lines, and the answer once the 1-token warm-up passes (60 s limit; on failure `The core didn't wake, sir. I've saved your request and will retry...`, and `/retry` re-sends it once the core is back). Commands: `wake the desktop`, `put the desktop to sleep`, `is the desktop awake`. Add `--idle-sleep` to let ATLAS sleep the desktop after 20 idle minutes (hostd decides; it refuses if you are using the machine). Wake-on-LAN broadcast defaults to `255.255.255.255:9`; use `--wol-broadcast <x.x.x.255>` if your OS needs the subnet broadcast. Note hostd listens only on `10.77.0.2` in production, so over the LAN this needs a dev hostd config.
+Put the desktop to sleep, then type a question. You should see `One moment, sir. Waking the core.`, `[waking host: stage ...]` lines, and the answer once the 1-token warm-up passes (60 s limit; on failure `The core didn't wake, sir. I've saved your request and will retry; you can also type it.`, and `/retry` re-sends it once the core is back). Commands: `wake the desktop`, `put the desktop to sleep`, `is the desktop awake`. Add `--idle-sleep` to let ATLAS sleep the desktop after 20 idle minutes (hostd decides; it refuses if you are using the machine). Wake-on-LAN broadcast defaults to `255.255.255.255:9`; use `--wol-broadcast <x.x.x.255>` if your OS needs the subnet broadcast. Note hostd listens only on `10.77.0.2` in production, so over the LAN this needs a dev hostd config.
 
 ## 4. What the messages mean
 

@@ -8,7 +8,7 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 
 ## Branch & Working Tree
 
-- **`main` is at `8680dbf`, pushed.** Recent ships: Release 9 (`5e2452a`, voice lock + audit status), Release 10 (`8680dbf`, HUD voice badge from atlas-ui ping).
+- **`main` was `8680dbf` on 2026-12-07.** It has moved since. As of this note's correction, `main` is `a9249c0` (PR #15). After the live list below: `atlas-mcp` and `atlas-health` are in the tree (services.md 1.13.1, events.v1 1.13.0, audit-record.v1 1.4.0) and `services.conf` marks both `yes`. They are not in the 2026-12-07 active list. Recent ships that day: Release 9 (`5e2452a`, voice lock + audit status), Release 10 (`8680dbf`, HUD voice badge from atlas-ui ping).
 - **Merged today (on main / on the Pi):**
   - Research on Pi (earlier window): `atlas-search`, `atlas-research`, KS-1 timed.
   - `feat/audit-status` (PR #13): `audit.sock` `status` / `heartbeat`, egress heartbeat, Pi `AuditPanelPoller`.

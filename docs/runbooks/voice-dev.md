@@ -17,7 +17,7 @@ python3.13 -m venv .venv-voice
 .venv-voice/bin/python -m atlas.voice selftest --models .atlas-dev/models
 ```
 
-The self-test has the default voice (`jarvis-deep`, Kokoro; `--tts-voice lessac` for Piper) say a sentence and Moonshine transcribe it. Expect something like `stt: 'The weather in Boston is sunny and 72 degrees.'` and `word overlap 80%` (Moonshine writes numbers as digits).
+The self-test has the default voice (`jarvis-deep`, Kokoro; `--tts-voice lessac` for Piper) speak "The weather in Boston is sunny and seventy two degrees." and has Moonshine transcribe it. Moonshine often prints the number as digits (the ARM64 VM run recorded `The weather in Boston is sunny and 72 degrees.`). The check passes at 50% word overlap or above.
 
 What gets installed (`requirements-voice-mac.lock`, hash-pinned, Mac only, never shipped; the Pi's `requirements-voice.lock` pins the same versions as Linux aarch64 wheels):
 

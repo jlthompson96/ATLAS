@@ -1,6 +1,6 @@
 # ATLAS — Build Plan
 
-**Status:** Rev 2.6: all planning decisions answered; execution approach, model choices, and development environment (this Mac) added ([§7.0](#70-execution-approach-parallel-agents-rev-24)) ([§2.16](#216-market-and-portfolio-tracking-rev-22), [§0.5](#05-decision-record-rev-2)) · **Date:** 2026-11-16 (factual references checked against the code 2026-12-04) · **Scope:** planning only (no implementation code)
+**Status:** Rev 2.6 is the decision record ([§7.0](#70-execution-approach-parallel-agents-rev-24), [§2.16](#216-market-and-portfolio-tracking-rev-22), [§0.5](#05-decision-record-rev-2)) · **Date:** 2026-11-16, with a factual pass on 2026-12-04. Implementation has landed; current status is the repository README. Contract revisions after that pass are in [contracts/CHANGELOG.md](../contracts/CHANGELOG.md) (events.v1 1.13.0, services.md 1.13.1, audit-record.v1 1.4.0). §0.1 below is the 2026-11-16 inspection, not the tree today.
 
 ATLAS is a single-user, privacy-first, locally hosted voice assistant with a cinematic HUD. It runs on a Raspberry Pi 5 (always on) and a separate LLM host (woken on demand).
 
@@ -37,7 +37,7 @@ ATLAS is a single-user, privacy-first, locally hosted voice assistant with a cin
 
 | Item | Finding |
 |---|---|
-| Repository | `ATLAS/` is **empty**. There is no code, no git repo, no `docs/ui/` reference image, and no config. |
+| Repository | **2026-11-16 inspection:** `ATLAS/` was **empty**. There was no code, no git repo, no `docs/ui/` reference image, and no config. The tree has since been built; the README is the current status. |
 | Reusable components | None. This is a greenfield build. |
 | Host access | The planning environment cannot reach the Pi or the LLM host, so **no topology fact below has been verified on hardware**. |
 

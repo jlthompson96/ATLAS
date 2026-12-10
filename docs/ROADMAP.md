@@ -10,7 +10,7 @@ Secrets never enter chat or the repo. Store Pi credentials with `store-credentia
 
 **Live on Pi:** `atlas-audit`, `atlas-egress`, `atlas-core`, `atlas-ui`, `atlas-voice`, `atlas-panels`, `atlas-google`, `atlas-discord`, `atlas-market`, `atlas-executor`, `atlas-search`, `atlas-research` (interactive).
 
-**Shipped, enable later:** `atlas-mcp`, `atlas-health` (code on main; flip in [`deploy/provisioning/services.conf`](../deploy/provisioning/services.conf) after provision + creds).
+**In the tree, not in the 2026-12-07 active list:** `atlas-mcp` and `atlas-health`. [`deploy/provisioning/services.conf`](../deploy/provisioning/services.conf) already marks both `yes`, so the next provision enables them. Credentials and the R2e check are still the owner's step.
 
 **Partial:** health OAuth finish + Hevy (this wave); overnight research unproven on Pi; backup / kiosk / fallback off.
 
