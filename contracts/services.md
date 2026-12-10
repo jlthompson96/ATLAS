@@ -1,6 +1,6 @@
 # ATLAS services, v1
 
-**Schema revision:** 1.14.0 · **Sources:** PLAN.md §0.2, §1.2, §2.9–2.16, §5.1–5.3 · Versioning rules: [README.md](README.md)
+**Schema revision:** 1.14.1 · **Sources:** PLAN.md §0.2, §1.2, §2.9–2.16, §5.1–5.3 · Versioning rules: [README.md](README.md)
 
 This file is the single source for service names, Unix users, listeners, secrets and egress allowlists. nftables rules, systemd units, the egress proxy config and the audit `actor` enum are all generated from or checked against it.
 
@@ -11,7 +11,7 @@ Each Pi service runs as its own system user, named the same as the service (`atl
 | Service | Unix user | Host | Role | Status |
 |---|---|---|---|---|
 | `atlas-core` | `atlas-core` | Pi | Orchestrator, policy engine, task queue, state machine, power controller, approval signing | Phase 1 |
-| `atlas-voice` | `atlas-voice` | Pi | Wake word, VAD, STT, TTS, AEC routing | Phase 3 |
+| `atlas-voice` | `atlas-voice` | Pi | Tap-to-talk STT and TTS for the HUD (Moonshine, Piper or Kokoro). No wake word, VAD or AEC (ADR 0003) | Phase 3 |
 | `atlas-ui` | `atlas-ui` | Pi | Serves the static HUD and `/ws/events`; TLS; device pairing | Phase 2 |
 | `atlas-audit` | `atlas-audit` | Pi | Append-only hash-chained audit log | Phase 0 |
 | `atlas-egress` | `atlas-egress` | Pi | **The only process allowed to reach the internet.** CONNECT proxy, research fetch/search API | Phase 0–1 |

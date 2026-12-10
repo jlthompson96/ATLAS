@@ -2,6 +2,8 @@
 
 | Date | Contract | Revision | Change |
 |---|---|---|---|
+| 2026-12-10 | services.md | 1.14.1 | Proposal 2026-12-10-voice-role-and-kiosk-unlock-errata. PATCH, wording only: the `atlas-voice` role is tap-to-talk STT and TTS for the HUD (Moonshine, Piper or Kokoro). ADR 0003 removed the wake word; the service does no VAD or AEC routing. |
+| 2026-12-10 | events.v1 | 1.14.1 | Same proposal. PATCH, wording only: `Device.can_unlock_portfolio` and `PortfolioUnlock` no longer say a kiosk may unlock when settings allow it. A kiosk is `FORBIDDEN_DEVICE` for portfolio unlock and the other `can_unlock_portfolio` operations (`role == "remote"` in `devices.py`). No settings exception. |
 | 2026-12-10 | events.v1 | 1.14.0 | Proposal 2026-12-10-memory-export, requested by the owner: client `memory.export` (`format: markdown`, step-up token) and server `memory.exported` (the markdown file, to the asking device only, not in `sync.snapshot`, withheld in privacy mode). Remote devices only (`FORBIDDEN_DEVICE` on the kiosk). Refused in privacy mode (`PRIVACY_MODE`). `markdown` is sensitive. No new code. |
 | 2026-12-10 | services.md | 1.14.0 | Same proposal: `core.sock` gains `memory.export` for `atlas-ui` only. The reply is the markdown; atlas-core does not log it or write a new file. |
 | 2026-12-09 | audit-record.v1 | 1.4.0 | Proposal 2026-12-09-audit-hevy-credential, approved by the owner: `credential_rotated` may name `hevy-api-key` for `atlas-health` (follow-up to 2026-12-08-hevy-and-health-reauth). |

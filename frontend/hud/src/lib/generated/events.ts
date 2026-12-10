@@ -2,7 +2,7 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.14.0" as const;
+export const SCHEMA_REVISION = "1.14.1" as const;
 
 export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail","memory.exported"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
@@ -506,7 +506,7 @@ export type Device = {
   role: "kiosk" | "remote";
   /** False for the kiosk by default (AP-4). */
   can_approve: boolean;
-  /** False for the kiosk unless allowed in settings (§4.5). */
+  /** False for a kiosk. Only a remote device may unlock or change the portfolio (FORBIDDEN_DEVICE otherwise). There is no settings exception. */
   can_unlock_portfolio: boolean;
   /** Whether this device may use push-to-talk (ADR 0003). Absent: the server didn't say (before 1.3.0). */
   can_talk?: boolean;
@@ -598,7 +598,7 @@ export type PrivacySet = {
   step_up_token?: string;
 };
 
-/** Never logged, never sent to an LLM, rate-limited; refused from the kiosk unless allowed (§4.5). */
+/** Never logged, never sent to an LLM, rate-limited. A kiosk is FORBIDDEN_DEVICE: only a remote device may unlock the portfolio. There is no settings exception. */
 export type PortfolioUnlock = {
   passphrase: string;
 };

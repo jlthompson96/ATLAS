@@ -3,7 +3,7 @@
   "$id": "urn:atlas:contracts:events:v1",
   "title": "ATLAS backend <-> HUD event stream, v1",
   "description": "Every WebSocket text frame on /ws/events is one JSON envelope. Validate server->client frames against #/$defs/ServerMessage and client->server frames against #/$defs/ClientMessage. Source: PLAN.md §4.5. Versioning rules: contracts/README.md.",
-  "x-atlas-schema-revision": "1.14.0",
+  "x-atlas-schema-revision": "1.14.1",
   "oneOf": [
     { "$ref": "#/$defs/ServerMessage" },
     { "$ref": "#/$defs/ClientMessage" }
@@ -827,7 +827,7 @@
         "device_id": { "$ref": "#/$defs/Id" },
         "role": { "enum": ["kiosk", "remote"] },
         "can_approve": { "type": "boolean", "description": "False for the kiosk by default (AP-4)." },
-        "can_unlock_portfolio": { "type": "boolean", "description": "False for the kiosk unless allowed in settings (§4.5)." },
+        "can_unlock_portfolio": { "type": "boolean", "description": "False for a kiosk. Only a remote device may unlock or change the portfolio (FORBIDDEN_DEVICE otherwise). There is no settings exception." },
         "can_talk": { "type": "boolean", "description": "Whether this device may use push-to-talk (ADR 0003). Absent: the server didn't say (before 1.3.0)." }
       }
     },
@@ -941,7 +941,7 @@
     "PortfolioUnlock": {
       "type": "object", "additionalProperties": false, "required": ["passphrase"],
       "properties": { "passphrase": { "type": "string", "minLength": 1, "maxLength": 1024, "x-atlas-sensitive": true } },
-      "description": "Never logged, never sent to an LLM, rate-limited; refused from the kiosk unless allowed (§4.5)."
+      "description": "Never logged, never sent to an LLM, rate-limited. A kiosk is FORBIDDEN_DEVICE: only a remote device may unlock the portfolio. There is no settings exception."
     },
     "PortfolioImport": {
       "type": "object", "additionalProperties": false, "required": ["csv"],

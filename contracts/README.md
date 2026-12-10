@@ -58,6 +58,7 @@ Producers validate strictly against the schema, which is closed (`additionalProp
   - One recording at a time across all devices. `ptt.start` while another device records or while ATLAS is thinking: `BUSY`. While ATLAS is speaking it is allowed and interrupts the speech (barge-in). A device with `can_talk: false`: `FORBIDDEN_DEVICE`.
   - atlas-ui limits a recording to 30 s of audio, arriving no faster than 1.5 × real time plus 1 s of slack; over either: `RATE_LIMITED`, recording dropped.
   - `tts.audio` goes only to the device that spoke, never while it is in privacy mode. `audio.level` (`stream: "tts"`) carries the same `t_play` clock to every device.
+- **Portfolio unlock.** `portfolio.unlock` goes from atlas-ui to atlas-market (`market.sock`) only, never through atlas-core. `can_unlock_portfolio` is true only for a `remote` device (`role == "remote"` in `backend/atlas/ui_server/devices.py`). A kiosk is `FORBIDDEN_DEVICE`. There is no settings exception (errata, events.v1 1.14.1). The same flag gates import and alert-rule changes.
 - **Portfolio import from the HUD (since events.v1 1.4.0, PLAN §2.16).**
   - `portfolio.import.csv` is the raw export: sensitive, never logged, never written to disk, and it goes from atlas-ui to atlas-market (`market.sock`) only, never through atlas-core.
   - Allowed from a device with `can_unlock_portfolio`, not in privacy mode (`PRIVACY_MODE`), while the portfolio is unlocked (`PORTFOLIO_LOCKED`); at most 10 in 10 minutes (`RATE_LIMITED`). An unusable file: `IMPORT_INVALID`, whose `message` names columns, never values.
