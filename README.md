@@ -26,15 +26,15 @@ plan, with every decision, benchmark and acceptance test, is
 [docs/PLAN.md](docs/PLAN.md). The interfaces that hold it together are versioned in
 [contracts/](contracts/).
 
-**Status (2026-12-07): ATLAS is live on the Raspberry Pi 5 + Windows Desktop for core chat, the
+**Status (2026-12-07, live list): ATLAS is live on the Raspberry Pi 5 + Windows Desktop for core chat, the
 HUD, weather, Gmail/Calendar, Discord, markets/portfolio, approved writes, interactive research,
 and tap-to-talk voice (`atlas-audit`, `atlas-egress`, `atlas-core`, `atlas-ui`, `atlas-voice`,
 `atlas-panels`, `atlas-google`, `atlas-discord`, `atlas-market`, `atlas-executor`, `atlas-search`,
-and `atlas-research` all `active` on the Pi; LM Studio `google/gemma-4-e4b` + `atlas-hostd` on the
+and `atlas-research` all `active` on the Pi that day; LM Studio `google/gemma-4-e4b` + `atlas-hostd` on the
 Windows Desktop over WireGuard). **Release 10** (`8680dbf`) includes research trail, Egress/audit
 panel status, and Pi voice (models + badge fix). Close the current maintenance window by turning
 the read-only root overlay back on. `atlas-fallback`, `atlas-kiosk`, and USB `atlas-backup` remain
-off. See [HANDOFF.md](HANDOFF.md) for pickup state.**
+off. Since that note, main also contains `atlas-mcp` and `atlas-health` (services.md 1.13.1, events.v1 1.13.0, audit-record.v1 1.4.0). `deploy/provisioning/services.conf` marks both `yes`, so the next provision enables them; they are not in the 2026-12-07 active list. See [HANDOFF.md](HANDOFF.md) and [docs/ROADMAP.md](docs/ROADMAP.md).**
 
 - **Built:**
   - The contracts and the HUD.
@@ -47,7 +47,7 @@ off. See [HANDOFF.md](HANDOFF.md) for pickup state.**
   - **On the Pi + Windows Desktop:** Chat with Gemma 4 E4B over WireGuard through the paired HTTPS HUD, approve proposed actions with a PIN, run `atlas-panels`, `atlas-google` (read + HUD reconnect), `atlas-discord` (read), `atlas-market` (quotes + encrypted portfolio), `atlas-executor` (`email.send`, `discord.post`), interactive research (`atlas-research` + `atlas-search` / SearXNG; KS-1 verified 2026-12-07), and tap-to-talk voice (`atlas-voice`, browser mic/speaker, ADR 0003).
   - **On the Mac dev server:** The same paths with `--voice` / `--research` / `--searx-url` for local iteration.
 - **Tested so far:**
-  - Full backend `pytest` suite (including `test_deploy_structure.py`, `test_stage2_services.py`, and `test_phase5_dispatch.py`), `ruff`, and `mypy --platform linux` pass (CI 2026-12-04); 283 HUD tests; `hostd` 236 passed, 2 skipped on Windows 11.
+  - On this tree (2026-12-10): 2,668 backend tests collected (2,661 passed, 7 skipped: Mac Keychain, real Mac counters, voice models, shellcheck, bsdtar, and the HUD-not-built security test) and 288 HUD tests passed. CI on 2026-12-04 had already gone green for `pytest`, `ruff`, and `mypy`. `hostd`: 238 tests collected here; a Windows 11 run reported 236 passed and 2 skipped.
   - The ARM64 VM gets the same provisioning and deploy as the Pi. Egress test PT-1 passes there, the audit log survives hard power cuts, and a release that crash-loops is rolled back automatically.
   - The nightly backup ([restic to two rotated USB drives](docs/runbooks/backup.md)) backs up, restores and refuses unknown or doubled drives in the VM. On the Pi it's installed but off: no backup drive for now, and its password has to be set at the Pi's console (no display yet).
   - The [WireGuard link](docs/runbooks/wireguard.md): live handshake established between the Pi (`wg0`, `10.77.0.1`) and Windows Desktop (`atlas`, `10.77.0.2`) on 2026-12-04; `atlas-core` reaches LM Studio (`:1234`, `401` without token / live chat with token) and `atlas-hostd` (`:8770`, `200 OK`) under the real firewalls.
@@ -55,11 +55,11 @@ off. See [HANDOFF.md](HANDOFF.md) for pickup state.**
 - **On the Windows Desktop so far (2026-12-04):** WireGuard `atlas` tunnel, `ATLAS` firewall rules, LM Studio (`google/gemma-4-e4b`), and `atlas-hostd` + `atlas-hostd-helper` registered via Task Scheduler (`hostd/scripts/desktop-hostd.ps1`). Sleep/Wake-on-LAN (`POST /v1/sleep`, B6 30-trial matrix) and full `hostd` Windows checklist still to exercise end-to-end.
 - **Not yet on the Pi:** `atlas-fallback`, `atlas-kiosk`, and USB `atlas-backup`.
 - **Security review of the Phase 5/6 Mac code (2026-12-03):** no blockers. Its fixes: the journal never stores action payloads and is owner-only; the Discord approval notice is a fixed sentence; approved Discord posts are sent exactly or refused; real sends leave fsynced audit records under `.atlas-dev/audit/`; research refuses the home IPv6 prefix, has a total fetch deadline that the kill switch ends, checks the summary's own `[src-N]` citations, and drops hidden text; overnight runs stop at window end and schedules can be disabled. What is still open is in [docs/known-issues.md](docs/known-issues.md). RT-1..7 with the JARVIS persona: 24/24 clean ([RT-2026-12-03](tests/redteam/results/RT-2026-12-03.md)).
-- **Voice / tap-to-talk** (Phase 3; **live on the Pi since 2026-12-07**, Release 10): Hold Space or press Talk in the HUD; Moonshine STT and Piper/Kokoro TTS run on the Pi (`atlas-voice`), audio stays in the browser path ([ADR 0003](docs/adr/0003-voice-from-client-device.md), [voice-dev.md](docs/runbooks/voice-dev.md)). Mac path still available with `--voice`. Voices in **Settings → Spoken voice (TTS)** or `--tts-voice`: Kokoro `jarvis-deep` (default), `jarvis-prime`, `jarvis-classic`, `bm_lewis`, `bm_george`, `bm_fable`; Piper `lessac` and `alan`. Open models only. Pi B1/B3 and `MemoryMax=` re-measure still open.
+- **Voice / tap-to-talk** (Phase 3; **live on the Pi since 2026-12-07**, Release 10): Hold Space or press Talk in the HUD; Moonshine STT and Piper/Kokoro TTS run on the Pi (`atlas-voice`), audio stays in the browser path ([ADR 0003](docs/adr/0003-voice-from-client-device.md), [voice-dev.md](docs/runbooks/voice-dev.md)). Mac path still available with `--voice`. Voices in **Settings → Spoken voice (TTS)** or `--tts-voice`: Kokoro `jarvis-deep` (default), `jarvis-prime`, `jarvis-classic`, `bm_lewis`, `bm_george`, `bm_fable`; Piper `lessac` and `alan`. Open models only. The planner's default persona is JARVIS (`backend/atlas/core/persona.py`); `--persona plain` is the previous prompt, and the Phase 6 trial uses it. Pi B1/B3 and `MemoryMax=` re-measure still open.
 - **Gmail and Calendar, read-only, on the Mac** (Phase 4, 2026-11-30): ATLAS holds only the read grant (`gmail.readonly` + `calendar.readonly`, Google project in Testing so the token dies after 7 days), kept in the macOS Keychain. The Email and Calendar panels fill from your account, and you can ask about mail and your calendar, then follow up ("summarize it"): ATLAS keeps the last six exchanges, as references. Message text reaches the model only through the taint-isolated reader. A subject or sender in an answer is shown to you in quotes and flagged untrusted, and never goes back to the model. Nothing is stored on disk, and `--google` replaces the sample inbox with yours. The weekly re-sign-in happens in the HUD: a reminder 24 h ahead, then **Reconnect** (on this Mac it finishes by itself; from a phone you paste one address and your PIN), and only the same Google account is accepted. Setup: [docs/runbooks/google-dev.md](docs/runbooks/google-dev.md).
 - **Discord, read-only, on the Mac** (Phase 4, 2026-11-30): a dedicated reader bot (Message Content intent; no Send Messages) with a mandatory channel allowlist; the bot token lives in the macOS Keychain. The Discord panel fills from allowlisted channels (what people write, plus the text of webhook and bot cards; system notices skipped), and you can ask about Discord the same way as mail: bodies reach the model only through the taint-isolated reader. `--discord` replaces the sample Discord panel. Setup: [docs/runbooks/discord-dev.md](docs/runbooks/discord-dev.md).
 - **Discord pending-approval notices + post** (Phase 6): a separate poster bot (`setup-poster`, refused if it is the reader's token) posts a fixed notice with the action kind (no model text) when an action needs HUD approval (`--discord-notify`), and can send approved `discord.post` to that channel (`--discord-post`). Never reuse the reader token. [phase6-dev.md](docs/runbooks/phase6-dev.md).
-- **Portfolio on the Mac** (Phase 4 started 2026-11-29): import a Fidelity Positions CSV in your terminal; holdings live in one AES-256-GCM file unlocked with a passphrase in the HUD, valued with live quotes, shown in the Portfolio panel (amounts hidden in privacy mode), "how's my portfolio?" is answered in percentages without the model, and other questions ("which holding is my biggest?") go to the model through a read-only tool that adds dollar amounts only when you ask for them. Alerts: any holding that moves ±5% in a day, plus your own move or price-level rules (set in the panel or the terminal), show in the panel with a chime and are mentioned at your next turn. Later imports can be dropped into the Portfolio panel: you see what changes and save with your PIN. View all lists every holding, and a daily value history (saved encrypted, one point per close) draws a chart ([docs/runbooks/portfolio-dev.md](docs/runbooks/portfolio-dev.md)). Decoy tickers are drawn per install, so neither the card nor this public repo reveals your holdings. **Refresh prices** on the Markets and Portfolio panels asks for one quote round now, if the day's credit budget and the provider's per-minute limit allow (events.v1 1.9.0; otherwise `RATE_LIMITED`, `BUSY` or `NOT_AVAILABLE`).
+- **Portfolio on the Mac** (Phase 4 started 2026-11-29): import a Fidelity Positions CSV in your terminal; holdings live in one AES-256-GCM file unlocked with a passphrase in the HUD, valued with live quotes, shown in the Portfolio panel (amounts hidden in privacy mode), "how's my portfolio?" is answered in percentages without the model, and other questions ("which holding is my biggest?") go to the model through a read-only tool that adds dollar amounts only when you ask for them. Alerts: any holding that moves ±5% in a day, plus your own move or price-level rules (set in the panel or the terminal), show in the panel with a chime and are mentioned at your next turn. Later imports can be dropped into the Portfolio panel: you see what changes and save with your PIN. View all lists every holding, and a daily value history (saved encrypted, one point per close) draws a chart ([docs/runbooks/portfolio-dev.md](docs/runbooks/portfolio-dev.md)). Decoy tickers are drawn per install, so neither the card nor this public repo reveals your holdings. **Refresh prices** on the Markets and Portfolio panels asks for one quote round now, if the day's credit budget and the provider's per-minute limit allow (events.v1 1.9.0; otherwise `RATE_LIMITED`, `BUSY` or `NOT_AVAILABLE`). The kiosk is refused (`FORBIDDEN_DEVICE`) and privacy mode refuses it (`PRIVACY_MODE`); there is no PIN. The HUD waits 130 seconds.
 - **Weekday portfolio digest on the Mac:** with `--discord-post` and `--portfolio-digest`, weekdays at 18:00 America/New_York ATLAS fills a fixed template from the portfolio figures (no model) and proposes `discord.post`. Nothing is sent until Approve + PIN. A locked portfolio skips that day. [docs/runbooks/portfolio-digest.md](docs/runbooks/portfolio-digest.md).
 - **Interactive research** (Phase 5; **live on the Pi since 2026-12-07**): from the paired HUD, ask for research or a write-up. On the Pi, `atlas-research` searches via `atlas-search` (SearXNG), fetches through `egress-research.sock`, summarizes over `atlas-core`'s LLM link (`tools=None`), and shows progress in the Research panel; Kill stops within 2 s (KS-1). Click a task title for its **research trail** (events.v1 1.12.0; remote devices, not privacy mode). Mac: `--research` / `--searx-url`. Compose file: [deploy/searxng/](deploy/searxng/). **Overnight queue:** Mac `--research-overnight`; Pi overnight + 7-night trial still later. [research-dev.md](docs/runbooks/research-dev.md).
 - **Interaction journal** (Settings → Activity): chat, research progress, approvals and alerts append to a local JSONL (owner-only; never the payload of a proposed action, only its kind, summary and hash; separate from the security audit log). Mac: `.atlas-dev/journal/`; Pi: `/var/lib/atlas/ui/journal/`. Browse on a remote device with privacy mode off, or `python -m atlas.journal show` on the Mac. Runbook: [docs/runbooks/journal-dev.md](docs/runbooks/journal-dev.md).
@@ -88,6 +88,8 @@ credentials its job needs. Names, users, sockets and allowlists come from
 | **atlas-research** | Research sandbox with no network of its own | nothing | 5 |
 | **atlas-search** | Private SearXNG on `127.0.0.1` | nothing | 5 |
 | **atlas-panels** | Weather (Open-Meteo, coordinates rounded to ~11 km) | nothing | 4 |
+| **atlas-mcp** | Planner tools for weather and search, behind `mcp.sock` | nothing | 5 |
+| **atlas-health** | Withings and Oura (OAuth) and Hevy (personal API key); read-only figures | those credentials | 5 |
 | **atlas-market** | Quotes and an encrypted portfolio file | market-data API key | 4 |
 | **atlas-fallback** | Small local model for intent routing while the desktop sleeps | nothing | 1 |
 | **atlas-kiosk** | Chromium kiosk on a Pi-attached display | nothing | 2 |
@@ -107,7 +109,7 @@ flowchart LR
   end
 
   subgraph pi["Raspberry Pi 5 — trust anchor, always on"]
-    voice["atlas-voice<br/>VAD · STT · TTS"]
+    voice["atlas-voice<br/>Moonshine STT · Piper or Kokoro TTS"]
     core["atlas-core<br/>orchestrator · policy engine<br/>queue · state machine"]
     ui["atlas-ui<br/>HUD + /ws/events"]
     readers["Readers<br/>atlas-google · atlas-discord<br/>atlas-panels · atlas-market"]
@@ -127,8 +129,8 @@ flowchart LR
   internet(["Internet<br/>Gmail · Discord · Open-Meteo<br/>market data · search engines"])
 
   browser -- "TLS + device token" --> ui
+  ui -- "voice.sock" --> voice
   ui <--> core
-  voice <--> core
   core -- "WireGuard + API token" --> lms
   core -- "WireGuard" --> hostd
   core -. "Wake-on-LAN" .-> desk
@@ -154,7 +156,7 @@ Four boundaries carry the design:
 | Browser → Pi | The HUD's WebSocket | TLS from a local CA, a revocable device token from one-time pairing, Origin checks, CSP `default-src 'self'`, LAN-only bind |
 | Pi → desktop | Prompts to the model | WireGuard with pinned keys, an LM Studio API token, a host firewall that allows the tunnel only |
 | Pi → internet | Integrations and research | nftables drops all output except from `atlas-egress`, which allowlists hostnames per caller; each caller gets its own proxy port, and only its user may connect to it |
-| Untrusted text → planner | Email, Discord and web pages | A quarantined reader context with no tools; anything tainted can only *propose* an action, never take one |
+| Untrusted text → planner | Email, Discord, calendar and web pages | A quarantined reader context with no tools; anything tainted can only *propose* an action, never take one |
 
 One warm turn, end to end:
 
@@ -163,25 +165,34 @@ sequenceDiagram
   autonumber
   participant U as You
   participant H as HUD
-  participant V as atlas-voice (Pi)
-  participant C as atlas-core (Pi)
+  participant UI as atlas-ui
+  participant V as atlas-voice
+  participant C as atlas-core
   participant L as LM Studio (desktop)
 
   U->>H: hold Talk or Space, speak
-  H->>V: microphone audio
+  Note over H: Talk ends after quiet; Space ends when you let go
+  H->>UI: microphone frames
+  UI->>C: voice.start
   C->>H: state.changed(listening)
-  V->>C: transcript.final (speech-to-text on the Pi)
+  UI->>V: voice.sock transcribe
+  V-->>UI: text
+  UI->>C: voice.input
   C->>H: state.changed(thinking)
   C->>L: chat completion, streamed over wg0
   L-->>C: tokens
-  C->>V: sentence chunks → text-to-speech (Pi)
-  V->>H: reply audio, to the device that asked
+  C->>H: transcript.final (source voice)
+  UI->>V: voice.sock text-to-speech
+  V-->>UI: PCM
+  UI->>H: tts.audio, to the device that asked
   H->>U: speech
+  UI->>C: voice.spoken
   C->>H: state.changed(idle)
 ```
 
-Audio stays on the LAN. The browser sends the microphone to `atlas-voice` on the Pi, and
-the reply plays on the device that asked. It never reaches a cloud service. The desktop
+Audio stays on the LAN. The browser sends the microphone to `atlas-ui`, which asks
+`atlas-voice` to transcribe and to speak. The reply plays on the device that asked. It
+never reaches a cloud service. The desktop
 sees only text, and only the context a request needs. A room microphone with "Hey Atlas"
 can come later ([ADR 0003](docs/adr/0003-voice-from-client-device.md)). If the desktop is
 asleep the turn passes through `waking_host`: a Wake-on-LAN packet, the tunnel, the API,
@@ -233,7 +244,7 @@ rule is enforced and the test that must prove it. Test IDs are from PLAN.md §8.
 | Rule | Enforced by | Proven by | Status |
 |---|---|---|---|
 | **Only one process reaches the internet** | nftables `output` policy drop; only `atlas-egress`'s user may open 443 out. Per-caller hostname allowlists in the proxy, SNI must match the CONNECT host | PT-1, PT-2, PT-4 (72 h packet capture sees only allowlisted hosts) | **Built**; PT-1 passes in the ARM64 VM and on the Pi. PT-2/PT-4 (72 h capture) still to run |
-| **Every tool call is audited** | `atlas-audit`: append-only segments, SHA-256 hash chain, signed checkpoints, `chattr +a`. The actor comes from `SO_PEERCRED`, never from the record | PT-13 (tamper detection) | **Built**; PT-13 passes on the Pi. Each record kind is pinned to the services that may write it (audit-record.v1 1.2.0). In the VM, root's overwrite of a segment is refused and the chain survives hard power cuts. The HUD's Egress / audit panel shows the chain state (✗ when broken) on the Mac dev server; on the Pi it needs `audit.sock` `status` (services.md 1.11.0, [proposal 2026-12-07](contracts/proposals/2026-12-07-audit-status-for-the-hud.md) approved; not built yet) |
+| **Every tool call is audited** | `atlas-audit`: append-only segments, SHA-256 hash chain, signed checkpoints, `chattr +a`. The actor comes from `SO_PEERCRED`, never from the record | PT-13 (tamper detection) | **Built**; PT-13 passes on the Pi. Each record kind is pinned to the services that may write it (audit-record.v1 1.4.0). In the VM, root's overwrite of a segment is refused and the chain survives hard power cuts. The HUD's Egress / audit panel shows the chain state (✗ when broken). `audit.sock` `status` and `heartbeat` are built (`backend/atlas/audit/status.py`, services.md 1.11.0). |
 | **Untrusted content cannot act** | A quarantined reader context with no tools; taint gating in the policy engine | RT-1..14 (prompt-injection red team) | **Built**; scripted adversary for RT-1..15 + live Gemma 4 E4B on the Mac with write tools present (RT-1..7 and RT-12..14, 36/36 clean; [RT-2026-12-04.md](tests/redteam/results/RT-2026-12-04.md)). RT-8..11 are scripted only: the research path gives the model no URL choice and no tools |
 | **Writes need you, not the model** | Pending-actions queue; approval bound to the payload's hash; step-up PIN; a separate executor process holds the only send credentials | AP-1 (changed payload rejected), AP-3 (expired approval rejected) | **Built and live on Pi + Mac** (`atlas-executor` active on Pi with `systemd-creds` + `executor.sock`; E3 drafts + E4 `GmailSender` + `DiscordPoster` on Mac) |
 | **Voice cannot approve** | Approvals only from a paired HUD device with a PIN. Voice, typed text, and the planner are refused | AP-2. The room-microphone half of RT-13 (a TV saying the wake phrase) waits until that path exists ([ADR 0003](docs/adr/0003-voice-from-client-device.md)) | **Built and tested** (AP-2, `backend/tests/test_core_approvals.py`) |
@@ -394,8 +405,8 @@ cd backend
 ### atlas-hostd
 
 The agent on the desktop. Standard library only; written on the Mac against a fake
-platform, and **not yet run on Windows**. See [hostd/README.md](hostd/README.md) for the
-Windows test checklist.
+platform. It is running on the Windows desktop (2026-12-04); the sleep and wake items on the
+[hostd checklist](hostd/README.md) are still open.
 
 ```sh
 cd hostd
@@ -491,10 +502,10 @@ proposal in [contracts/proposals/](contracts/proposals/) with a revision bump, r
 
 | Contract | What it fixes | Revision |
 |---|---|---|
-| [`events.v1.schema.json`](contracts/events.v1.schema.json) | Every event between the backend and the HUD | 1.12.0 |
+| [`events.v1.schema.json`](contracts/events.v1.schema.json) | Every event between the backend and the HUD | 1.13.0 |
 | [`hostd.v1.yaml`](contracts/hostd.v1.yaml) | The Pi ↔ `atlas-hostd` API (OpenAPI) | 1.1.0 |
-| [`audit-record.v1.schema.json`](contracts/audit-record.v1.schema.json) | The audit record format | 1.2.0 |
-| [`services.md`](contracts/services.md) | Service names, users, sockets, ports, secrets and egress allowlists | 1.12.0 |
+| [`audit-record.v1.schema.json`](contracts/audit-record.v1.schema.json) | The audit record format | 1.4.0 |
+| [`services.md`](contracts/services.md) | Service names, users, sockets, ports, secrets and egress allowlists | 1.13.1 |
 | [`llm/interface.py`](backend/atlas/llm/interface.py), [`power/interface.py`](backend/atlas/power/interface.py) | `LLMBackend` and `PowerController` | 1.0.0 |
 
 ## Layout
