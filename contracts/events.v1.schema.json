@@ -3,7 +3,7 @@
   "$id": "urn:atlas:contracts:events:v1",
   "title": "ATLAS backend <-> HUD event stream, v1",
   "description": "Every WebSocket text frame on /ws/events is one JSON envelope. Validate server->client frames against #/$defs/ServerMessage and client->server frames against #/$defs/ClientMessage. Source: PLAN.md §4.5. Versioning rules: contracts/README.md.",
-  "x-atlas-schema-revision": "1.15.0",
+  "x-atlas-schema-revision": "1.16.0",
   "oneOf": [
     { "$ref": "#/$defs/ServerMessage" },
     { "$ref": "#/$defs/ClientMessage" }
@@ -1259,12 +1259,12 @@
     },
     "MemoryPin": {
       "type": "object", "additionalProperties": false, "required": ["id", "pinned"],
-      "description": "Since 1.15.0. Pin a trusted row (kept until deleted) or unpin it (it expires extracted_retention_days from now). The flag and the expiry change together. An untrusted row: INVALID_MESSAGE. Remote device only; refused in privacy mode (PRIVACY_MODE); UNKNOWN_MEMORY.",
+      "description": "Since 1.15.0. Pin a trusted row (kept until deleted) or unpin it (it expires extracted_retention_days from now). The flag and the expiry change together. An untrusted row or an episode note: INVALID_MESSAGE. Remote device only; refused in privacy mode (PRIVACY_MODE); UNKNOWN_MEMORY.",
       "properties": { "id": { "$ref": "#/$defs/MemoryId" }, "pinned": { "type": "boolean" } }
     },
     "MemoryEdit": {
       "type": "object", "additionalProperties": false, "required": ["id", "text"],
-      "description": "Since 1.15.0. Replace a trusted row's text with the owner's. It stays trusted, its provenance is this edit, and a pinned row stays pinned. Whitespace is collapsed; text with '$', or nothing left after cleaning: INVALID_MESSAGE. An untrusted row: INVALID_MESSAGE. Remote device only; refused in privacy mode; UNKNOWN_MEMORY. text is sensitive.",
+      "description": "Since 1.15.0. Replace a trusted row's text with the owner's. It stays trusted, its provenance is this edit, and a pinned row stays pinned. Whitespace is collapsed; text with '$', or nothing left after cleaning: INVALID_MESSAGE. An untrusted row or an episode note: INVALID_MESSAGE. Remote device only; refused in privacy mode; UNKNOWN_MEMORY. text is sensitive.",
       "properties": {
         "id": { "$ref": "#/$defs/MemoryId" },
         "text": { "type": "string", "minLength": 1, "maxLength": 500, "x-atlas-sensitive": true }
@@ -1276,16 +1276,20 @@
       "properties": {
         "inject": { "type": "boolean", "description": "Put trusted rows on each planner turn. Off keeps the rows." },
         "auto_extract": { "type": "boolean", "description": "Learn facts from the owner's own words." },
-        "extracted_retention_days": { "enum": [7, 30, 90, 365], "description": "How long a learned (unpinned) row lives. Applies to rows learned or unpinned from now on." }
+        "extracted_retention_days": { "enum": [7, 30, 90, 365], "description": "How long a learned (unpinned) row lives. Applies to rows learned or unpinned from now on." },
+        "episodes": { "type": "boolean", "description": "Since 1.16.0. After a quiet stretch, write a short note of what the owner said (his own lines only; never while the desktop is asleep). Off by default." },
+        "episode_retention_days": { "enum": [7, 30, 90], "description": "Since 1.16.0. How long an episode note lives. Applies to notes written from now on." }
       }
     },
     "MemorySettings": {
-      "type": "object", "additionalProperties": false, "required": ["inject", "auto_extract", "extracted_retention_days"],
-      "description": "Since 1.15.0. The memory settings as atlas-core holds them.",
+      "type": "object", "additionalProperties": false, "required": ["inject", "auto_extract", "extracted_retention_days", "episodes", "episode_retention_days"],
+      "description": "Since 1.15.0. The memory settings as atlas-core holds them. episodes and episode_retention_days since 1.16.0.",
       "properties": {
         "inject": { "type": "boolean" },
         "auto_extract": { "type": "boolean" },
-        "extracted_retention_days": { "enum": [7, 30, 90, 365] }
+        "extracted_retention_days": { "enum": [7, 30, 90, 365] },
+        "episodes": { "type": "boolean" },
+        "episode_retention_days": { "enum": [7, 30, 90] }
       }
     },
     "MemoryWipe": {
@@ -1296,14 +1300,15 @@
       }
     },
     "MemoryRow": {
-      "type": "object", "additionalProperties": false, "required": ["id", "text", "pinned", "tainted", "created_at"],
-      "description": "Since 1.15.0. One stored row for the Memory tab.",
+      "type": "object", "additionalProperties": false, "required": ["id", "text", "pinned", "tainted", "created_at", "category"],
+      "description": "Since 1.15.0. One stored row for the Memory tab. category since 1.16.0.",
       "properties": {
         "id": { "$ref": "#/$defs/MemoryId" },
         "text": { "type": "string", "minLength": 1, "maxLength": 2000, "x-atlas-sensitive": true, "description": "Rendered as plain text: no Markdown, no links. A tainted row's text came from untrusted content and is shown as such." },
         "pinned": { "type": "boolean" },
         "tainted": { "type": "boolean", "description": "Written from untrusted content. Can be forgotten, not pinned or edited." },
         "created_at": { "type": "integer", "minimum": 0, "description": "Unix ms of the write or the last edit." },
+        "category": { "enum": ["fact", "episode"], "description": "Since 1.16.0. fact: something the owner said, or text stored from outside (see tainted). episode: a note ATLAS wrote from the owner's own lines over a quiet stretch; never tainted, never pinned, never shown to the planner, and it can only be forgotten." },
         "expires_at": { "type": "integer", "minimum": 0, "description": "Unix ms. Absent when the row is kept until deleted." }
       }
     },

@@ -2,6 +2,7 @@
 
 | Date | Contract | Revision | Change |
 |---|---|---|---|
+| 2026-12-10 | events.v1 | 1.16.0 | Proposal 2026-12-10-memory-episodes, approved by the owner as proposed: `MemorySettingsSet` and `MemorySettings` gain `episodes` and `episode_retention_days` (7/30/90); `MemoryRow` gains `category` (`fact` or `episode`). Episode notes are written from the owner's own lines only, never wake the desktop, never reach the planner, and can only be forgotten. The markdown export gains a Notes section when there are notes. No new message or code. |
 | 2026-12-10 | events.v1 | 1.15.0 | Proposal 2026-12-10-memory-tab, approved by the owner as proposed: client `memory.list`, `memory.forget`, `memory.pin`, `memory.edit`, `memory.settings`, `memory.wipe` (remote devices only; list, pin and edit refused in privacy mode; wipe needs a step-up token); server `memory.listed` (≤ 200 rows and the settings, to the asking device only, not in `sync.snapshot`, withheld in privacy mode). New code `UNKNOWN_MEMORY`. Row and edit text are sensitive. No category or episode fields yet; wipe is logged as a count, not audited. |
 | 2026-12-10 | services.md | 1.15.0 | Same proposal: `core.sock` gains the six memory operations for `atlas-ui` only. atlas-core writes `memory-settings.json` in its `StateDirectory`. |
 | 2026-12-10 | services.md | 1.14.1 | Proposal 2026-12-10-voice-role-and-kiosk-unlock-errata. PATCH, wording only: the `atlas-voice` role is tap-to-talk STT and TTS for the HUD (Moonshine, Piper or Kokoro). ADR 0003 removed the wake word; the service does no VAD or AEC routing. |

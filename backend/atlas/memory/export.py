@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from typing import Final
 
 from atlas.core.taint import Source
-from atlas.memory.store import MemoryRow
+from atlas.memory.store import EPISODE, MemoryRow
 
 FORMAT: Final = "markdown"
 FILENAME: Final = "atlas-memories.md"
@@ -83,7 +83,9 @@ def _sources(sources: Sequence[Source]) -> str:
     return ", ".join(f"{source.kind.value} {source.resource_id}" for source in sorted(sources))
 
 
-def _section(title: str, intro: str, rows: Sequence[MemoryRow], *, tainted: bool) -> str:
+def _section(title: str, intro: str, rows: Sequence[MemoryRow], *, tainted: bool, optional: bool = False) -> str:
+    if optional and not rows:
+        return ""
     parts = [f"## {title}", "", intro, ""]
     if not rows:
         parts.append("None.")
@@ -103,9 +105,11 @@ def _section(title: str, intro: str, rows: Sequence[MemoryRow], *, tainted: bool
 
 
 def _document(rows: Sequence[MemoryRow], *, now_ms: int, omitted: int) -> str:
-    pinned = sorted((r for r in rows if not r.tainted and r.pinned), key=lambda r: (r.created_at_ms, r.row_id))
-    learned = sorted((r for r in rows if not r.tainted and not r.pinned), key=lambda r: (r.created_at_ms, r.row_id))
-    untrusted = sorted((r for r in rows if r.tainted), key=lambda r: (r.created_at_ms, r.row_id))
+    facts = [r for r in rows if r.category != EPISODE]
+    pinned = sorted((r for r in facts if not r.tainted and r.pinned), key=lambda r: (r.created_at_ms, r.row_id))
+    learned = sorted((r for r in facts if not r.tainted and not r.pinned), key=lambda r: (r.created_at_ms, r.row_id))
+    untrusted = sorted((r for r in facts if r.tainted), key=lambda r: (r.created_at_ms, r.row_id))
+    notes = sorted((r for r in rows if r.category == EPISODE), key=lambda r: (r.created_at_ms, r.row_id))
     tail = ""
     if omitted:
         tail = f"\nExport truncated: {omitted} more non-expired memories were not included.\n"
@@ -130,8 +134,15 @@ def _document(rows: Sequence[MemoryRow], *, now_ms: int, omitted: int) -> str:
                 untrusted,
                 tainted=True,
             ),
+            _section(
+                "Notes",
+                "Notes ATLAS wrote about what you said over a quiet stretch. They are never used when answering.",
+                notes,
+                tainted=False,
+                optional=True,
+            ),
         ]
-    )
+    ).rstrip("\n")
     if not body.endswith("\n"):
         body += "\n"
     return body + tail
@@ -142,11 +153,13 @@ def _live(rows: Sequence[MemoryRow], now_ms: int) -> list[MemoryRow]:
 
 
 def render_markdown(rows: Sequence[MemoryRow], *, now_ms: int) -> MemoryDocument:
-    """Non-expired rows as markdown. Order is pinned, then learned, then untrusted; oldest first inside each."""
+    """Non-expired rows as markdown. Order is pinned, learned, untrusted, then notes (only when there are any);
+    oldest first inside each."""
     ordered = _live(rows, now_ms)
     # Pinned, then learned, then untrusted; oldest first inside each. Truncation drops the tail,
     # so a long file loses untrusted rows before learned ones, and learned ones before pinned ones.
-    ordered.sort(key=lambda row: (row.tainted, not row.pinned, row.created_at_ms, row.row_id))
+    # Episode notes come last, so they are the first to go.
+    ordered.sort(key=lambda row: (row.category == EPISODE, row.tainted, not row.pinned, row.created_at_ms, row.row_id))
     lo, hi, best = 0, len(ordered), 0
     while lo <= hi:
         mid = (lo + hi) // 2

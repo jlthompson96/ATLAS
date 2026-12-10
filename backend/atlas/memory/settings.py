@@ -5,7 +5,9 @@ and reads ``memory-settings.json`` beside it. A missing file means the defaults:
 
 * ``inject`` on: trusted rows are placed on each planner turn;
 * ``auto_extract`` on (Joey, 2026-12-10): learn from the user's own words;
-* ``extracted_retention_days`` 30: how long a learned (unpinned) row lives. 7, 30, 90 or 365.
+* ``extracted_retention_days`` 30: how long a learned (unpinned) row lives. 7, 30, 90 or 365;
+* ``episodes`` off: after a quiet stretch, write a short note of what the user said (``atlas.memory.episodes``);
+* ``episode_retention_days`` 30: how long a note lives. 7, 30 or 90.
 
 Set ``{"auto_extract": false}`` to turn learning off. Since events.v1 1.15.0 the HUD's Settings → Memory
 tab changes these through ``core.sock`` ``memory.settings``, and atlas-core rewrites the file (0600, atomic).
@@ -35,6 +37,8 @@ SETTINGS_NAME = "memory-settings.json"
 DB_NAME = "memory.sqlite3"
 MAC_DEV_MEMORY: Final = ":memory:"
 RETENTION_DAYS: Final = (7, 30, 90, 365)
+EPISODE_RETENTION_DAYS: Final = (7, 30, 90)
+_FIELDS: Final = ("inject", "auto_extract", "extracted_retention_days", "episodes", "episode_retention_days")
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,23 +46,31 @@ class MemorySettings:
     inject: bool = True
     auto_extract: bool = True
     extracted_retention_days: int = 30
+    episodes: bool = False
+    episode_retention_days: int = 30
 
     @property
     def extracted_ttl_ms(self) -> int:
         return self.extracted_retention_days * DAY_MS
+
+    @property
+    def episode_ttl_ms(self) -> int:
+        return self.episode_retention_days * DAY_MS
 
     def as_json(self) -> dict[str, Any]:
         return {
             "inject": self.inject,
             "auto_extract": self.auto_extract,
             "extracted_retention_days": self.extracted_retention_days,
+            "episodes": self.episodes,
+            "episode_retention_days": self.episode_retention_days,
         }
 
     def changed(self, fields: dict[str, Any]) -> MemorySettings:
         """These settings with ``fields`` applied. ValueError for an unknown field or a bad value."""
         out = self
         for key, value in fields.items():
-            if key in ("inject", "auto_extract"):
+            if key in ("inject", "auto_extract", "episodes"):
                 if not isinstance(value, bool):
                     raise ValueError(key)
                 out = replace(out, **{key: value})
@@ -66,6 +78,10 @@ class MemorySettings:
                 if isinstance(value, bool) or value not in RETENTION_DAYS:
                     raise ValueError(key)
                 out = replace(out, extracted_retention_days=int(value))
+            elif key == "episode_retention_days":
+                if isinstance(value, bool) or value not in EPISODE_RETENTION_DAYS:
+                    raise ValueError(key)
+                out = replace(out, episode_retention_days=int(value))
             else:
                 raise ValueError(key)
         return out
@@ -89,7 +105,7 @@ def load_settings(directory: Path) -> MemorySettings:
     settings = MemorySettings()
     if not isinstance(data, dict):
         return settings
-    for key in ("inject", "auto_extract", "extracted_retention_days"):
+    for key in _FIELDS:
         if key in data:
             try:
                 settings = settings.changed({key: data[key]})

@@ -159,6 +159,10 @@ class Orchestrator:
         self.inject_memory = True
 
     @property
+    def backend(self) -> LLMBackend:
+        return self._backend
+
+    @property
     def deps(self) -> ToolDeps:
         return self._deps
 
