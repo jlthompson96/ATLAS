@@ -9,6 +9,10 @@ Every row stores its provenance. Rows written from untrusted content are **taint
 
 Trusted rows (things the user said) come back as plain text.
 
+Episode notes (``category = 'episode'``) are ATLAS's own paragraph about what the user said over a quiet stretch
+(proposal 2026-12-10-memory, slice 3). They are model prose, so they never reach a planner path: ``trusted_refs``
+(injection, the voice list, forget-by-voice) and ``search`` skip them, and they cannot be pinned or edited.
+
 Retention defaults follow §2.12 (30 days; pinned rows are kept until deleted). ``forget`` deletes the
 row and its FTS entry (PT-12). The database lives in atlas-core's state directory on the Pi.
 
@@ -49,9 +53,13 @@ CREATE TABLE IF NOT EXISTS memories (
     sources TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     expires_at INTEGER,
-    pinned INTEGER NOT NULL DEFAULT 0
+    pinned INTEGER NOT NULL DEFAULT 0,
+    category TEXT NOT NULL DEFAULT 'fact'
 );
 """
+FACT: Final = "fact"
+EPISODE: Final = "episode"
+MAX_EPISODE_CHARS: Final = 500
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,10 +99,11 @@ class MemoryRow:
     created_at_ms: int
     expires_at_ms: int | None
     sources: tuple[Source, ...]
+    category: str = FACT
 
 
 #: The answer to a change from the Memory tab (events.v1 1.15.0).
-Change = Literal["ok", "unknown", "tainted"]
+Change = Literal["ok", "unknown", "tainted", "episode"]
 
 
 def row_payload(row: MemoryRow) -> dict[str, object]:
@@ -105,6 +114,7 @@ def row_payload(row: MemoryRow) -> dict[str, object]:
         "pinned": row.pinned,
         "tainted": row.tainted,
         "created_at": row.created_at_ms,
+        "category": row.category,
     }
     if row.expires_at_ms is not None:
         out["expires_at"] = row.expires_at_ms
@@ -133,6 +143,10 @@ class MemoryStore:
         if self._file:
             Path(path).chmod(0o600)
         self._db.executescript(_SCHEMA)
+        columns = {str(r[1]) for r in self._db.execute("PRAGMA table_info(memories)")}
+        if "category" not in columns:  # a database from before episode notes: every row is a fact
+            with self._db:
+                self._db.execute("ALTER TABLE memories ADD COLUMN category TEXT NOT NULL DEFAULT 'fact'")
         self.fts = self._has_fts5()
         self._fts_secure = False
         if self.fts:
@@ -157,15 +171,24 @@ class MemoryStore:
     def close(self) -> None:
         self._db.close()
 
-    def _insert(self, text: str, tainted: bool, provenance: Provenance, ttl_ms: int | None, pinned: bool) -> int:
+    def _insert(
+        self,
+        text: str,
+        tainted: bool,
+        provenance: Provenance,
+        ttl_ms: int | None,
+        pinned: bool,
+        category: str = FACT,
+    ) -> int:
         if not text or len(text) > MAX_ROW_CHARS:
             raise ValueError("memory text must be 1..2000 characters")
         now = self._clock()
         expires = None if pinned or ttl_ms is None else now + ttl_ms
         with self._db:
             cur = self._db.execute(
-                "INSERT INTO memories (text, tainted, sources, created_at, expires_at, pinned) VALUES (?, ?, ?, ?, ?, ?)",
-                (text, int(tainted), _sources_json(provenance), now, expires, int(pinned)),
+                "INSERT INTO memories (text, tainted, sources, created_at, expires_at, pinned, category) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (text, int(tainted), _sources_json(provenance), now, expires, int(pinned), category),
             )
             row_id = cur.lastrowid
             assert row_id is not None  # noqa: S101 - sqlite always sets it after INSERT
@@ -188,6 +211,22 @@ class MemoryStore:
             raise TypeError("remember_tainted takes a TaintedStr")
         return self._insert(value._reveal(), True, value.provenance, ttl_ms, False)
 
+    def remember_episode(self, text: str, *, day: str, ttl_ms: int) -> int:
+        """ATLAS's note about one quiet stretch. Never pinned; never shown to the planner (see the module doc)."""
+        if type(text) is not str or not 1 <= len(text) <= MAX_EPISODE_CHARS:
+            raise ValueError("an episode note is 1..500 characters of plain text")
+        source = Source(SourceKind.USER, f"utterance:episode-{day}", self._clock())  # built from his lines
+        return self._insert(text, False, Provenance.of(source), ttl_ms, False, EPISODE)
+
+    def episode_times(self) -> list[int]:
+        """``created_at`` of each non-expired episode note, newest first. Times only, never the text."""
+        rows = self._db.execute(
+            "SELECT created_at FROM memories WHERE category = ? AND (expires_at IS NULL OR expires_at > ?) "
+            "ORDER BY created_at DESC",
+            (EPISODE, self._clock()),
+        ).fetchall()
+        return [int(r[0]) for r in rows]
+
     def search(self, query: str, limit: int = 5) -> list[MemoryHit]:
         terms = _TERM_RE.findall(query.casefold())[:MAX_QUERY_TERMS]
         if not terms:
@@ -198,7 +237,7 @@ class MemoryStore:
             match = " OR ".join('"' + term.replace('"', "") + '"' for term in terms)
             rows = self._db.execute(
                 "SELECT m.id, m.text, m.tainted, m.sources, m.created_at FROM memories_fts f "
-                "JOIN memories m ON m.id = f.rowid WHERE memories_fts MATCH ? "
+                "JOIN memories m ON m.id = f.rowid WHERE memories_fts MATCH ? AND m.category != 'episode' "
                 "AND (m.expires_at IS NULL OR m.expires_at > ?) ORDER BY rank LIMIT ?",
                 (match, now, limit),
             ).fetchall()
@@ -206,7 +245,7 @@ class MemoryStore:
             clause = " OR ".join("lower(text) LIKE ?" for _ in terms)
             rows = self._db.execute(
                 f"SELECT id, text, tainted, sources, created_at FROM memories WHERE ({clause}) "  # noqa: S608 - placeholders only
-                "AND (expires_at IS NULL OR expires_at > ?) ORDER BY id DESC LIMIT ?",
+                "AND category != 'episode' AND (expires_at IS NULL OR expires_at > ?) ORDER BY id DESC LIMIT ?",
                 (*[f"%{t}%" for t in terms], now, limit),
             ).fetchall()
         hits: list[MemoryHit] = []
@@ -270,12 +309,12 @@ class MemoryStore:
         """
         now = self._clock()
         fetched = self._db.execute(
-            "SELECT id, text, tainted, pinned, sources, created_at, expires_at FROM memories "
+            "SELECT id, text, tainted, pinned, sources, created_at, expires_at, category FROM memories "
             "WHERE expires_at IS NULL OR expires_at > ? ORDER BY created_at ASC, id ASC",
             (now,),
         ).fetchall()
         rows: list[MemoryRow] = []
-        for row_id, text, tainted, pinned, sources, created, expires in fetched:
+        for row_id, text, tainted, pinned, sources, created, expires, category in fetched:
             try:
                 parsed = tuple(sorted(_sources_from(str(sources)).sources))
             except (ValueError, TypeError, json.JSONDecodeError):
@@ -290,16 +329,17 @@ class MemoryStore:
                     created_at_ms=int(created),
                     expires_at_ms=None if expires is None else int(expires),
                     sources=parsed,
+                    category=str(category),
                 )
             )
         return now, rows
 
     def trusted_refs(self, *, limit: int = 80) -> list[TrustedRef]:
-        """Non-expired trusted rows: pinned first, then most recently written."""
+        """Non-expired trusted facts: pinned first, then most recently written. Never an episode note."""
         now = self._clock()
         limit = max(1, min(limit, 100))
         rows = self._db.execute(
-            "SELECT id, text, pinned FROM memories WHERE tainted = 0 "
+            "SELECT id, text, pinned FROM memories WHERE tainted = 0 AND category = 'fact' "
             "AND (expires_at IS NULL OR expires_at > ?) ORDER BY pinned DESC, created_at DESC, id DESC LIMIT ?",
             (now, limit),
         ).fetchall()
@@ -331,7 +371,7 @@ class MemoryStore:
 
     def unpinned_created_since(self, since_ms: int) -> int:
         row = self._db.execute(
-            "SELECT count(*) FROM memories WHERE tainted = 0 AND pinned = 0 AND created_at >= ?",
+            "SELECT count(*) FROM memories WHERE tainted = 0 AND pinned = 0 AND category = 'fact' AND created_at >= ?",
             (since_ms,),
         ).fetchone()
         return int(row[0])
@@ -344,8 +384,8 @@ class MemoryStore:
         expires = None if pinned or ttl_ms is None else now + ttl_ms
         source = Source(SourceKind.USER, f"utterance:{utterance_id}", now)
         with self._db:
-            row = self._db.execute("SELECT text, tainted FROM memories WHERE id = ?", (row_id,)).fetchone()
-            if row is None or row[1]:
+            row = self._db.execute("SELECT text, tainted, category FROM memories WHERE id = ?", (row_id,)).fetchone()
+            if row is None or row[1] or row[2] != FACT:
                 return False
             self._db.execute(
                 "UPDATE memories SET text = ?, sources = ?, created_at = ?, expires_at = ?, pinned = ? WHERE id = ?",
@@ -380,13 +420,13 @@ class MemoryStore:
         rows.sort(key=lambda r: (not r.pinned, -r.created_at_ms, -r.row_id))
         return rows[:limit], len(rows) > limit
 
-    def _row_state(self, row_id: int) -> tuple[bool, bool] | None:
-        """``(tainted, pinned)`` of a non-expired row, or None."""
+    def _row_state(self, row_id: int) -> tuple[bool, bool, str] | None:
+        """``(tainted, pinned, category)`` of a non-expired row, or None."""
         row = self._db.execute(
-            "SELECT tainted, pinned FROM memories WHERE id = ? AND (expires_at IS NULL OR expires_at > ?)",
+            "SELECT tainted, pinned, category FROM memories WHERE id = ? AND (expires_at IS NULL OR expires_at > ?)",
             (row_id, self._clock()),
         ).fetchone()
-        return None if row is None else (bool(row[0]), bool(row[1]))
+        return None if row is None else (bool(row[0]), bool(row[1]), str(row[2]))
 
     def set_pinned(self, row_id: int, pinned: bool, *, ttl_ms: int) -> Change:
         """Pin (kept until deleted) or unpin (expires ``ttl_ms`` from now). Flag and expiry change together.
@@ -397,6 +437,8 @@ class MemoryStore:
             return "unknown"
         if state[0]:
             return "tainted"
+        if state[2] != FACT:
+            return "episode"
         expires = None if pinned else self._clock() + ttl_ms
         with self._db:
             self._db.execute(
@@ -412,6 +454,8 @@ class MemoryStore:
             return "unknown"
         if state[0]:
             return "tainted"
+        if state[2] != FACT:
+            return "episode"
         pinned = state[1]
         if not self.update_trusted(
             row_id, text, utterance_id=utterance_id, pinned=pinned, ttl_ms=None if pinned else ttl_ms

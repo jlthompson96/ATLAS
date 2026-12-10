@@ -109,7 +109,9 @@ def test_wipe_leaves_no_row_text_in_the_file(tmp_path: Path) -> None:
 
 def test_settings_load_save_and_fall_back(tmp_path: Path) -> None:
     assert load_settings(tmp_path) == MemorySettings()
-    wanted = MemorySettings(inject=False, auto_extract=False, extracted_retention_days=90)
+    wanted = MemorySettings(
+        inject=False, auto_extract=False, extracted_retention_days=90, episodes=True, episode_retention_days=7
+    )
     save_settings(tmp_path, wanted)
     path = tmp_path / SETTINGS_NAME
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
@@ -119,7 +121,7 @@ def test_settings_load_save_and_fall_back(tmp_path: Path) -> None:
     path.write_text("not json", encoding="utf-8")
     assert load_settings(tmp_path) == MemorySettings()
     with pytest.raises(ValueError):
-        MemorySettings().changed({"episodes": True})
+        MemorySettings().changed({"category": "fact"})
     with pytest.raises(ValueError):
         MemorySettings().changed({"extracted_retention_days": True})
 
@@ -168,7 +170,13 @@ def test_core_handlers() -> None:
     listed = asyncio.run(control._op_memory_list({}))
     assert [r["id"] for r in listed["rows"]] == [f"memory:row/{kept}", f"memory:row/{tainted}", f"memory:row/{learned}"]
     assert "expires_at" not in listed["rows"][0] and listed["rows"][1]["tainted"] is True
-    assert listed["settings"] == {"inject": True, "auto_extract": True, "extracted_retention_days": 30}
+    assert listed["settings"] == {
+        "inject": True,
+        "auto_extract": True,
+        "extracted_retention_days": 30,
+        "episodes": False,
+        "episode_retention_days": 30,
+    }
 
     assert _refused(control._op_memory_forget({"row": "memory:row/999"})) == "UNKNOWN_MEMORY"
     for bad in ("row/1", "memory:row/x", "memory:row/-1", "memory:row/\u0661", 7):
@@ -183,7 +191,7 @@ def test_core_handlers() -> None:
     assert asyncio.run(edited) == {"ok": True}
     assert any(ref.text == "my sister is called Dana Q" for ref in mem.trusted_refs())
 
-    assert _refused(control._op_memory_settings({"id": 1, "op": "memory.settings", "episodes": True})) == (
+    assert _refused(control._op_memory_settings({"id": 1, "op": "memory.settings", "episode_retention_days": 365})) == (
         "INVALID_MESSAGE"
     )
     changed = asyncio.run(control._op_memory_settings({"id": 1, "op": "memory.settings", "inject": False}))

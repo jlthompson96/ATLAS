@@ -37,7 +37,8 @@ Operations for atlas-ui::
                                            not ``id``: ``id`` is this socket's request number.
     memory.pin       {row, pinned}         a trusted row: pin (kept) or unpin (expires per the setting)
     memory.edit      {row, text}           a trusted row's text, replaced by the owner's
-    memory.settings  {inject?, auto_extract?, extracted_retention_days?} -> {settings}
+    memory.settings  {inject?, auto_extract?, extracted_retention_days?, episodes?, episode_retention_days?}
+                                           -> {settings}
     memory.wipe      {}                    every row -> {count}. atlas-ui has checked the device and the PIN.
 
 A voice turn runs listening -> thinking -> speaking -> idle. Core never sees audio: atlas-ui records, has
@@ -101,6 +102,7 @@ from typing import Any, Final, Protocol
 from atlas.audit.peercred import KernelPeerCredentials, PasswdDirectory, PeerCredentialError, SockLike
 from atlas.core.approvals import ApprovalService, DeviceDirectory, ExecutorLink, StepUpRegistry
 from atlas.core.health_figures import HealthFiguresRefused
+from atlas.core.hoststatus import llm_ready
 from atlas.core.orchestrator import Orchestrator, Phase
 from atlas.core.pending import PendingActionStore
 from atlas.core.portfolio_answer import alert_notice, portfolio_answer
@@ -111,6 +113,7 @@ from atlas.core.tools import ResearchQueue
 from atlas.core.writing_route import acknowledgement, match_writing_request
 from atlas.llm.interface import LLMBackend
 from atlas.memory.commands import apply_memory_command
+from atlas.memory.episodes import CHECK_EVERY_S, EpisodeBuffer, write_episode
 from atlas.memory.export import FILENAME, FORMAT, render_markdown
 from atlas.memory.extract import learn_from_utterance
 from atlas.memory.settings import MemorySettings, save_settings
@@ -519,6 +522,8 @@ class ControlServer:
         # as the process. ``auto_extract`` is the older single switch, kept for callers that pass only that.
         self._memory_settings = memory_settings or MemorySettings(auto_extract=auto_extract)
         self._memory_settings_dir = memory_settings_dir
+        self._episodes = EpisodeBuffer()  # what the user said since the last episode note (RAM only)
+        self._episode_task: asyncio.Task[None] | None = None
         self._orchestrator.inject_memory = self._memory_settings.inject
         self._chat: list[tuple[str, tuple[PromptPart, ...]]] = []  # recent turns, parts only (not revealed text)
         self._listening: str | None = None  # device recording right now (voice.start .. voice.input/cancel)
@@ -636,11 +641,15 @@ class ControlServer:
             finally:
                 os.umask(old)
         self._sweeper = asyncio.ensure_future(self._sweep_expired())
+        self._episode_task = asyncio.ensure_future(self._episode_loop())
         log.info("control socket listening on %s", path if path is not None else "the socket from systemd")
 
     async def stop(self) -> None:
         if self._sweeper is not None:
             self._sweeper.cancel()
+        if self._episode_task is not None:
+            self._episode_task.cancel()
+            await asyncio.gather(self._episode_task, return_exceptions=True)
         if self._server is not None:
             self._server.close()
             for writer in list(self._writers):  # wait_closed() waits for open connections: drop them first
@@ -660,6 +669,35 @@ class ControlServer:
                 await self._approvals.expire_due()
             except Exception as exc:  # the sweeper must outlive one bad pass
                 log.error("expiry sweep failed: %s", type(exc).__name__)
+
+    async def _episode_loop(self) -> None:
+        while True:
+            await asyncio.sleep(CHECK_EVERY_S)
+            try:
+                await self.maybe_write_episode()
+            except Exception as exc:  # the loop must outlive one bad pass; never the text
+                log.error("memory: episode check failed: %s", type(exc).__name__)
+
+    def _llm_up(self) -> bool:
+        """The desktop's model answered the last status round. Checking this never wakes the desktop."""
+        llm = self._hub.model.host.get("llm")
+        return isinstance(llm, dict) and llm_ready(llm)
+
+    async def maybe_write_episode(self) -> int | None:
+        """Write one episode note if a stretch has ended, notes are on, and the model is already up (no wake)."""
+        settings, buffer, now = self._memory_settings, self._episodes, self._clock()
+        if not settings.episodes:
+            buffer.clear()
+            return None
+        if buffer.stale(now):
+            log.info("memory: dropped an episode stretch the model was never up for (%d line(s))", len(buffer.lines))
+            buffer.clear()
+            return None
+        if not buffer.due(now) or self._busy or self._llm is None or not self._llm_up():
+            return None
+        return await write_episode(
+            self._llm, self._orchestrator.deps.memory, buffer, now_ms=now, ttl_ms=settings.episode_ttl_ms
+        )
 
     def _spawn(self, coro: Awaitable[None]) -> None:
         task = asyncio.ensure_future(coro)
@@ -978,6 +1016,8 @@ class ControlServer:
                 raise _Refuse("NOT_AVAILABLE") from None
         self._memory_settings = settings
         self._orchestrator.inject_memory = settings.inject
+        if not settings.episodes:
+            self._episodes.clear()  # turning notes off drops what was waiting for one
         return {"ok": True, "settings": settings.as_json()}
 
     async def _op_memory_wipe(self, req: Json) -> Json:
@@ -1178,6 +1218,9 @@ class ControlServer:
                 await emit("state.changed", {"state": "thinking"})
             memory = self._orchestrator.deps.memory
             command = apply_memory_command(memory, text, persona=self._orchestrator.persona, utterance_id=uid)
+            self._episodes.last_turn_ms = self._clock()  # any turn keeps the stretch open
+            if self._memory_settings.episodes and not privacy and command is None:
+                self._episodes.add(text, self._clock())  # the user's own line only; never in privacy mode
             if command is not None:
                 spoken += await self._say(f"a{self._utterance}", command, source)
                 self._remember(text, (TrustedText(command),))
@@ -1543,7 +1586,7 @@ def _memory_id(req: Json) -> int:
 def _memory_change(change: str) -> None:
     if change == "unknown":
         raise _Refuse("UNKNOWN_MEMORY")
-    if change == "tainted":  # untrusted rows can be forgotten, not pinned or edited
+    if change in ("tainted", "episode"):  # untrusted rows and episode notes can be forgotten, not pinned or edited
         raise _Refuse("INVALID_MESSAGE")
 
 

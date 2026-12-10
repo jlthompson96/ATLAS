@@ -22,8 +22,21 @@ from tests.ui_support import FAST_HASHER
 
 Json = dict[str, Any]
 T0 = 1_700_000_000_000
-_ROW: Json = {"id": "memory:row/3", "text": "call me Ada", "pinned": True, "tainted": False, "created_at": T0}
-_SETTINGS: Json = {"inject": True, "auto_extract": True, "extracted_retention_days": 30}
+_ROW: Json = {
+    "id": "memory:row/3",
+    "text": "call me Ada",
+    "pinned": True,
+    "tainted": False,
+    "created_at": T0,
+    "category": "fact",
+}
+_SETTINGS: Json = {
+    "inject": True,
+    "auto_extract": True,
+    "extracted_retention_days": 30,
+    "episodes": False,
+    "episode_retention_days": 30,
+}
 
 
 class _Backend:
@@ -257,18 +270,23 @@ def test_the_mock_lists_changes_and_wipes_like_the_real_server() -> None:
         m = _Mock()
         out = await m.send("memory.list", {})
         rows = next(f["payload"] for f in out if f["type"] == "memory.listed")["rows"]
-        assert len(rows) == 4 and rows[0]["pinned"] and any(r["tainted"] for r in rows)
+        assert len(rows) == 5 and rows[0]["pinned"] and any(r["tainted"] for r in rows)
         untrusted = next(r["id"] for r in rows if r["tainted"])
-        learned = next(r["id"] for r in rows if not r["pinned"] and not r["tainted"])
+        note = next(r["id"] for r in rows if r["category"] == "episode")
+        learned = next(r["id"] for r in rows if not r["pinned"] and not r["tainted"] and r["category"] == "fact")
         assert m.result(await m.send("memory.pin", {"id": untrusted, "pinned": True}))["code"] == "INVALID_MESSAGE"
+        assert m.result(await m.send("memory.pin", {"id": note, "pinned": True}))["code"] == "INVALID_MESSAGE"
+        assert m.result(await m.send("memory.edit", {"id": note, "text": "x"}))["code"] == "INVALID_MESSAGE"
         assert m.result(await m.send("memory.pin", {"id": learned, "pinned": True}))["ok"] is True
         assert m.result(await m.send("memory.edit", {"id": learned, "text": "I prefer green tea"}))["ok"] is True
         assert m.result(await m.send("memory.forget", {"id": untrusted}))["ok"] is True
         assert m.result(await m.send("memory.forget", {"id": untrusted}))["code"] == "UNKNOWN_MEMORY"
-        assert m.result(await m.send("memory.settings", {"inject": False}))["ok"] is True
+        settings = {"inject": False, "episodes": True, "episode_retention_days": 7}
+        assert m.result(await m.send("memory.settings", settings))["ok"] is True
         out = await m.send("memory.list", {})
         listed = next(f["payload"] for f in out if f["type"] == "memory.listed")
-        assert listed["settings"]["inject"] is False and len(listed["rows"]) == 3
+        assert listed["settings"]["inject"] is False and len(listed["rows"]) == 4
+        assert (listed["settings"]["episodes"], listed["settings"]["episode_retention_days"]) == (True, 7)
         assert any(r["text"] == "I prefer green tea" and r["pinned"] for r in listed["rows"])
 
         assert m.result(await m.send("memory.wipe", {"step_up_token": "c" * 32}))["code"] == "STEP_UP_REQUIRED"

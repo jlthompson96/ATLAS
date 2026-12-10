@@ -7,7 +7,8 @@
   import PinDialog from './PinDialog.svelte';
 
   /**
-   * Settings → Memory (events.v1 1.15.0): what ATLAS has stored, with forget, pin, and edit; the settings; wipe.
+   * Settings → Memory (events.v1 1.16.0): what ATLAS has stored, with forget, pin, and edit; the settings; wipe.
+   * Episode notes (category "episode") are ATLAS's own notes of a quiet stretch: forget only.
    * Remote devices only. List, pin and edit are refused in privacy mode; forget, the toggles and wipe are not.
    * Row text is plain text (never Markdown or links) and is not logged or kept beyond this store.
    */
@@ -58,6 +59,7 @@
   }
 
   function kind(row: MemoryRow): string {
+    if (row.category === 'episode') return 'Note';
     if (row.tainted) return 'Untrusted';
     return row.pinned ? 'Kept' : 'Learned';
   }
@@ -119,6 +121,34 @@
         <option value="90">90 days</option>
         <option value="365">1 year</option>
       </select>
+      <label class="check" for="mem-episodes">
+        <input
+          id="mem-episodes"
+          type="checkbox"
+          checked={settings.episodes}
+          disabled={busy}
+          onchange={(e) => void run(() => store.setMemorySettings({ episodes: e.currentTarget.checked }))}
+        />
+        Write a note after each quiet stretch
+      </label>
+      <p class="hint">
+        Only from your own words, and only while the desktop is already awake. Notes are never used when answering.
+      </p>
+      <label for="mem-episode-retention">Keep notes for</label>
+      <select
+        id="mem-episode-retention"
+        class="input"
+        value={String(settings.episode_retention_days)}
+        disabled={busy}
+        onchange={(e) =>
+          void run(() =>
+            store.setMemorySettings({ episode_retention_days: Number(e.currentTarget.value) as 7 | 30 | 90 })
+          )}
+      >
+        <option value="7">7 days</option>
+        <option value="30">30 days</option>
+        <option value="90">90 days</option>
+      </select>
     </div>
   {/if}
 
@@ -128,7 +158,7 @@
 
   <ul class="rows" aria-label="Memories">
     {#each rows as row (row.id)}
-      <li class="row" class:tainted={row.tainted}>
+      <li class="row" class:tainted={row.tainted} class:episode={row.category === 'episode'}>
         <div class="meta">
           <span class="badge">{kind(row)}</span>
           <span>{day(row.created_at)}</span>
@@ -143,7 +173,7 @@
         {:else}
           <p class="text">{safeText(row.text, 2000)}</p>
           <div class="row-actions">
-            {#if !row.tainted}
+            {#if !row.tainted && row.category !== 'episode'}
               <button class="btn" type="button" disabled={busy} onclick={() => startEdit(row)}>Edit</button>
               <button class="btn" type="button" disabled={busy} onclick={() => void run(() => store.pinMemory(row.id, !row.pinned))}>
                 {row.pinned ? 'Let it expire' : 'Keep'}
@@ -247,6 +277,9 @@
     text-transform: uppercase;
     letter-spacing: 0.08em;
     color: var(--accent);
+  }
+  .episode .badge {
+    color: var(--muted);
   }
   .tainted .badge {
     color: var(--warn, #e0a040);

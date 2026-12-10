@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass
 from typing import Final, Literal
 
+from atlas.memory.episodes import spoken_day
 from atlas.memory.extract import slot_prefixes_for
 from atlas.memory.store import DEFAULT_TTL_MS, MemoryStore
 
@@ -109,12 +110,30 @@ def _remember(store: MemoryStore, fact: str, *, utterance_id: str) -> None:
     store.remember_user_fact(fact, utterance_id=utterance_id, pinned=True, ttl_ms=DEFAULT_TTL_MS)
 
 
+def _notes(store: MemoryStore) -> str:
+    """Episode notes by date only. The paragraph never goes into a reply, so it never rides into the next turn."""
+    days: list[str] = []
+    for at in store.episode_times():
+        day = spoken_day(at)
+        if day not in days:
+            days.append(day)
+    if not days:
+        return ""
+    shown = days[:3]
+    named = shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " and " + shown[-1]
+    more = f", and {len(days) - 3} earlier" if len(days) > 3 else ""
+    return f" I also have notes from {named}{more}. They're in Settings, under Memory."
+
+
 def _list(store: MemoryStore, topic: str, persona: str) -> str:
     needle = " ".join(topic.casefold().split())
     rows = [ref.text for ref in store.trusted_refs() if not needle or needle in " ".join(ref.text.casefold().split())]
+    notes = "" if needle else _notes(store)
     if not rows:
         if needle:
             return f"I don't remember anything about that{_sir(persona)}."
+        if notes:
+            return f"I don't remember any facts yet{_sir(persona)}.{notes}"
         return f"I don't remember anything yet{_sir(persona)}."
     shown: list[str] = []
     used = 0
@@ -125,7 +144,9 @@ def _list(store: MemoryStore, topic: str, persona: str) -> str:
         used += len(shown[-1])
     more = len(rows) - len(shown)
     body = " ".join(shown)
+    if notes and not more and body[-1:] not in (".", "!", "?"):
+        body += "."  # the notes sentence follows
     extra = f" And {more} more." if more else ""
     if persona == "jarvis":
-        return f"I remember this, sir. {body}{extra}"
-    return f"I remember this. {body}{extra}"
+        return f"I remember this, sir. {body}{extra}{notes}"
+    return f"I remember this. {body}{extra}{notes}"
