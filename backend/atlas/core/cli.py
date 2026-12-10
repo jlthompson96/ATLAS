@@ -16,6 +16,10 @@ Commands::
     /retry         try the saved requests again (lmstudio backend)
     /quit
 
+``--export-memory PATH`` writes non-expired memories as markdown and exits. ``PATH`` of ``-`` writes
+the file to stdout. It reads ``--memory`` and does not start the model. The PIN, privacy mode and
+kiosk checks are the HUD's; this process is the local one.
+
 Audit records go to ``--audit-socket`` if given, otherwise to an in-memory validating sink.
 Approvals are deliberately not available here: only the HUD, with a step-up PIN, can approve.
 """
@@ -24,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import sys
 import time
 import unicodedata
@@ -41,8 +46,10 @@ from atlas.core.prompt import PromptPart, TrustedText
 from atlas.core.runtime import CoreRuntime, build_runtime
 from atlas.core.taint import Source, SourceKind, TaintedStr, UntrustedContent, VariableStore
 from atlas.memory.commands import apply_memory_command
+from atlas.memory.export import render_markdown
 from atlas.memory.extract import learn_from_utterance
 from atlas.memory.settings import default_memory_path, load_auto_extract
+from atlas.memory.store import MemoryStore
 from atlas.power.controller import HostPowerController
 from atlas.power.flow import emit_state
 
@@ -247,12 +254,48 @@ async def _retry_queue(runtime: CoreRuntime, link: Link, events: EventSink, stdo
         thinking = False
 
 
+def _write_private(path: Path, text: str) -> None:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    path.chmod(0o600)
+
+
+def export_memory(memory: str, dest: str, stdout: TextIO) -> int:
+    """Render ``memory`` (a path or ``:memory:``) and write it to ``dest`` or stdout. No model, no PIN."""
+    store = MemoryStore(memory, now_ms)
+    try:
+        now, rows = store.export_snapshot()
+        doc = render_markdown(rows, now_ms=now)
+    finally:
+        store.close()
+    if dest == "-":
+        stdout.write(doc.markdown)
+        return 0
+    path = Path(dest)
+    try:
+        _write_private(path, doc.markdown)
+    except OSError as exc:
+        print(f"could not write the export: {type(exc).__name__}", file=stdout)
+        return 1
+    extra = " (truncated)" if doc.truncated else ""
+    noun = "memory" if doc.count == 1 else "memories"
+    print(f"wrote {doc.count} {noun} to {path}{extra}", file=stdout)
+    return 0
+
+
 def main(argv: Sequence[str] | None = None, stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout) -> int:
     parser = argparse.ArgumentParser(prog="python -m atlas.core.cli", description=__doc__.splitlines()[0])
     parser.add_argument(
         "--memory",
         default=str(default_memory_path()),
-        help="sqlite path for the memory store (default: backend/.atlas-dev/state/memory.sqlite3)",
+        help="sqlite path for the memory store, or :memory: (default: backend/.atlas-dev/state/memory.sqlite3)",
+    )
+    parser.add_argument(
+        "--export-memory",
+        metavar="PATH",
+        help="write non-expired memories as markdown to PATH, or - for stdout, then exit",
     )
     parser.add_argument(
         "--no-memory-extract",
@@ -262,6 +305,8 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO = sys.stdin, stdout: T
     parser.add_argument("--audit-socket", default=None, help="atlas-audit socket (default: in-memory sink)")
     add_link_arguments(parser)
     args = parser.parse_args(argv)
+    if args.export_memory is not None:
+        return export_memory(args.memory, args.export_memory, stdout)
     return asyncio.run(run(args, stdin, stdout))
 
 

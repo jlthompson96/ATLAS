@@ -17,12 +17,31 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Final
 
+from atlas.core.taint import Source, SourceKind
+from atlas.memory.export import FILENAME, render_markdown
+from atlas.memory.store import MemoryRow
 from atlas.ui_server import privacy
 from atlas.ui_server.mock import scenario as sc
 from atlas.ui_server.protocol import Contract, Sequencer, StreamChecker, now_ms, redact_for_log
 
 log = logging.getLogger("atlas.mock")
 Json = dict[str, Any]
+
+_MOCK_EXPORTED_AT: Final = 1_700_000_000_000
+_MOCK_EXPORT = render_markdown(
+    [
+        MemoryRow(
+            1,
+            "My sister is called Dana",
+            False,
+            True,
+            _MOCK_EXPORTED_AT,
+            None,
+            (Source(SourceKind.USER, "utterance:demo", _MOCK_EXPORTED_AT),),
+        )
+    ],
+    now_ms=_MOCK_EXPORTED_AT,
+)
 
 MOCK_PIN: Final = "0000"
 MOCK_PASSPHRASE: Final = "atlas-mock"  # noqa: S105 - documented mock-only credential
@@ -665,6 +684,28 @@ class Session:
             return
         await self.emit("task.progress", {**task, "status": "killed"})
         await self._result(seq, True)
+
+    async def _on_memory_export(self, seq: int, p: Json) -> None:
+        """events.v1 1.14.0: a canned markdown file, after the same PIN, privacy and kiosk checks."""
+        if self.device["role"] != "remote":
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't export memories")
+        elif self.model.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_EXPORT)
+        elif not self._step_up_ok(p.get("step_up_token")):
+            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to export memories")
+        else:
+            self._tokens.pop(str(p["step_up_token"]), None)
+            await self._result(seq, True)
+            await self.emit(
+                "memory.exported",
+                {
+                    "format": "markdown",
+                    "markdown": _MOCK_EXPORT.markdown,
+                    "filename": FILENAME,
+                    "count": _MOCK_EXPORT.count,
+                    "truncated": _MOCK_EXPORT.truncated,
+                },
+            )
 
     async def _on_task_trail_get(self, seq: int, p: Json) -> None:
         """events.v1 1.12.0: a made-up trail for any task the mock knows, shaped by its status and step."""

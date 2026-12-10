@@ -22,6 +22,7 @@ schedule (``atlas.memory.retention``).
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 from collections.abc import Callable
@@ -30,6 +31,8 @@ from pathlib import Path
 from typing import Final
 
 from atlas.core.taint import Provenance, Source, SourceKind, TaintedStr
+
+log = logging.getLogger("atlas.memory")
 
 DEFAULT_TTL_MS: Final = 30 * 24 * 3600 * 1000
 MAX_ROW_CHARS: Final = 2000
@@ -73,6 +76,19 @@ def _sources_json(provenance: Provenance) -> str:
 
 def _sources_from(text: str) -> Provenance:
     return Provenance(frozenset(Source(SourceKind(k), r, int(t)) for k, r, t in json.loads(text)))
+
+
+@dataclass(frozen=True, slots=True)
+class MemoryRow:
+    """One stored row, for export. ``text`` is present for tainted rows too: the export fences it."""
+
+    row_id: int
+    text: str
+    tainted: bool
+    pinned: bool
+    created_at_ms: int
+    expires_at_ms: int | None
+    sources: tuple[Source, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,6 +241,38 @@ class MemoryStore:
 
     def count(self) -> int:
         return int(self._db.execute("SELECT count(*) FROM memories").fetchone()[0])
+
+    def export_snapshot(self) -> tuple[int, list[MemoryRow]]:
+        """Non-expired rows and the clock reading that decided it. Read-only: nothing is deleted.
+
+        Order is oldest first, then row id. A row whose provenance JSON does not parse is skipped
+        (the id is logged, not the text).
+        """
+        now = self._clock()
+        fetched = self._db.execute(
+            "SELECT id, text, tainted, pinned, sources, created_at, expires_at FROM memories "
+            "WHERE expires_at IS NULL OR expires_at > ? ORDER BY created_at ASC, id ASC",
+            (now,),
+        ).fetchall()
+        rows: list[MemoryRow] = []
+        for row_id, text, tainted, pinned, sources, created, expires in fetched:
+            try:
+                parsed = tuple(sorted(_sources_from(str(sources)).sources))
+            except (ValueError, TypeError, json.JSONDecodeError):
+                log.error("memory: export skipped row %s (bad provenance)", row_id)
+                continue
+            rows.append(
+                MemoryRow(
+                    row_id=int(row_id),
+                    text=str(text),
+                    tainted=bool(tainted),
+                    pinned=bool(pinned),
+                    created_at_ms=int(created),
+                    expires_at_ms=None if expires is None else int(expires),
+                    sources=parsed,
+                )
+            )
+        return now, rows
 
     def trusted_refs(self, *, limit: int = 80) -> list[TrustedRef]:
         """Non-expired trusted rows: pinned first, then most recently written."""

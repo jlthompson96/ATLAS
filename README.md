@@ -63,7 +63,7 @@ off. Since that note, main also contains `atlas-mcp` and `atlas-health` (service
 - **Weekday portfolio digest on the Mac:** with `--discord-post` and `--portfolio-digest`, weekdays at 18:00 America/New_York ATLAS fills a fixed template from the portfolio figures (no model) and proposes `discord.post`. Nothing is sent until Approve + PIN. A locked portfolio skips that day. [docs/runbooks/portfolio-digest.md](docs/runbooks/portfolio-digest.md).
 - **Interactive research** (Phase 5; **live on the Pi since 2026-12-07**): from the paired HUD, ask for research or a write-up. On the Pi, `atlas-research` searches via `atlas-search` (SearXNG), fetches through `egress-research.sock`, summarizes over `atlas-core`'s LLM link (`tools=None`), and shows progress in the Research panel; Kill stops within 2 s (KS-1). Click a task title for its **research trail** (events.v1 1.12.0; remote devices, not privacy mode). Mac: `--research` / `--searx-url`. Compose file: [deploy/searxng/](deploy/searxng/). **Overnight queue:** Mac `--research-overnight`; Pi overnight + 7-night trial still later. [research-dev.md](docs/runbooks/research-dev.md).
 - **Interaction journal** (Settings → Activity): chat, research progress, approvals and alerts append to a local JSONL (owner-only; never the payload of a proposed action, only its kind, summary and hash; separate from the security audit log). Mac: `.atlas-dev/journal/`; Pi: `/var/lib/atlas/ui/journal/`. Browse on a remote device with privacy mode off, or `python -m atlas.journal show` on the Mac. Runbook: [docs/runbooks/journal-dev.md](docs/runbooks/journal-dev.md).
-- **Memory** (Joey, 2026-12-10): say "remember that…", "forget that…", or "what do you remember". Those are answered on the Pi without the model, and they survive a restart. The database is `/var/lib/atlas/core/memory.sqlite3` on the Pi and `backend/.atlas-dev/state/memory.sqlite3` for the Mac dev server and `python -m atlas.core.cli`. Explicit memories stay until you forget them. ATLAS also learns a few facts from what you yourself said ("my name is…", "I like…"), kept 30 days, and it does not learn while privacy mode is on for that device. Turn learning off with `{"auto_extract": false}` in `memory-settings.json` beside the database, or `--no-memory-extract` on the CLI. Mail, Discord, calendar, research, and tool output are not stored as memory. Design: [contracts/proposals/2026-12-10-memory.md](contracts/proposals/2026-12-10-memory.md).
+- **Memory** (Joey, 2026-12-10): say "remember that…", "forget that…", or "what do you remember". Those are answered on the Pi without the model, and they survive a restart. The database is `/var/lib/atlas/core/memory.sqlite3` on the Pi and `backend/.atlas-dev/state/memory.sqlite3` for the Mac dev server and `python -m atlas.core.cli`. Explicit memories stay until you forget them. ATLAS also learns a few facts from what you yourself said ("my name is…", "I like…"), kept 30 days, and it does not learn while privacy mode is on for that device. Turn learning off with `{"auto_extract": false}` in `memory-settings.json` beside the database, or `--no-memory-extract` on the CLI. Mail, Discord, calendar, research, and tool output are not stored as memory. Export (events.v1 1.14.0): `python -m atlas.core.cli --export-memory memories.md` writes a markdown file and exits, or `--export-memory -` prints it. It reads whatever `--memory` points at (a file or `:memory:`) and does not start the model. In the HUD, Settings → Export memories (.md) asks for the PIN and downloads `atlas-memories.md`. That is refused in privacy mode and on the kiosk. Design: [contracts/proposals/2026-12-10-memory.md](contracts/proposals/2026-12-10-memory.md), export: [contracts/proposals/2026-12-10-memory-export.md](contracts/proposals/2026-12-10-memory-export.md).
 - **Write-action path** (Phase 6): Approve + PIN → executor. **Live on Pi** (`atlas-executor`) and Mac (in-process `Executor`, E3 drafts / E4 senders). Optional `/etc/atlas/allowlists.json` on the Pi for proposals. Runbook: [docs/runbooks/phase6-dev.md](docs/runbooks/phase6-dev.md).
 
 Open problems are tracked in [docs/known-issues.md](docs/known-issues.md).
@@ -429,6 +429,8 @@ The text agent runs the real orchestrator, policy engine and quarantined reader.
 ```sh
 cd backend
 .venv/bin/python -m atlas.core.cli                                   # scripted model
+.venv/bin/python -m atlas.core.cli --export-memory memories.md    # markdown, then exit
+.venv/bin/python -m atlas.core.cli --export-memory -              # the same file on stdout
 umask 077 && mkdir -p ~/.atlas-dev && cat > ~/.atlas-dev/lmstudio-token   # once: paste the LM Studio token, Ctrl-D
 .venv/bin/python -m atlas.core.cli --backend lmstudio \
   --base-url http://<desktop-lan-ip>:1234 --token-file ~/.atlas-dev/lmstudio-token --no-hostd
@@ -502,10 +504,10 @@ proposal in [contracts/proposals/](contracts/proposals/) with a revision bump, r
 
 | Contract | What it fixes | Revision |
 |---|---|---|
-| [`events.v1.schema.json`](contracts/events.v1.schema.json) | Every event between the backend and the HUD | 1.13.0 |
+| [`events.v1.schema.json`](contracts/events.v1.schema.json) | Every event between the backend and the HUD | 1.14.0 |
 | [`hostd.v1.yaml`](contracts/hostd.v1.yaml) | The Pi ↔ `atlas-hostd` API (OpenAPI) | 1.1.0 |
 | [`audit-record.v1.schema.json`](contracts/audit-record.v1.schema.json) | The audit record format | 1.4.0 |
-| [`services.md`](contracts/services.md) | Service names, users, sockets, ports, secrets and egress allowlists | 1.13.1 |
+| [`services.md`](contracts/services.md) | Service names, users, sockets, ports, secrets and egress allowlists | 1.14.0 |
 | [`llm/interface.py`](backend/atlas/llm/interface.py), [`power/interface.py`](backend/atlas/power/interface.py) | `LLMBackend` and `PowerController` | 1.0.0 |
 
 ## Layout

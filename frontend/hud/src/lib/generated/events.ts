@@ -2,15 +2,15 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.13.0" as const;
+export const SCHEMA_REVISION = "1.14.0" as const;
 
-export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail"] as const;
+export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail","memory.exported"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
-export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","health.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke","task.trail.get"] as const;
+export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","health.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke","task.trail.get","memory.export"] as const;
 export type ClientType = (typeof CLIENT_TYPES)[number];
 
 /** Fields that must never be logged (x-atlas-sensitive). */
-export const SENSITIVE_KEYS: readonly string[] = ["csv","device_name","pairing_code","passphrase","pcm","pin","query","redirect_url","step_up_token","text","token","url"];
+export const SENSITIVE_KEYS: readonly string[] = ["csv","device_name","markdown","pairing_code","passphrase","pcm","pin","query","redirect_url","step_up_token","text","token","url"];
 
 export const STATE_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
   "idle": [
@@ -827,6 +827,21 @@ export type TrailEntry = {
   fallback?: boolean;
 };
 
+/** Since 1.14.0 (proposal 2026-12-10-memory-export). Ask for a markdown copy of non-expired memories. Only from a remote device (FORBIDDEN_DEVICE on the kiosk), not in privacy mode (PRIVACY_MODE), with a step-up token spent once (STEP_UP_REQUIRED). format is markdown. On ok, memory.exported follows to this device only. The text is never logged and is not part of sync.snapshot. */
+export type MemoryExport = {
+  format: "markdown";
+  step_up_token: string;
+};
+
+/** Since 1.14.0. The markdown export. Answers memory.export; to the asking device only; never in sync.snapshot; withheld in privacy mode. markdown is the whole file (sensitive: it is the memories). filename is the download name. count is how many non-expired rows are in the file. truncated is true when the file was cut so the frame stays under the WebSocket limit. */
+export type MemoryExported = {
+  format: "markdown";
+  markdown: string;
+  filename: "atlas-memories.md";
+  count: number;
+  truncated: boolean;
+};
+
 /** Payload type of each server -> client event. */
 export interface ServerPayloads {
   "state.changed": StateChanged;
@@ -853,6 +868,7 @@ export interface ServerPayloads {
   "pairing.redeemed": PairingRedeemed;
   "devices.listed": DevicesListed;
   "task.trail": TaskTrail;
+  "memory.exported": MemoryExported;
 }
 
 /** Payload type of each client -> server message. */
@@ -882,4 +898,5 @@ export interface ClientPayloads {
   "device.list": Empty;
   "device.revoke": DeviceRevoke;
   "task.trail.get": TaskTrailGet;
+  "memory.export": MemoryExport;
 }

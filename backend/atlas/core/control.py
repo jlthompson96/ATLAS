@@ -20,6 +20,8 @@ Operations for atlas-ui::
     device.announce  {device_id, role}                            (a paired device connected)
     task.kill        {task_id}
     task.trail.get   {task_id}             a research task's trail (events.v1 1.12.0) -> {entries, truncated}
+    memory.export    {format: "markdown"}  non-expired memories as markdown (events.v1 1.14.0). atlas-ui
+                                           has already checked the device, privacy mode and the PIN.
     killswitch.all
     voice.start      {device_id}           a device began recording (tap-to-talk, ADR 0003) -> state listening
     voice.input      {device_id, text}     its transcript: runs the turn like text.input, source "voice"
@@ -98,6 +100,7 @@ from atlas.core.tools import ResearchQueue
 from atlas.core.writing_route import acknowledgement, match_writing_request
 from atlas.llm.interface import LLMBackend
 from atlas.memory.commands import apply_memory_command
+from atlas.memory.export import FILENAME, FORMAT, render_markdown
 from atlas.memory.extract import learn_from_utterance
 from atlas.policy.payloads import display_clean
 from atlas.policy.types import DecisionChannel
@@ -147,6 +150,7 @@ UI_OPS: Final = frozenset(
         "device.announce",
         "task.kill",
         "task.trail.get",
+        "memory.export",
         "killswitch.all",
         "voice.start",
         "voice.input",
@@ -871,6 +875,22 @@ class ControlServer:
                 await self._research._audit_killed(task_id)
             await self._hub.emit("task.progress", {**task, "status": "killed"})
         return {"ok": True}
+
+    async def _op_memory_export(self, req: Json) -> Json:
+        """events.v1 1.14.0. atlas-ui already refused the kiosk, privacy mode, and a missing PIN."""
+        if req.get("format") != FORMAT:
+            raise _Refuse("INVALID_MESSAGE")
+        now, rows = self._orchestrator.deps.memory.export_snapshot()
+        doc = render_markdown(rows, now_ms=now)
+        log.info("memory: exported %d row(s), truncated=%s", doc.count, doc.truncated)
+        return {
+            "ok": True,
+            "format": FORMAT,
+            "markdown": doc.markdown,
+            "filename": FILENAME,
+            "count": doc.count,
+            "truncated": doc.truncated,
+        }
 
     async def _op_task_trail_get(self, req: Json) -> Json:
         """events.v1 1.12.0: the trail of a research task, for the device atlas-ui checked (remote, not private)."""

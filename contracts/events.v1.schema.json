@@ -3,7 +3,7 @@
   "$id": "urn:atlas:contracts:events:v1",
   "title": "ATLAS backend <-> HUD event stream, v1",
   "description": "Every WebSocket text frame on /ws/events is one JSON envelope. Validate server->client frames against #/$defs/ServerMessage and client->server frames against #/$defs/ClientMessage. Source: PLAN.md §4.5. Versioning rules: contracts/README.md.",
-  "x-atlas-schema-revision": "1.13.0",
+  "x-atlas-schema-revision": "1.14.0",
   "oneOf": [
     { "$ref": "#/$defs/ServerMessage" },
     { "$ref": "#/$defs/ClientMessage" }
@@ -39,7 +39,8 @@
                 "action.pending", "action.resolved", "alert", "privacy.mode",
                 "clock.pong", "sync.snapshot", "stepup.granted", "request.result",
                 "tts.audio", "portfolio.preview", "google.reauth.state", "health.reauth.state",
-                "pairing.code", "pairing.redeemed", "devices.listed", "task.trail"
+                "pairing.code", "pairing.redeemed", "devices.listed", "task.trail",
+                "memory.exported"
               ]
             }
           }
@@ -67,7 +68,8 @@
         { "if": { "properties": { "type": { "const": "pairing.code" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PairingCode" } } } },
         { "if": { "properties": { "type": { "const": "pairing.redeemed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PairingRedeemed" } } } },
         { "if": { "properties": { "type": { "const": "devices.listed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/DevicesListed" } } } },
-        { "if": { "properties": { "type": { "const": "task.trail" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/TaskTrail" } } } }
+        { "if": { "properties": { "type": { "const": "task.trail" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/TaskTrail" } } } },
+        { "if": { "properties": { "type": { "const": "memory.exported" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryExported" } } } }
       ]
     },
 
@@ -84,7 +86,7 @@
                 "portfolio.import", "portfolio.import.decide", "portfolio.alert_rule",
                 "google.reauth", "health.reauth", "markets.refresh",
                 "pairing.create", "pairing.cancel", "device.list", "device.revoke",
-                "task.trail.get"
+                "task.trail.get", "memory.export"
               ]
             }
           }
@@ -113,7 +115,8 @@
         { "if": { "properties": { "type": { "const": "pairing.cancel" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PairingCancel" } } } },
         { "if": { "properties": { "type": { "const": "device.list" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/Empty" } } } },
         { "if": { "properties": { "type": { "const": "device.revoke" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/DeviceRevoke" } } } },
-        { "if": { "properties": { "type": { "const": "task.trail.get" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/TaskTrailGet" } } } }
+        { "if": { "properties": { "type": { "const": "task.trail.get" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/TaskTrailGet" } } } },
+        { "if": { "properties": { "type": { "const": "memory.export" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryExport" } } } }
       ]
     },
 
@@ -1216,6 +1219,25 @@
         },
         "unattended": { "type": "boolean", "description": "started." },
         "fallback": { "type": "boolean", "description": "summarized: the model gave no usable summary and the short fallback was used." }
+      }
+    },
+    "MemoryExport": {
+      "type": "object", "additionalProperties": false, "required": ["format", "step_up_token"],
+      "description": "Since 1.14.0 (proposal 2026-12-10-memory-export). Ask for a markdown copy of non-expired memories. Only from a remote device (FORBIDDEN_DEVICE on the kiosk), not in privacy mode (PRIVACY_MODE), with a step-up token spent once (STEP_UP_REQUIRED). format is markdown. On ok, memory.exported follows to this device only. The text is never logged and is not part of sync.snapshot.",
+      "properties": {
+        "format": { "const": "markdown" },
+        "step_up_token": { "type": "string", "pattern": "^[A-Za-z0-9_-]{16,128}$", "x-atlas-sensitive": true }
+      }
+    },
+    "MemoryExported": {
+      "type": "object", "additionalProperties": false, "required": ["format", "markdown", "filename", "count", "truncated"],
+      "description": "Since 1.14.0. The markdown export. Answers memory.export; to the asking device only; never in sync.snapshot; withheld in privacy mode. markdown is the whole file (sensitive: it is the memories). filename is the download name. count is how many non-expired rows are in the file. truncated is true when the file was cut so the frame stays under the WebSocket limit.",
+      "properties": {
+        "format": { "const": "markdown" },
+        "markdown": { "type": "string", "maxLength": 200000, "x-atlas-sensitive": true },
+        "filename": { "const": "atlas-memories.md" },
+        "count": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "truncated": { "type": "boolean" }
       }
     }
   }

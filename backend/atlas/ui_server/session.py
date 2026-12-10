@@ -679,6 +679,48 @@ class Session:
     async def _on_task_kill(self, seq: int, p: Json) -> None:
         await self._forward(seq, "task.kill", task_id=p["task_id"])
 
+    async def _on_memory_export(self, seq: int, p: Json) -> None:
+        """events.v1 1.14.0: a remote device, not in privacy mode, one spent step-up token."""
+        if self.device.role != "remote":
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't export memories")
+            return
+        if self.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_EXPORT)
+            return
+        token = p.get("step_up_token")
+        if not isinstance(token, str) or not self._step_up_ok(token):
+            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to export memories")
+            return
+        await self._spend(token)
+        reply = await self._forward(seq, "memory.export", format=p["format"])
+        if reply is None:
+            return
+        markdown, filename, count, truncated = (
+            reply.get("markdown"),
+            reply.get("filename"),
+            reply.get("count"),
+            reply.get("truncated"),
+        )
+        if (
+            not isinstance(markdown, str)
+            or not isinstance(filename, str)
+            or isinstance(count, bool)
+            or not isinstance(count, int)
+            or not isinstance(truncated, bool)
+        ):
+            log.error("memory export reply was not markdown")
+            return
+        await self.emit(
+            "memory.exported",
+            {
+                "format": "markdown",
+                "markdown": markdown,
+                "filename": filename,
+                "count": count,
+                "truncated": truncated,
+            },
+        )
+
     async def _on_task_trail_get(self, seq: int, p: Json) -> None:
         """events.v1 1.12.0 (contracts/README.md "Research trail"): a remote device, not in privacy mode."""
         if self.device.role != "remote":  # the trail names the pages a question led to: more than the panel shows
