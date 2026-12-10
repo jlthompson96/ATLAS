@@ -1,6 +1,6 @@
 # ATLAS — Build Plan
 
-**Status:** Rev 2.6 is the decision record ([§7.0](#70-execution-approach-parallel-agents-rev-24), [§2.16](#216-market-and-portfolio-tracking-rev-22), [§0.5](#05-decision-record-rev-2)) · **Date:** 2026-11-16, with a factual pass on 2026-12-04. Implementation has landed; current status is the repository README. Contract revisions after that pass are in [contracts/CHANGELOG.md](../contracts/CHANGELOG.md) (events.v1 1.14.1, services.md 1.14.1, audit-record.v1 1.4.0). §0.1 below is the 2026-11-16 inspection, not the tree today.
+**Status:** Rev 2.6 is the decision record ([§7.0](#70-execution-approach-parallel-agents-rev-24), [§2.16](#216-market-and-portfolio-tracking-rev-22), [§0.5](#05-decision-record-rev-2)) · **Date:** 2026-11-16, with a factual pass on 2026-12-04. Implementation has landed; current status is the repository README. Contract revisions after that pass are in [contracts/CHANGELOG.md](../contracts/CHANGELOG.md) (events.v1 1.15.0, services.md 1.15.0, audit-record.v1 1.4.0). §0.1 below is the 2026-11-16 inspection, not the tree today.
 
 ATLAS is a single-user, privacy-first, locally hosted voice assistant with a cinematic HUD. It runs on a Raspberry Pi 5 (always on) and a separate LLM host (woken on demand).
 

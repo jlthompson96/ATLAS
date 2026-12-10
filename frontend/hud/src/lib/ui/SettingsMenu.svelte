@@ -15,6 +15,7 @@
   import ActivityJournal from './ActivityJournal.svelte';
   import DevicesDialog from './DevicesDialog.svelte';
   import LayoutEditor from './LayoutEditor.svelte';
+  import MemoryTab from './MemoryTab.svelte';
   import { downloadMarkdown } from './download';
   import Modal from './Modal.svelte';
   import PinDialog from './PinDialog.svelte';
@@ -24,7 +25,7 @@
 
   let editing = $state(false);
   let devicesOpen = $state(false);
-  let tab = $state<'display' | 'activity'>('display');
+  let tab = $state<'display' | 'activity' | 'memory'>('display');
   let voiceNote = $state<string | null>(null);
   let exportPin = $state(false);
   let exporting = $state(false);
@@ -106,6 +107,18 @@
       >
         Activity
       </button>
+      {#if store.canManageMemories}
+        <button
+          type="button"
+          class="tab"
+          class:on={tab === 'memory'}
+          role="tab"
+          aria-selected={tab === 'memory'}
+          onclick={() => (tab = 'memory')}
+        >
+          Memory
+        </button>
+      {/if}
     </div>
 
     {#if tab === 'display'}
@@ -191,6 +204,8 @@
         <dt>Server</dt>
         <dd>{store.server ? `${store.server.version} · schema ${store.server.schema_revision}` : '—'}</dd>
       </dl>
+    {:else if tab === 'memory'}
+      <MemoryTab />
     {:else}
       <p class="lead">Parsed interaction journal — chat, research, approvals, and alerts from this ATLAS.</p>
       <ActivityJournal />

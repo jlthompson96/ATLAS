@@ -68,7 +68,7 @@ from atlas.llm.interface import (
     ToolSpec,
 )
 from atlas.memory.retention import run_retention
-from atlas.memory.settings import DB_NAME, load_auto_extract
+from atlas.memory.settings import DB_NAME, MemorySettings, load_settings
 from atlas.policy.engine import Allowlists
 from atlas.policy.payloads import normalize_address
 from atlas.power.interface import PowerController
@@ -256,7 +256,7 @@ def build_control(
     runtime: CoreRuntime | None = None,
     power: PowerController | None = None,
     power_available: bool = False,
-    auto_extract: bool = True,
+    memory_settings: MemorySettings | None = None,
 ) -> ControlServer:
     if runtime is None:
         runtime = core_runtime(backend, hub, audit, state_dir, clock_ms)
@@ -280,7 +280,8 @@ def build_control(
         power=power,
         power_available=power_available,
         state_dir=state_dir,
-        auto_extract=auto_extract,
+        memory_settings=memory_settings if memory_settings is not None else load_settings(state_dir),
+        memory_settings_dir=state_dir,
     )
     approvals.set_schedule_applier(control.queue_schedule_sync)
     return control
@@ -356,7 +357,6 @@ async def run(args: argparse.Namespace) -> int:
         peers=KernelPeers(),
         executor_socket=Path(args.executor_socket),
         state_dir=state_dir,
-        auto_extract=load_auto_extract(state_dir),
         power=link.controller if link is not None else None,
         power_available=(args.backend == "lmstudio"),
     )

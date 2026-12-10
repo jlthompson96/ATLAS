@@ -1,0 +1,274 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { useHud } from '../ctx';
+  import type { MemoryRow } from '../generated/events';
+  import { safeText } from '../format/text';
+  import { MAX_MEMORY_EDIT } from '../state/hud.svelte';
+  import PinDialog from './PinDialog.svelte';
+
+  /**
+   * Settings → Memory (events.v1 1.15.0): what ATLAS has stored, with forget, pin, and edit; the settings; wipe.
+   * Remote devices only. List, pin and edit are refused in privacy mode; forget, the toggles and wipe are not.
+   * Row text is plain text (never Markdown or links) and is not logged or kept beyond this store.
+   */
+  const { store } = useHud();
+
+  let editing = $state<string | null>(null);
+  let draft = $state('');
+  let busy = $state(false);
+  let note = $state('');
+  let wipeConfirm = $state(false);
+  let wipePin = $state(false);
+
+  const listed = $derived(store.memories);
+  const rows = $derived(listed?.rows ?? []);
+  const settings = $derived(listed?.settings ?? null);
+
+  onMount(() => {
+    if (!store.privacy.on) void refresh();
+  });
+
+  async function refresh(): Promise<void> {
+    note = '';
+    const r = await store.listMemories();
+    if (!r.ok) note = r.message;
+  }
+
+  async function run(work: () => Promise<{ ok: boolean; message: string }>): Promise<void> {
+    busy = true;
+    note = '';
+    const r = await work();
+    busy = false;
+    if (!r.ok) note = r.message;
+  }
+
+  function startEdit(row: MemoryRow): void {
+    editing = row.id;
+    draft = row.text;
+    note = '';
+  }
+
+  async function saveEdit(id: string): Promise<void> {
+    await run(() => store.editMemory(id, draft));
+    if (!note) editing = null;
+  }
+
+  function day(at: number): string {
+    return new Date(at).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+  }
+
+  function kind(row: MemoryRow): string {
+    if (row.tainted) return 'Untrusted';
+    return row.pinned ? 'Kept' : 'Learned';
+  }
+
+  async function finishWipe(): Promise<void> {
+    wipePin = false;
+    wipeConfirm = false;
+    await run(() => store.wipeMemories());
+    if (!note) note = 'Every memory was deleted.';
+  }
+</script>
+
+{#if store.privacy.on}
+  <p class="lead">Privacy mode is on. Leave it to see what ATLAS remembers.</p>
+  <p class="hint">“Forget that …” still works by voice while privacy mode is on.</p>
+{:else}
+  <p class="lead">
+    What ATLAS remembers about you. Kept rows stay until you delete them; learned rows expire. Untrusted rows came from
+    mail or other outside text and are never used as instructions.
+  </p>
+
+  {#if settings}
+    <div class="form">
+      <label class="check" for="mem-inject">
+        <input
+          id="mem-inject"
+          type="checkbox"
+          checked={settings.inject}
+          disabled={busy}
+          onchange={(e) => void run(() => store.setMemorySettings({ inject: e.currentTarget.checked }))}
+        />
+        Use memories when answering
+      </label>
+      <label class="check" for="mem-learn">
+        <input
+          id="mem-learn"
+          type="checkbox"
+          checked={settings.auto_extract}
+          disabled={busy}
+          onchange={(e) => void run(() => store.setMemorySettings({ auto_extract: e.currentTarget.checked }))}
+        />
+        Learn from what I say
+      </label>
+      <label for="mem-retention">Keep learned memories for</label>
+      <select
+        id="mem-retention"
+        class="input"
+        value={String(settings.extracted_retention_days)}
+        disabled={busy}
+        onchange={(e) =>
+          void run(() =>
+            store.setMemorySettings({
+              extracted_retention_days: Number(e.currentTarget.value) as 7 | 30 | 90 | 365
+            })
+          )}
+      >
+        <option value="7">7 days</option>
+        <option value="30">30 days</option>
+        <option value="90">90 days</option>
+        <option value="365">1 year</option>
+      </select>
+    </div>
+  {/if}
+
+  {#if listed && rows.length === 0}
+    <p class="hint empty">Nothing is stored yet. Say “remember that …” to add something.</p>
+  {/if}
+
+  <ul class="rows" aria-label="Memories">
+    {#each rows as row (row.id)}
+      <li class="row" class:tainted={row.tainted}>
+        <div class="meta">
+          <span class="badge">{kind(row)}</span>
+          <span>{day(row.created_at)}</span>
+          {#if row.expires_at !== undefined}<span>· expires {day(row.expires_at)}</span>{/if}
+        </div>
+        {#if editing === row.id}
+          <textarea class="input" rows="2" maxlength={MAX_MEMORY_EDIT} bind:value={draft} aria-label="Memory text"></textarea>
+          <div class="row-actions">
+            <button class="btn primary" type="button" disabled={busy} onclick={() => void saveEdit(row.id)}>Save</button>
+            <button class="btn" type="button" disabled={busy} onclick={() => (editing = null)}>Cancel</button>
+          </div>
+        {:else}
+          <p class="text">{safeText(row.text, 2000)}</p>
+          <div class="row-actions">
+            {#if !row.tainted}
+              <button class="btn" type="button" disabled={busy} onclick={() => startEdit(row)}>Edit</button>
+              <button class="btn" type="button" disabled={busy} onclick={() => void run(() => store.pinMemory(row.id, !row.pinned))}>
+                {row.pinned ? 'Let it expire' : 'Keep'}
+              </button>
+            {/if}
+            <button class="btn" type="button" disabled={busy} onclick={() => void run(() => store.forgetMemory(row.id))}>Forget</button>
+          </div>
+        {/if}
+      </li>
+    {/each}
+  </ul>
+  {#if listed?.truncated}<p class="hint">Showing the first {rows.length}. Export the file to see every memory.</p>{/if}
+{/if}
+
+{#if note}<p class="hint" role="status">{note}</p>{/if}
+
+<div class="actions">
+  {#if !store.privacy.on}
+    <button class="btn" type="button" disabled={busy} onclick={() => void refresh()}>Refresh</button>
+  {/if}
+  {#if wipeConfirm}
+    <span class="hint">Delete every memory? Backups still hold them for a few weeks.</span>
+    <button class="btn danger" type="button" disabled={busy} onclick={() => (wipePin = true)}>Wipe all…</button>
+    <button class="btn" type="button" onclick={() => (wipeConfirm = false)}>Cancel</button>
+  {:else}
+    <button class="btn" type="button" disabled={busy} onclick={() => (wipeConfirm = true)}>Wipe memories…</button>
+  {/if}
+</div>
+
+{#if wipePin}
+  <PinDialog
+    title="PIN to wipe memories"
+    hint="Every stored memory is deleted from the Pi. This can't be undone here."
+    ongranted={() => void finishWipe()}
+    oncancel={() => (wipePin = false)}
+  />
+{/if}
+
+<style>
+  .lead {
+    margin: 0 0 6px;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  .hint {
+    margin: 4px 0 0;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+  .form {
+    display: grid;
+    gap: 4px;
+    margin-bottom: 10px;
+  }
+  label {
+    color: var(--muted);
+    font-size: 0.78rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    margin-top: 6px;
+  }
+  label.check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: 0.85rem;
+    color: var(--text, inherit);
+    cursor: pointer;
+  }
+  label.check input {
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--accent);
+  }
+  .rows {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
+    display: grid;
+    gap: 8px;
+    max-height: 50vh;
+    overflow-y: auto;
+  }
+  .row {
+    border: 1px solid var(--line, rgba(120, 160, 190, 0.25));
+    border-radius: 6px;
+    padding: 8px 10px;
+  }
+  .row.tainted {
+    border-style: dashed;
+  }
+  .meta {
+    display: flex;
+    gap: 6px;
+    font-size: 0.72rem;
+    color: var(--muted);
+  }
+  .badge {
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--accent);
+  }
+  .tainted .badge {
+    color: var(--warn, #e0a040);
+  }
+  .text {
+    margin: 4px 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .row-actions,
+  .actions {
+    display: flex;
+    gap: 8px;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .actions {
+    margin-top: 12px;
+  }
+  textarea {
+    width: 100%;
+    resize: vertical;
+  }
+</style>

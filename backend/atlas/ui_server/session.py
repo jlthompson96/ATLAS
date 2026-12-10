@@ -35,6 +35,8 @@ REAUTH_STARTS: Final = 5  # per device per 10 minutes (events.v1 1.8.0 GoogleRea
 REAUTH_WINDOW_S: Final = 600.0
 TRAIL_GETS: Final = 60  # per device per minute (events.v1 1.12.0 TaskTrailGet)
 TRAIL_WINDOW_S: Final = 60.0
+MEMORY_LISTS: Final = 30  # per device per minute (events.v1 1.15.0 memory.list)
+MEMORY_WINDOW_S: Final = 60.0
 REAUTH_POLL_S: Final = 2.0  # a flow that can finish on its own (same machine): check its state this often
 INACTIVITY_S: Final = {"remote": 300.0, "kiosk": 600.0}  # PLAN.md section 4.6
 NO_ACTIVITY: Final = frozenset({"clock.ping", "sync.request"})
@@ -181,6 +183,7 @@ class Session:
         self._snapshot_version = -1
         self._reauth_starts: list[float] = []
         self._trail_gets: list[float] = []
+        self._memory_lists: list[float] = []
         self._reauth_watch: asyncio.Task[None] | None = None
 
     # --- outgoing -------------------------------------------------------------------------------
@@ -720,6 +723,65 @@ class Session:
                 "truncated": truncated,
             },
         )
+
+    # --- the Memory tab (events.v1 1.15.0; contracts/README.md "Memory tab") ---------------------------------
+
+    async def _memory_device_ok(self, seq: int, *, private_ok: bool) -> bool:
+        """A remote device; and, unless the message only deletes or shows nothing, not in privacy mode."""
+        if self.device.role != "remote":
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "Memories aren't managed on this device")
+            return False
+        if not private_ok and self.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_MEMORY)
+            return False
+        return True
+
+    async def _on_memory_list(self, seq: int, p: Json) -> None:
+        if not await self._memory_device_ok(seq, private_ok=False):
+            return
+        now = self._mono()
+        self._memory_lists = [t for t in self._memory_lists if now - t < MEMORY_WINDOW_S]
+        if len(self._memory_lists) >= MEMORY_LISTS:
+            await self._result(seq, False, "RATE_LIMITED", "Too many memory requests; try again in a minute")
+            return
+        self._memory_lists.append(now)
+        reply = await self._forward(seq, "memory.list")
+        if reply is None:
+            return
+        rows, settings = reply.get("rows"), reply.get("settings")
+        if not isinstance(rows, list) or not isinstance(settings, dict):
+            log.error("memory list reply was malformed")
+            return
+        # This device only; withheld in privacy mode; validated against events.v1 on the way out.
+        await self.emit(
+            "memory.listed", {"rows": rows[:200], "settings": settings, "truncated": reply.get("truncated") is True}
+        )
+
+    async def _on_memory_forget(self, seq: int, p: Json) -> None:
+        if await self._memory_device_ok(seq, private_ok=True):  # forgetting only deletes
+            await self._forward(seq, "memory.forget", row=p["id"])
+
+    async def _on_memory_pin(self, seq: int, p: Json) -> None:
+        if await self._memory_device_ok(seq, private_ok=False):
+            await self._forward(seq, "memory.pin", row=p["id"], pinned=p["pinned"])
+
+    async def _on_memory_edit(self, seq: int, p: Json) -> None:
+        if await self._memory_device_ok(seq, private_ok=False):
+            await self._forward(seq, "memory.edit", row=p["id"], text=p["text"])
+
+    async def _on_memory_settings(self, seq: int, p: Json) -> None:
+        if await self._memory_device_ok(seq, private_ok=True):  # a toggle shows no rows
+            await self._forward(seq, "memory.settings", **p)
+
+    async def _on_memory_wipe(self, seq: int, p: Json) -> None:
+        if not await self._memory_device_ok(seq, private_ok=True):  # wiping only deletes
+            return
+        token = p.get("step_up_token")
+        if not isinstance(token, str) or not self._step_up_ok(token):
+            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to wipe memories")
+            return
+        await self._spend(token)
+        await self._forward(seq, "memory.wipe")
 
     async def _on_task_trail_get(self, seq: int, p: Json) -> None:
         """events.v1 1.12.0 (contracts/README.md "Research trail"): a remote device, not in privacy mode."""

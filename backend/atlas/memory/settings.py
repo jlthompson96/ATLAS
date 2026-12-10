@@ -1,27 +1,74 @@
-"""Where the memory database lives, and whether automatic learning is on.
+"""Where the memory database lives, and the owner's memory settings.
 
 The Pi service opens ``<state-dir>/memory.sqlite3`` (``/var/lib/atlas/core`` in production)
-and reads ``memory-settings.json`` beside it. ``auto_extract`` defaults to on (Joey, 2026-12-10).
-A missing file means on. Set ``{"auto_extract": false}`` to turn learning off.
+and reads ``memory-settings.json`` beside it. A missing file means the defaults:
+
+* ``inject`` on: trusted rows are placed on each planner turn;
+* ``auto_extract`` on (Joey, 2026-12-10): learn from the user's own words;
+* ``extracted_retention_days`` 30: how long a learned (unpinned) row lives. 7, 30, 90 or 365.
+
+Set ``{"auto_extract": false}`` to turn learning off. Since events.v1 1.15.0 the HUD's Settings → Memory
+tab changes these through ``core.sock`` ``memory.settings``, and atlas-core rewrites the file (0600, atomic).
 
 The Mac dev server and ``python -m atlas.core.cli`` use SQLite ``:memory:`` (Joey, 2026-12-10,
-Mac dev RAM-only). A run leaves no ``memory.sqlite3`` and no ``memory-settings.json``.
-``--no-memory-extract`` forces learning off for that CLI process. An explicit ``--memory <path>``
-still opens a file and then reads settings beside it.
+Mac dev RAM-only). A run leaves no ``memory.sqlite3`` and no ``memory-settings.json``: settings changed
+from the HUD there last as long as the process. ``--no-memory-extract`` forces learning off for that CLI
+process. An explicit ``--memory <path>`` still opens a file and then reads settings beside it.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
+import os
+import tempfile
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
+
+from atlas.memory.store import DAY_MS
 
 log = logging.getLogger("atlas.memory")
 
 SETTINGS_NAME = "memory-settings.json"
 DB_NAME = "memory.sqlite3"
 MAC_DEV_MEMORY: Final = ":memory:"
+RETENTION_DAYS: Final = (7, 30, 90, 365)
+
+
+@dataclass(frozen=True, slots=True)
+class MemorySettings:
+    inject: bool = True
+    auto_extract: bool = True
+    extracted_retention_days: int = 30
+
+    @property
+    def extracted_ttl_ms(self) -> int:
+        return self.extracted_retention_days * DAY_MS
+
+    def as_json(self) -> dict[str, Any]:
+        return {
+            "inject": self.inject,
+            "auto_extract": self.auto_extract,
+            "extracted_retention_days": self.extracted_retention_days,
+        }
+
+    def changed(self, fields: dict[str, Any]) -> MemorySettings:
+        """These settings with ``fields`` applied. ValueError for an unknown field or a bad value."""
+        out = self
+        for key, value in fields.items():
+            if key in ("inject", "auto_extract"):
+                if not isinstance(value, bool):
+                    raise ValueError(key)
+                out = replace(out, **{key: value})
+            elif key == "extracted_retention_days":
+                if isinstance(value, bool) or value not in RETENTION_DAYS:
+                    raise ValueError(key)
+                out = replace(out, extracted_retention_days=int(value))
+            else:
+                raise ValueError(key)
+        return out
 
 
 def mac_dev_memory_path() -> str:
@@ -29,14 +76,47 @@ def mac_dev_memory_path() -> str:
     return MAC_DEV_MEMORY
 
 
-def load_auto_extract(directory: Path) -> bool:
-    """True unless ``directory/memory-settings.json`` sets ``auto_extract`` to false."""
+def load_settings(directory: Path) -> MemorySettings:
+    """``directory/memory-settings.json``, field by field. A missing, unreadable or bad field is its default."""
     path = directory / SETTINGS_NAME
     if not path.is_file():
-        return True
+        return MemorySettings()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         log.error("memory settings unreadable: %s", type(exc).__name__)
-        return True
-    return not (isinstance(data, dict) and data.get("auto_extract") is False)
+        return MemorySettings()
+    settings = MemorySettings()
+    if not isinstance(data, dict):
+        return settings
+    for key in ("inject", "auto_extract", "extracted_retention_days"):
+        if key in data:
+            try:
+                settings = settings.changed({key: data[key]})
+            except ValueError:
+                log.error("memory settings: ignored a bad %s", key)
+    return settings
+
+
+def load_auto_extract(directory: Path) -> bool:
+    """True unless ``directory/memory-settings.json`` sets ``auto_extract`` to false."""
+    return load_settings(directory).auto_extract
+
+
+def save_settings(directory: Path, settings: MemorySettings) -> None:
+    """Write ``memory-settings.json`` atomically, mode 0600. Raises OSError if it cannot."""
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".memory-settings.", dir=str(directory))
+    tmp = Path(tmp_name)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(settings.as_json(), fh, separators=(",", ":"))
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        tmp.replace(directory / SETTINGS_NAME)
+    except OSError:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        raise

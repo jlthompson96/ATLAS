@@ -2,11 +2,11 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.14.1" as const;
+export const SCHEMA_REVISION = "1.15.0" as const;
 
-export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail","memory.exported"] as const;
+export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail","memory.exported","memory.listed"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
-export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","health.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke","task.trail.get","memory.export"] as const;
+export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","health.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke","task.trail.get","memory.export","memory.list","memory.forget","memory.pin","memory.edit","memory.settings","memory.wipe"] as const;
 export type ClientType = (typeof CLIENT_TYPES)[number];
 
 /** Fields that must never be logged (x-atlas-sensitive). */
@@ -842,6 +842,69 @@ export type MemoryExported = {
   truncated: boolean;
 };
 
+/** Since 1.15.0. A memory row, named as the audit log already names it (memory:row/17). */
+export type MemoryId = string;
+
+/** Since 1.15.0 (proposal 2026-12-10-memory-tab). Forget one row, trusted or not. Remote device only (FORBIDDEN_DEVICE on the kiosk). Allowed in privacy mode: it only deletes. No PIN. A row that does not exist or has expired: UNKNOWN_MEMORY. */
+export type MemoryForget = {
+  id: MemoryId;
+};
+
+/** Since 1.15.0. Pin a trusted row (kept until deleted) or unpin it (it expires extracted_retention_days from now). The flag and the expiry change together. An untrusted row: INVALID_MESSAGE. Remote device only; refused in privacy mode (PRIVACY_MODE); UNKNOWN_MEMORY. */
+export type MemoryPin = {
+  id: MemoryId;
+  pinned: boolean;
+};
+
+/** Since 1.15.0. Replace a trusted row's text with the owner's. It stays trusted, its provenance is this edit, and a pinned row stays pinned. Whitespace is collapsed; text with '$', or nothing left after cleaning: INVALID_MESSAGE. An untrusted row: INVALID_MESSAGE. Remote device only; refused in privacy mode; UNKNOWN_MEMORY. text is sensitive. */
+export type MemoryEdit = {
+  id: MemoryId;
+  text: string;
+};
+
+/** Since 1.15.0. Change memory settings (atlas-core keeps them in memory-settings.json). Only the fields sent change. Remote device only. Allowed in privacy mode: it shows no rows. Answered by request.result; the current settings come with memory.listed. */
+export type MemorySettingsSet = {
+  /** Put trusted rows on each planner turn. Off keeps the rows. */
+  inject?: boolean;
+  /** Learn facts from the owner's own words. */
+  auto_extract?: boolean;
+  /** How long a learned (unpinned) row lives. Applies to rows learned or unpinned from now on. */
+  extracted_retention_days?: 7 | 30 | 90 | 365;
+};
+
+/** Since 1.15.0. The memory settings as atlas-core holds them. */
+export type MemorySettings = {
+  inject: boolean;
+  auto_extract: boolean;
+  extracted_retention_days: 7 | 30 | 90 | 365;
+};
+
+/** Since 1.15.0. Delete every row. Remote device only; allowed in privacy mode; a step-up token spent once (STEP_UP_REQUIRED). atlas-core logs the count only. Backups keep deleted rows for their retention window (PLAN §2.7). */
+export type MemoryWipe = {
+  step_up_token: string;
+};
+
+/** Since 1.15.0. One stored row for the Memory tab. */
+export type MemoryRow = {
+  id: MemoryId;
+  /** Rendered as plain text: no Markdown, no links. A tainted row's text came from untrusted content and is shown as such. */
+  text: string;
+  pinned: boolean;
+  /** Written from untrusted content. Can be forgotten, not pinned or edited. */
+  tainted: boolean;
+  /** Unix ms of the write or the last edit. */
+  created_at: number;
+  /** Unix ms. Absent when the row is kept until deleted. */
+  expires_at?: number;
+};
+
+/** Since 1.15.0. Answers memory.list (remote device only, not in privacy mode, at most 30 a minute). Non-expired rows, pinned first then newest, at most 200; truncated when more were left out. To the asking device only; never in sync.snapshot; withheld in privacy mode. */
+export type MemoryListed = {
+  rows: MemoryRow[];
+  settings: MemorySettings;
+  truncated: boolean;
+};
+
 /** Payload type of each server -> client event. */
 export interface ServerPayloads {
   "state.changed": StateChanged;
@@ -869,6 +932,7 @@ export interface ServerPayloads {
   "devices.listed": DevicesListed;
   "task.trail": TaskTrail;
   "memory.exported": MemoryExported;
+  "memory.listed": MemoryListed;
 }
 
 /** Payload type of each client -> server message. */
@@ -899,4 +963,10 @@ export interface ClientPayloads {
   "device.revoke": DeviceRevoke;
   "task.trail.get": TaskTrailGet;
   "memory.export": MemoryExport;
+  "memory.list": Empty;
+  "memory.forget": MemoryForget;
+  "memory.pin": MemoryPin;
+  "memory.edit": MemoryEdit;
+  "memory.settings": MemorySettingsSet;
+  "memory.wipe": MemoryWipe;
 }

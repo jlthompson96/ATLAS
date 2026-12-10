@@ -130,8 +130,18 @@ def slot_prefixes_for(text: str) -> tuple[str, ...] | None:
     return _prefixes(facts[0].slot)
 
 
-def learn_from_utterance(store: MemoryStore, utterance: str, *, utterance_id: str, enabled: bool, privacy: bool) -> int:
-    """Store new or updated facts. Returns how many rows were written. Zero when learning is off."""
+def learn_from_utterance(
+    store: MemoryStore,
+    utterance: str,
+    *,
+    utterance_id: str,
+    enabled: bool,
+    privacy: bool,
+    ttl_ms: int = DEFAULT_TTL_MS,
+) -> int:
+    """Store new or updated facts. Returns how many rows were written. Zero when learning is off.
+
+    ``ttl_ms`` is the learned-row lifetime (``extracted_retention_days`` in ``memory-settings.json``)."""
     if not enabled or privacy:
         return 0
     # A remember/forget/list command is stored by the grammar, not learned again from its tail.
@@ -144,9 +154,7 @@ def learn_from_utterance(store: MemoryStore, utterance: str, *, utterance_id: st
         exact = store.find_trusted_exact(fact.text)
         if exact is not None:
             if not exact.pinned:
-                store.update_trusted(
-                    exact.row_id, fact.text, utterance_id=utterance_id, pinned=False, ttl_ms=DEFAULT_TTL_MS
-                )
+                store.update_trusted(exact.row_id, fact.text, utterance_id=utterance_id, pinned=False, ttl_ms=ttl_ms)
                 written += 1
             continue
         if fact.slot is not None:
@@ -158,12 +166,12 @@ def learn_from_utterance(store: MemoryStore, utterance: str, *, utterance_id: st
                         fact.text,
                         utterance_id=utterance_id,
                         pinned=False,
-                        ttl_ms=DEFAULT_TTL_MS,
+                        ttl_ms=ttl_ms,
                     )
                     written += 1
                 continue
         if store.recent_unpinned_count() >= _MAX_NEW_PER_DAY:
             continue
-        store.remember_user_fact(fact.text, utterance_id=utterance_id, pinned=False)
+        store.remember_user_fact(fact.text, utterance_id=utterance_id, pinned=False, ttl_ms=ttl_ms)
         written += 1
     return written

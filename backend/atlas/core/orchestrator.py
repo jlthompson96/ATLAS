@@ -155,6 +155,8 @@ class Orchestrator:
             SYSTEM_PROMPT if persona == DEFAULT_PERSONA else TrustedText(compose_system_prompt(persona))
         )
         self._registries: dict[Context, ToolRegistry] = {}
+        #: ``inject`` in memory-settings.json (events.v1 1.15.0). Off: rows are kept but not shown to the model.
+        self.inject_memory = True
 
     @property
     def deps(self) -> ToolDeps:
@@ -215,10 +217,14 @@ class Orchestrator:
         specs = registry.specs()
         corpus = [s.description for s in specs] + [str(s.parameters) for s in specs]
         planner = PlannerContext(self._system_prompt, store, corpus)
-        remembered = injection_parts(
-            self._deps.memory,
-            store.index,
-            self._deps.index.list(None, limit=self._deps.index.MAX_ITEMS, unread_only=False),
+        remembered = (
+            injection_parts(
+                self._deps.memory,
+                store.index,
+                self._deps.index.list(None, limit=self._deps.index.MAX_ITEMS, unread_only=False),
+            )
+            if self.inject_memory
+            else None
         )
         if remembered is not None:
             planner.add_user_parts(remembered)
