@@ -105,6 +105,13 @@ export interface Outcome {
   message: string;
 }
 
+/** A markdown export that has arrived and not yet been downloaded. Not stored on the class. */
+export interface MemoryExportFile {
+  filename: string;
+  markdown: string;
+  count: number;
+}
+
 const MAX_ALERTS = 20;
 const MAX_TRANSCRIPT = 50;
 
@@ -155,6 +162,8 @@ export class HudStore {
   devices = $state<DeviceEntry[] | null>(null);
   /** Research trails by task, from `task.trail` (events.v1 1.12.0). Dropped when privacy mode turns on. */
   trails = $state<Record<string, TaskTrail>>({});
+  /** Resolves the in-flight memory export. The markdown is not kept on the store. */
+  private exportWait: ((file: MemoryExportFile | null) => void) | null = null;
   pttActive = $state(false);
   /** Frame counters for diagnostics (no content). */
   unknownEnumSeen = $state(0);
@@ -302,6 +311,8 @@ export class HudStore {
           this.importPreview = null;
           this.devices = null;
           this.trails = {};
+          this.exportWait?.(null);
+          this.exportWait = null;
           void this.cancelPairing(); // someone else may be looking: the code goes, and stops working
         }
         this.announce(msg.payload.on ? 'Privacy mode on' : 'Privacy mode off');
@@ -348,6 +359,18 @@ export class HudStore {
         break;
       case 'task.trail':
         if (!this.privacy.on) this.trails = { ...this.trails, [msg.payload.task_id]: msg.payload };
+        break;
+      case 'memory.exported':
+        if (this.privacy.on) {
+          this.exportWait?.(null);
+        } else {
+          this.exportWait?.({
+            filename: msg.payload.filename,
+            markdown: msg.payload.markdown,
+            count: msg.payload.count
+          });
+        }
+        this.exportWait = null;
         break;
       case 'tts.audio':
         if (!this.privacy.on) this.voiceIO?.play(msg.payload);
@@ -797,6 +820,36 @@ export class HudStore {
     const r = await this.ask('device.revoke', { device_id: deviceId, step_up_token: token }, { silent: true });
     if (r.ok && this.devices) this.devices = this.devices.filter((d) => d.device_id !== deviceId);
     return r;
+  }
+
+  /**
+   * Download memories as markdown (events.v1 1.14.0). Needs the PIN. Refused in privacy mode and
+   * on a device that is not remote. The file is returned to the caller and not kept here.
+   */
+  async exportMemories(): Promise<Outcome & { file?: MemoryExportFile }> {
+    if (this.privacy.on) return fail('PRIVACY_MODE', 'Privacy mode is on. Leave it before exporting memories.');
+    if (this.device?.role !== 'remote') return fail('FORBIDDEN_DEVICE', "This device can't export memories.");
+    if (!this.stepUp || !this.stepUpValid) return fail('STEP_UP_REQUIRED', REQUEST_RESULT_MESSAGES.STEP_UP_REQUIRED ?? 'Enter your PIN.');
+    const token = this.stepUp.token;
+    this.stepUp = null;
+    const pending = new Promise<MemoryExportFile | null>((resolve) => {
+      this.exportWait = resolve;
+    });
+    const r = await this.ask('memory.export', { format: 'markdown', step_up_token: token }, { silent: true });
+    if (!r.ok) {
+      this.exportWait = null;
+      return r;
+    }
+    const file = await Promise.race([
+      pending,
+      new Promise<MemoryExportFile | null>((resolve) => setTimeout(() => resolve(null), 10_000))
+    ]);
+    this.exportWait = null;
+    if (!file) {
+      if (this.privacy.on) return fail('PRIVACY_MODE', 'Privacy mode is on. Leave it before exporting memories.');
+      return fail('NO_RESPONSE', 'ATLAS did not send the export.');
+    }
+    return { ok: true, message: '', file };
   }
 
   /** Verify the step-up PIN. On success `stepUp` holds the token (valid 60 s). */

@@ -30,8 +30,21 @@ describe('generated event types', () => {
 
   it('list the sensitive fields from the schema (never logged)', () => {
     expect([...SENSITIVE_KEYS].sort()).toEqual([
-      'csv', 'device_name', 'pairing_code', 'passphrase', 'pcm', 'pin', 'query', 'redirect_url', 'step_up_token', 'text', 'token', 'url'
+      'csv', 'device_name', 'markdown', 'pairing_code', 'passphrase', 'pcm', 'pin', 'query', 'redirect_url', 'step_up_token', 'text', 'token', 'url'
     ]);
+  });
+
+  it('keeps an exported memory file out of the console log (events.v1 1.14.0)', () => {
+    const frame = {
+      v: 1,
+      type: 'memory.exported',
+      seq: 4,
+      ts: 1,
+      payload: { format: 'markdown', markdown: 'call me Ada', filename: 'atlas-memories.md', count: 1, truncated: false }
+    };
+    const out = JSON.stringify(redactForLog(frame));
+    expect(out).not.toContain('call me Ada');
+    expect(out).toContain('atlas-memories.md');
   });
 
   it('keeps a research query and page addresses out of the console log (events.v1 1.12.0)', () => {

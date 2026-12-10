@@ -15,7 +15,9 @@
   import ActivityJournal from './ActivityJournal.svelte';
   import DevicesDialog from './DevicesDialog.svelte';
   import LayoutEditor from './LayoutEditor.svelte';
+  import { downloadMarkdown } from './download';
   import Modal from './Modal.svelte';
+  import PinDialog from './PinDialog.svelte';
 
   let { onclose }: { onclose: () => void } = $props();
   const { store, settings } = useHud();
@@ -24,6 +26,9 @@
   let devicesOpen = $state(false);
   let tab = $state<'display' | 'activity'>('display');
   let voiceNote = $state<string | null>(null);
+  let exportPin = $state(false);
+  let exporting = $state(false);
+  let exportNote = $state<string | null>(null);
   const active = $derived(resolveProfile(settings.profile, store.device?.role, settings.viewportWidth));
   const xwide = $derived(tab === 'activity');
 
@@ -35,6 +40,30 @@
     voiceNote = ok
       ? `Voice set to ${value}. Next spoken reply uses it.`
       : 'Could not reach the voice service (is --voice on?). Preference saved locally.';
+  }
+
+  function startExport(): void {
+    exportNote = null;
+    if (store.privacy.on) {
+      exportNote = 'Privacy mode is on. Leave it before exporting memories.';
+      return;
+    }
+    exportPin = true;
+  }
+
+  async function finishExport(): Promise<void> {
+    exportPin = false;
+    exporting = true;
+    exportNote = null;
+    const result = await store.exportMemories();
+    exporting = false;
+    if (result.ok && result.file) {
+      downloadMarkdown(result.file.filename, result.file.markdown);
+      const n = result.file.count;
+      exportNote = `Downloaded ${result.file.filename} (${n} ${n === 1 ? 'memory' : 'memories'}).`;
+    } else {
+      exportNote = result.message || 'Could not export memories.';
+    }
   }
 
   async function onSpeakText(e: Event): Promise<void> {
@@ -142,11 +171,15 @@
           <button class="btn" type="button" onclick={() => (devicesOpen = true)}>Devices…</button>
         {/if}
         {#if store.canApprove}
+          <button class="btn" type="button" onclick={startExport} disabled={exporting}>
+            {exporting ? 'Exporting…' : 'Export memories (.md)'}
+          </button>
           <button class="btn" type="button" onclick={() => void store.startHealthReauth('withings')}>Reconnect Withings…</button>
           <button class="btn" type="button" onclick={() => void store.startHealthReauth('oura')}>Reconnect Oura…</button>
         {/if}
         <button class="btn" type="button" onclick={() => store.requestSync()}>Resync</button>
       </div>
+      {#if exportNote}<p class="hint">{exportNote}</p>{/if}
 
       <dl class="kv about">
         <dt>Release</dt>
@@ -167,6 +200,14 @@
       <button class="btn primary" type="button" onclick={onclose}>Done</button>
     </div>
   </Modal>
+  {#if exportPin}
+    <PinDialog
+      title="PIN to export memories"
+      hint="Your PIN is checked by the Pi. The file downloads to this device and is not kept on the server."
+      ongranted={() => void finishExport()}
+      oncancel={() => (exportPin = false)}
+    />
+  {/if}
 {/if}
 
 <style>

@@ -2,6 +2,8 @@
 
 | Date | Contract | Revision | Change |
 |---|---|---|---|
+| 2026-12-10 | events.v1 | 1.14.0 | Proposal 2026-12-10-memory-export, requested by the owner: client `memory.export` (`format: markdown`, step-up token) and server `memory.exported` (the markdown file, to the asking device only, not in `sync.snapshot`, withheld in privacy mode). Remote devices only (`FORBIDDEN_DEVICE` on the kiosk). Refused in privacy mode (`PRIVACY_MODE`). `markdown` is sensitive. No new code. |
+| 2026-12-10 | services.md | 1.14.0 | Same proposal: `core.sock` gains `memory.export` for `atlas-ui` only. The reply is the markdown; atlas-core does not log it or write a new file. |
 | 2026-12-09 | audit-record.v1 | 1.4.0 | Proposal 2026-12-09-audit-hevy-credential, approved by the owner: `credential_rotated` may name `hevy-api-key` for `atlas-health` (follow-up to 2026-12-08-hevy-and-health-reauth). |
 | 2026-12-08 | services.md | 1.13.1 | Proposal 2026-12-08-drop-search-from-audit-writers (PC-5): `atlas-search` is not an `atlas-audit-clients` member (SearXNG writes no audit records). |
 | 2026-12-08 | services.md | 1.13.0 | Proposal 2026-12-08-hevy-and-health-reauth, approved by the owner (Forward Roadmap): `atlas-health` gains Hevy (`hevy-api-key`, CONNECT `api.hevyapp.com`), planner tool `get_hevy`, and `health.figures.hevy`. |
