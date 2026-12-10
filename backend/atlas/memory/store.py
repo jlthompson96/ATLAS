@@ -97,6 +97,20 @@ class MemoryRow:
 Change = Literal["ok", "unknown", "tainted"]
 
 
+def row_payload(row: MemoryRow) -> dict[str, object]:
+    """One events.v1 1.15.0 ``MemoryRow``. ``expires_at`` is absent when the row is kept until deleted."""
+    out: dict[str, object] = {
+        "id": f"memory:row/{row.row_id}",
+        "text": row.text,
+        "pinned": row.pinned,
+        "tainted": row.tainted,
+        "created_at": row.created_at_ms,
+    }
+    if row.expires_at_ms is not None:
+        out["expires_at"] = row.expires_at_ms
+    return out
+
+
 @dataclass(frozen=True, slots=True)
 class TrustedRef:
     """One non-expired trusted row, in injection order (pinned, then newest)."""

@@ -29,13 +29,14 @@ Operations for atlas-ui::
     voice.spoken     {}                    atlas-ui finished playing the spoken reply -> leave state speaking
     ping
 
-    Proposed (contracts/proposals/2026-12-10-memory-tab.md), handled here but not in ``UI_OPS`` until services.md
-    1.15.0 allows them:
+    The Memory tab (events.v1 1.15.0). atlas-ui has checked the device, privacy mode, the rate limit and, for wipe,
+    the PIN:
 
     memory.list      {}                    the Memory tab -> {rows, settings, truncated}
-    memory.forget    {id}                  one row, by ``memory:row/<n>`` (UNKNOWN_MEMORY if there is none)
-    memory.pin       {id, pinned}          a trusted row: pin (kept) or unpin (expires per the setting)
-    memory.edit      {id, text}            a trusted row's text, replaced by the owner's
+    memory.forget    {row}                 one row, by ``memory:row/<n>`` (UNKNOWN_MEMORY if there is none). ``row``,
+                                           not ``id``: ``id`` is this socket's request number.
+    memory.pin       {row, pinned}         a trusted row: pin (kept) or unpin (expires per the setting)
+    memory.edit      {row, text}           a trusted row's text, replaced by the owner's
     memory.settings  {inject?, auto_extract?, extracted_retention_days?} -> {settings}
     memory.wipe      {}                    every row -> {count}. atlas-ui has checked the device and the PIN.
 
@@ -113,7 +114,7 @@ from atlas.memory.commands import apply_memory_command
 from atlas.memory.export import FILENAME, FORMAT, render_markdown
 from atlas.memory.extract import learn_from_utterance
 from atlas.memory.settings import MemorySettings, save_settings
-from atlas.memory.store import MAX_EDIT_CHARS, MemoryRow
+from atlas.memory.store import MAX_EDIT_CHARS, row_payload
 from atlas.policy.payloads import display_clean
 from atlas.policy.types import DecisionChannel
 from atlas.power.interface import (
@@ -163,6 +164,12 @@ UI_OPS: Final = frozenset(
         "task.kill",
         "task.trail.get",
         "memory.export",
+        "memory.list",
+        "memory.forget",
+        "memory.pin",
+        "memory.edit",
+        "memory.settings",
+        "memory.wipe",
         "killswitch.all",
         "voice.start",
         "voice.input",
@@ -910,7 +917,7 @@ class ControlServer:
             "truncated": doc.truncated,
         }
 
-    # --- the Memory tab (proposal 2026-12-10-memory-tab; not in UI_OPS until applied). atlas-ui has refused the kiosk and, where the rule says so, privacy
+    # --- the Memory tab (events.v1 1.15.0). atlas-ui has refused the kiosk and, where the rule says so, privacy
     # mode and a missing PIN. Row text is sensitive: these handlers log ids and counts only.
 
     @property
@@ -921,7 +928,7 @@ class ControlServer:
         rows, truncated = self._orchestrator.deps.memory.list_rows()
         return {
             "ok": True,
-            "rows": [_memory_row_json(row) for row in rows],
+            "rows": [row_payload(row) for row in rows],
             "settings": self._memory_settings.as_json(),
             "truncated": truncated,
         }
@@ -1523,8 +1530,8 @@ def _id(req: Json, key: str) -> str:
 
 
 def _memory_id(req: Json) -> int:
-    """The row number of a ``memory:row/<n>`` id (events.v1 1.15.0)."""
-    value = req.get("id")
+    """The row number of the ``memory:row/<n>`` in ``row`` (events.v1 1.15.0 ``id``; ``id`` here is the request's)."""
+    value = req.get("row")
     if not isinstance(value, str) or not value.startswith("memory:row/"):
         raise _Refuse("INVALID_MESSAGE")
     digits = value.removeprefix("memory:row/")
@@ -1538,19 +1545,6 @@ def _memory_change(change: str) -> None:
         raise _Refuse("UNKNOWN_MEMORY")
     if change == "tainted":  # untrusted rows can be forgotten, not pinned or edited
         raise _Refuse("INVALID_MESSAGE")
-
-
-def _memory_row_json(row: MemoryRow) -> Json:
-    out: Json = {
-        "id": f"memory:row/{row.row_id}",
-        "text": row.text,
-        "pinned": row.pinned,
-        "tainted": row.tainted,
-        "created_at": row.created_at_ms,
-    }
-    if row.expires_at_ms is not None:
-        out["expires_at"] = row.expires_at_ms
-    return out
 
 
 def _peek_op(line: bytes) -> str | None:

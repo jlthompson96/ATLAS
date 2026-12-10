@@ -1,6 +1,6 @@
 """The Memory tab's core side (proposal 2026-12-10-memory-tab): list, pin, edit, forget, settings, wipe.
 
-atlas-ui does not forward these until the contracts are applied, so the handlers are called directly here.
+events.v1 1.15.0. The core handlers are called directly here; atlas-ui's checks are in test_memory_tab_ui.py.
 """
 
 from __future__ import annotations
@@ -146,8 +146,8 @@ def test_inject_off_keeps_rows_but_not_in_the_planner() -> None:
     assert h.runtime.memory.count() == 1
 
 
-def test_the_ops_are_not_open_to_atlas_ui_until_the_contract_is_applied() -> None:
-    assert not {"memory.list", "memory.forget", "memory.pin", "memory.edit", "memory.settings", "memory.wipe"} & UI_OPS
+def test_the_ops_are_open_to_atlas_ui() -> None:
+    assert {"memory.list", "memory.forget", "memory.pin", "memory.edit", "memory.settings", "memory.wipe"} <= UI_OPS
 
 
 def _refused(coro: Any) -> str:
@@ -170,16 +170,16 @@ def test_core_handlers() -> None:
     assert "expires_at" not in listed["rows"][0] and listed["rows"][1]["tainted"] is True
     assert listed["settings"] == {"inject": True, "auto_extract": True, "extracted_retention_days": 30}
 
-    assert _refused(control._op_memory_forget({"id": "memory:row/999"})) == "UNKNOWN_MEMORY"
+    assert _refused(control._op_memory_forget({"row": "memory:row/999"})) == "UNKNOWN_MEMORY"
     for bad in ("row/1", "memory:row/x", "memory:row/-1", "memory:row/\u0661", 7):
-        assert _refused(control._op_memory_forget({"id": bad})) == "INVALID_MESSAGE"
-    assert _refused(control._op_memory_pin({"id": f"memory:row/{tainted}", "pinned": True})) == "INVALID_MESSAGE"
-    assert _refused(control._op_memory_pin({"id": f"memory:row/{learned}", "pinned": "yes"})) == "INVALID_MESSAGE"
-    assert asyncio.run(control._op_memory_pin({"id": f"memory:row/{learned}", "pinned": True})) == {"ok": True}
+        assert _refused(control._op_memory_forget({"row": bad})) == "INVALID_MESSAGE"
+    assert _refused(control._op_memory_pin({"row": f"memory:row/{tainted}", "pinned": True})) == "INVALID_MESSAGE"
+    assert _refused(control._op_memory_pin({"row": f"memory:row/{learned}", "pinned": "yes"})) == "INVALID_MESSAGE"
+    assert asyncio.run(control._op_memory_pin({"row": f"memory:row/{learned}", "pinned": True})) == {"ok": True}
 
     for text in ("", "   ", "pay $AMOUNT", "x" * 501):
-        assert _refused(control._op_memory_edit({"id": f"memory:row/{kept}", "text": text})) == "INVALID_MESSAGE"
-    edited = control._op_memory_edit({"id": f"memory:row/{kept}", "text": "my  sister is\ncalled Dana Q"})
+        assert _refused(control._op_memory_edit({"row": f"memory:row/{kept}", "text": text})) == "INVALID_MESSAGE"
+    edited = control._op_memory_edit({"row": f"memory:row/{kept}", "text": "my  sister is\ncalled Dana Q"})
     assert asyncio.run(edited) == {"ok": True}
     assert any(ref.text == "my sister is called Dana Q" for ref in mem.trusted_refs())
 
@@ -190,7 +190,7 @@ def test_core_handlers() -> None:
     assert changed["settings"]["inject"] is False and core.runtime.orchestrator.inject_memory is False
     assert control._memory_settings_dir is None  # the dev core has no settings directory: RAM only
 
-    assert asyncio.run(control._op_memory_forget({"id": f"memory:row/{tainted}"})) == {"ok": True}
+    assert asyncio.run(control._op_memory_forget({"row": f"memory:row/{tainted}"})) == {"ok": True}
     assert asyncio.run(control._op_memory_wipe({})) == {"ok": True, "count": 2}
     assert mem.count() == 0
 

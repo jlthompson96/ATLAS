@@ -5,7 +5,7 @@
 - **Amends:** slice 2 of [2026-12-10-memory.md](2026-12-10-memory.md) (design approved by Joey on 2026-12-10; slice 2 was "after the contracts are applied"). Export already shipped as markdown in events.v1 1.14.0 ([2026-12-10-memory-export.md](2026-12-10-memory-export.md)), so it is not repeated here.
 - **Contracts:** events.v1 MINOR **1.15.0** (from 1.14.1), services.md MINOR **1.15.0** (from 1.14.1), one new `contracts/README.md` rule, one new `request.result` code.
 - **Bumps:** events.v1 MINOR (six client messages, one server message, one code, all additive). services.md MINOR (six `core.sock` operations for `atlas-ui`; `memory-settings.json` is now written by atlas-core). No new service, user, socket, port, credential, or egress host.
-- **Status:** Proposed. Not applied. The atlas-core side (store, settings file, `core.sock` handlers) is implemented on branch `claude/ecstatic-pascal-iuls72`; atlas-ui does not forward these messages until the contracts are applied, so nothing on that branch is reachable from the HUD yet.
+- **Status:** Approved by Joey on 2026-12-10 as proposed, including the five differences below; wipe stays unaudited (count logged only). Applied in this change.
 
 ## Why
 
@@ -75,7 +75,7 @@ Schema definitions to add (`$defs`), with the six client types added to the `Cli
 
 ### services.md 1.15.0
 
-On `core.sock`, `atlas-ui` may also call `memory.list`, `memory.forget`, `memory.pin`, `memory.edit`, `memory.settings`, and `memory.wipe`. No other peer. atlas-ui checks the device, privacy mode, the rate limit and (for wipe) the step-up token before it forwards. atlas-core writes `memory-settings.json` in its `StateDirectory` (0600, atomic replace) on a settings change. Row text is never logged; atlas-core logs ids and counts.
+On `core.sock`, `atlas-ui` may also call `memory.list`, `memory.forget`, `memory.pin`, `memory.edit`, `memory.settings`, and `memory.wipe`. No other peer. On the socket the row id travels as `row`, not `id`, because `id` is the socket's own request number. atlas-ui checks the device, privacy mode, the rate limit and (for wipe) the step-up token before it forwards. atlas-core writes `memory-settings.json` in its `StateDirectory` (0600, atomic replace) on a settings change. Row text is never logged; atlas-core logs ids and counts.
 
 ### contracts/README.md
 
