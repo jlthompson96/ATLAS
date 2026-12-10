@@ -2,7 +2,7 @@
 
 Scope: put `atlas-core` and `atlas-ui` on the Pi so that a browser on the home LAN shows the real HUD at `https://<Pi LAN address>/`. No display is needed; the kiosk on the Pi's own screen comes later. Sources: PLAN Phase 2, contracts/services.md 1.5.0 (sections 2, 4 and 6), [proposal 2026-11-23-release-hud](../../contracts/proposals/2026-11-23-release-hud.md).
 
-**What you get until the desktop is linked:** when `atlas-core` starts with `--backend none`, the orb shows `LINK DOWN` ("No desktop linked"). Time, date and help are answered on the Pi; every other request gets "No desktop is linked to ATLAS yet…". To link the desktop (`atlas-hostd` + WireGuard): [core-link.md](core-link.md). On a Pi with no keyboard and screen, set or change the approval PIN over your own SSH session instead: [Changing the PIN without a screen](#changing-the-pin-without-a-screen).
+**What you get until the desktop is linked:** when `atlas-core` starts with `--backend none`, the orb shows `LINK DOWN` ("No desktop linked"). Time, date and help are answered on the Pi; every other request gets "No desktop is linked yet, sir, so I can only give you the time and the date here. Everything else needs the desktop." To link the desktop (`atlas-hostd` + WireGuard): [core-link.md](core-link.md). On a Pi with no keyboard and screen, set or change the approval PIN over your own SSH session instead: [Changing the PIN without a screen](#changing-the-pin-without-a-screen).
 
 **Tested on the Pi (2026-12-04):** `atlas-ui` and `atlas-core` (linked over `wg0` to `atlas-hostd` on the Windows desktop) plus Stage 2 `atlas-executor` and `atlas-panels` are installed, `active`, and verified via `pi-verify.sh` (`all checks passed`).
 
