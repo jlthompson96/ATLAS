@@ -36,7 +36,7 @@ No new `request.result` code. The frame stays under atlas-ui's 256 KiB WebSocket
 
 **The file.** Three sections, always, in this order: Pinned, Learned, Untrusted. Inside each, oldest `created_at` first, then row id. Expired rows (`expires_at` in the past) are omitted, not deleted. Each row has its created time and its source (`kind` and resource id). Learned rows, and any other row with an expiry, also show that time. Pinned trusted rows are the explicit section. Unpinned trusted rows are the learned section. A tainted row is Untrusted even if it is pinned. Untrusted text is passed through a control-character escape and wrapped in a code fence longer than any backtick line inside it, so a row that says "ignore previous instructions" stays inside the fence. Trusted text is a blockquote, so a row that starts with `#` does not become a heading of the file.
 
-**CLI.** `python -m atlas.core.cli --export-memory PATH` writes that file and exits. `PATH` of `-` writes the markdown to stdout and nothing else. It opens `--memory` (whatever that is: a file or `:memory:`) and does not start the model. The PIN gate is the HUD path. The CLI is the local process.
+**CLI.** `python -m atlas.core.cli --export-memory PATH` writes that file and exits. `PATH` of `-` writes the markdown to stdout and nothing else. It opens `--memory` and does not start the model. The Mac CLI default is `:memory:` for this process (decision 8), so a default export is that RAM store; pass `--memory <path>` to export a file. The PIN gate is the HUD path. The CLI is the local process.
 
 **HUD.** Settings → Export memories (.md), on a device that can approve. It asks for the PIN, then downloads `atlas-memories.md`. The Memory tab is not part of this change.
 

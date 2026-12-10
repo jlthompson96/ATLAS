@@ -9,6 +9,8 @@ import stat
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from atlas.core.taint import Provenance, Source, SourceKind, TaintedStr
 from atlas.memory.export import FILENAME, FORMAT, render_markdown
 from atlas.memory.store import DEFAULT_TTL_MS, MemoryRow, MemoryStore
@@ -345,3 +347,16 @@ def test_cli_exports_a_file_or_stdout_without_the_model(tmp_path: Path) -> None:
     empty = io.StringIO()
     assert main(["--memory", ":memory:", "--backend", "lmstudio", "--export-memory", "-"], stdout=empty) == 0
     assert "None." in empty.getvalue() and "call me Ada" not in empty.getvalue()
+
+
+def test_cli_default_export_is_the_ram_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A default Mac CLI run exports this process's :memory: store, and writes no database file."""
+    from atlas.core.cli import main
+
+    monkeypatch.chdir(tmp_path)
+    stdout = io.StringIO()
+    assert main(["--export-memory", "-"], stdout=stdout) == 0
+    text = stdout.getvalue()
+    assert text.startswith("# ATLAS memories\n")
+    assert text.count("None.") == 3
+    assert list(tmp_path.rglob("*")) == []
