@@ -29,6 +29,16 @@ Operations for atlas-ui::
     voice.spoken     {}                    atlas-ui finished playing the spoken reply -> leave state speaking
     ping
 
+    Proposed (contracts/proposals/2026-12-10-memory-tab.md), handled here but not in ``UI_OPS`` until services.md
+    1.15.0 allows them:
+
+    memory.list      {}                    the Memory tab -> {rows, settings, truncated}
+    memory.forget    {id}                  one row, by ``memory:row/<n>`` (UNKNOWN_MEMORY if there is none)
+    memory.pin       {id, pinned}          a trusted row: pin (kept) or unpin (expires per the setting)
+    memory.edit      {id, text}            a trusted row's text, replaced by the owner's
+    memory.settings  {inject?, auto_extract?, extracted_retention_days?} -> {settings}
+    memory.wipe      {}                    every row -> {count}. atlas-ui has checked the device and the PIN.
+
 A voice turn runs listening -> thinking -> speaking -> idle. Core never sees audio: atlas-ui records, has
 atlas-voice transcribe, and speaks every assistant ``transcript.final`` with ``source: "voice"`` to the device that
 asked. ``voice.start`` during ``speaking`` is barge-in. If ``voice.spoken`` never comes, core leaves ``speaking`` on
@@ -102,6 +112,8 @@ from atlas.llm.interface import LLMBackend
 from atlas.memory.commands import apply_memory_command
 from atlas.memory.export import FILENAME, FORMAT, render_markdown
 from atlas.memory.extract import learn_from_utterance
+from atlas.memory.settings import MemorySettings, save_settings
+from atlas.memory.store import MAX_EDIT_CHARS, MemoryRow
 from atlas.policy.payloads import display_clean
 from atlas.policy.types import DecisionChannel
 from atlas.power.interface import (
@@ -470,6 +482,8 @@ class ControlServer:
         power_available: bool = False,
         state_dir: Path | None = None,
         auto_extract: bool = True,
+        memory_settings: MemorySettings | None = None,
+        memory_settings_dir: Path | None = None,
     ) -> None:
         self._hub = hub
         self._text_hooks = text_hooks
@@ -494,7 +508,11 @@ class ControlServer:
         self._busy = False
         self._utterance = 0
         self._announced_alerts: set[str] = set()  # portfolio alert ids already mentioned (RAM only)
-        self._auto_extract = auto_extract
+        # memory-settings.json (events.v1 1.15.0). Without a directory (Mac dev, RAM-only) changes last as long
+        # as the process. ``auto_extract`` is the older single switch, kept for callers that pass only that.
+        self._memory_settings = memory_settings or MemorySettings(auto_extract=auto_extract)
+        self._memory_settings_dir = memory_settings_dir
+        self._orchestrator.inject_memory = self._memory_settings.inject
         self._chat: list[tuple[str, tuple[PromptPart, ...]]] = []  # recent turns, parts only (not revealed text)
         self._listening: str | None = None  # device recording right now (voice.start .. voice.input/cancel)
         self._voice_rest: Json | None = None  # the resting state a voice turn returns to
@@ -892,6 +910,74 @@ class ControlServer:
             "truncated": doc.truncated,
         }
 
+    # --- the Memory tab (proposal 2026-12-10-memory-tab; not in UI_OPS until applied). atlas-ui has refused the kiosk and, where the rule says so, privacy
+    # mode and a missing PIN. Row text is sensitive: these handlers log ids and counts only.
+
+    @property
+    def memory_settings(self) -> MemorySettings:
+        return self._memory_settings
+
+    async def _op_memory_list(self, req: Json) -> Json:
+        rows, truncated = self._orchestrator.deps.memory.list_rows()
+        return {
+            "ok": True,
+            "rows": [_memory_row_json(row) for row in rows],
+            "settings": self._memory_settings.as_json(),
+            "truncated": truncated,
+        }
+
+    async def _op_memory_forget(self, req: Json) -> Json:
+        row_id = _memory_id(req)
+        if not self._orchestrator.deps.memory.forget(row_id):
+            raise _Refuse("UNKNOWN_MEMORY")
+        log.info("memory: forgot memory:row/%d from the HUD", row_id)
+        return {"ok": True}
+
+    async def _op_memory_pin(self, req: Json) -> Json:
+        row_id, pinned = _memory_id(req), req.get("pinned")
+        if not isinstance(pinned, bool):
+            raise _Refuse("INVALID_MESSAGE")
+        change = self._orchestrator.deps.memory.set_pinned(
+            row_id, pinned, ttl_ms=self._memory_settings.extracted_ttl_ms
+        )
+        _memory_change(change)
+        return {"ok": True}
+
+    async def _op_memory_edit(self, req: Json) -> Json:
+        row_id, text = _memory_id(req), req.get("text")
+        if not isinstance(text, str):
+            raise _Refuse("INVALID_MESSAGE")
+        clean = " ".join(display_clean(text).split())
+        if not clean or len(clean) > MAX_EDIT_CHARS or "$" in clean:  # "$" reads as a variable reference
+            raise _Refuse("INVALID_MESSAGE")
+        change = self._orchestrator.deps.memory.edit_trusted(
+            row_id, clean, utterance_id=f"hud-edit-{self._clock()}", ttl_ms=self._memory_settings.extracted_ttl_ms
+        )
+        _memory_change(change)
+        log.info("memory: edited memory:row/%d from the HUD (%d chars)", row_id, len(clean))
+        return {"ok": True}
+
+    async def _op_memory_settings(self, req: Json) -> Json:
+        fields = {k: v for k, v in req.items() if k not in ("id", "op")}
+        try:
+            settings = self._memory_settings.changed(fields)
+        except ValueError:
+            raise _Refuse("INVALID_MESSAGE") from None
+        if settings != self._memory_settings and self._memory_settings_dir is not None:
+            try:
+                save_settings(self._memory_settings_dir, settings)
+            except OSError as exc:
+                log.error("memory settings not saved: %s", type(exc).__name__)
+                raise _Refuse("NOT_AVAILABLE") from None
+        self._memory_settings = settings
+        self._orchestrator.inject_memory = settings.inject
+        return {"ok": True, "settings": settings.as_json()}
+
+    async def _op_memory_wipe(self, req: Json) -> Json:
+        count = self._orchestrator.deps.memory.wipe()
+        log.info("memory: wiped %d row(s) from the HUD", count)
+        return {"ok": True, "count": count}
+
     async def _op_task_trail_get(self, req: Json) -> Json:
         """events.v1 1.12.0: the trail of a research task, for the device atlas-ui checked (remote, not private)."""
         task_id = _id(req, "task_id")
@@ -1089,8 +1175,11 @@ class ControlServer:
                 spoken += await self._say(f"a{self._utterance}", command, source)
                 self._remember(text, (TrustedText(command),))
                 return
-            if self._auto_extract and not privacy:
-                learned = learn_from_utterance(memory, text, utterance_id=uid, enabled=True, privacy=False)
+            settings = self._memory_settings
+            if settings.auto_extract and not privacy:
+                learned = learn_from_utterance(
+                    memory, text, utterance_id=uid, enabled=True, privacy=False, ttl_ms=settings.extracted_ttl_ms
+                )
                 if learned:
                     log.info("memory: learned %d row(s) from the user", learned)
             hooks = self._text_hooks
@@ -1431,6 +1520,37 @@ def _id(req: Json, key: str) -> str:
     if not isinstance(value, str) or not 1 <= len(value) <= ID_RE_MAX:
         raise _Refuse("INVALID_MESSAGE")
     return value
+
+
+def _memory_id(req: Json) -> int:
+    """The row number of a ``memory:row/<n>`` id (events.v1 1.15.0)."""
+    value = req.get("id")
+    if not isinstance(value, str) or not value.startswith("memory:row/"):
+        raise _Refuse("INVALID_MESSAGE")
+    digits = value.removeprefix("memory:row/")
+    if not digits.isascii() or not digits.isdigit() or len(digits) > 12:
+        raise _Refuse("INVALID_MESSAGE")
+    return int(digits)
+
+
+def _memory_change(change: str) -> None:
+    if change == "unknown":
+        raise _Refuse("UNKNOWN_MEMORY")
+    if change == "tainted":  # untrusted rows can be forgotten, not pinned or edited
+        raise _Refuse("INVALID_MESSAGE")
+
+
+def _memory_row_json(row: MemoryRow) -> Json:
+    out: Json = {
+        "id": f"memory:row/{row.row_id}",
+        "text": row.text,
+        "pinned": row.pinned,
+        "tainted": row.tainted,
+        "created_at": row.created_at_ms,
+    }
+    if row.expires_at_ms is not None:
+        out["expires_at"] = row.expires_at_ms
+    return out
 
 
 def _peek_op(line: bytes) -> str | None:
