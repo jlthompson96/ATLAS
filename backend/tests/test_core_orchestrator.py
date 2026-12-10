@@ -341,7 +341,7 @@ def test_research_queue_emits_valid_task_progress() -> None:
 def test_cli_runs_the_real_pipeline_with_the_scripted_model() -> None:
     stdin = io.StringIO("/demo\nwhat time is it\ncheck my email\n/show $SUBJECT_1\n/show $NOPE_1\n/pending\n/quit\n")
     stdout = io.StringIO()
-    assert main([], stdin, stdout) == 0
+    assert main(["--memory", ":memory:"], stdin, stdout) == 0
     text = stdout.getvalue()
     assert "loaded 2 fake emails" in text and "now: " in text
     assert "$EMAIL_1 [tainted email item" in text

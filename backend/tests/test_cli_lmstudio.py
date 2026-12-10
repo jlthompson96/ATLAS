@@ -64,7 +64,7 @@ def token_file(tmp_path: Path, token: str = TOKEN) -> str:
 
 def chat(argv: list[str], lines: str) -> str:
     out = io.StringIO()
-    assert main(argv, io.StringIO(lines + "/quit\n"), out) == 0
+    assert main(["--memory", ":memory:", *argv], io.StringIO(lines + "/quit\n"), out) == 0
     return out.getvalue()
 
 

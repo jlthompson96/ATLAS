@@ -68,6 +68,7 @@ from atlas.llm.interface import (
     ToolSpec,
 )
 from atlas.memory.retention import run_retention
+from atlas.memory.settings import load_auto_extract
 from atlas.policy.engine import Allowlists
 from atlas.policy.payloads import normalize_address
 from atlas.power.interface import PowerController
@@ -255,6 +256,7 @@ def build_control(
     runtime: CoreRuntime | None = None,
     power: PowerController | None = None,
     power_available: bool = False,
+    auto_extract: bool = True,
 ) -> ControlServer:
     if runtime is None:
         runtime = core_runtime(backend, hub, audit, state_dir, clock_ms)
@@ -278,6 +280,7 @@ def build_control(
         power=power,
         power_available=power_available,
         state_dir=state_dir,
+        auto_extract=auto_extract,
     )
     approvals.set_schedule_applier(control.queue_schedule_sync)
     return control
@@ -333,11 +336,12 @@ async def run(args: argparse.Namespace) -> int:
         backend, hooks = UnlinkedBackend(), UnlinkedHooks(hub)
         log.info("no desktop linked: local answers only")
     allowlists, channel_labels = load_allowlists(Path(args.allowlists))
+    state_dir = Path(args.state_dir)
     runtime = core_runtime(
         backend,
         hub,
         audit,
-        Path(args.state_dir),
+        state_dir,
         persona=args.persona,
         allowlists=allowlists,
         channel_labels=channel_labels,
@@ -351,7 +355,8 @@ async def run(args: argparse.Namespace) -> int:
         signer=signer,
         peers=KernelPeers(),
         executor_socket=Path(args.executor_socket),
-        state_dir=Path(args.state_dir),
+        state_dir=state_dir,
+        auto_extract=load_auto_extract(state_dir),
         power=link.controller if link is not None else None,
         power_available=(args.backend == "lmstudio"),
     )

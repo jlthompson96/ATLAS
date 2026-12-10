@@ -711,7 +711,13 @@ class Session:
         desk = self._backend.voice
         if desk is not None:
             desk.arm_text_speaker(self.device.device_id)
-        await self._forward(seq, "text.input", device_id=self.device.device_id, text=p["text"])
+        await self._forward(
+            seq,
+            "text.input",
+            device_id=self.device.device_id,
+            text=p["text"],
+            privacy=self.privacy.get("on") is True,
+        )
 
     # --- voice (tap-to-talk, ADR 0003; rules in atlas.ui_server.voice) -----------------------------
 
