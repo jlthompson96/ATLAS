@@ -6,13 +6,13 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 
 **Update 2026-12-11.** The Pi runs **release 23** (`03e81bc`; the Pi's own release numbers, labelled by `ship-to-pi.sh status`). All 14 enabled services are active, now including `atlas-mcp` (weather, search) and `atlas-health` (Hevy live; Withings returns the weight; Oura not checked). Also live: durable memory and the Memory tab, replies in the HUD's temperature unit (events.v1 1.17.0), the fix for a saved request answered twice, and health replies that give weight in the HUD's unit with its day and name no other Withings measure (release 22). The read-only root **overlay is still OFF**: R2 ran in the same window. Finish C4, then A2 (overlay on, reboot). HOST: UNKNOWN is still undiagnosed ([desktop-powershell.md](docs/runbooks/desktop-powershell.md)).
 
-**Open: Withings reconnect waits for a callback endpoint (owner, 2026-12-11).** HUD **Reconnect Withings** fails with `redirect_uri_mismatch`: Withings refuses `localhost` and IP callbacks, so the default `http://127.0.0.1:8766/health/callback` can never be registered there. Release 23 lets `withings-oauth-client` carry its own `redirect_uri`. Nothing on the Pi uses it yet, and the existing Withings token still works, so this is needed only to reconnect. The owner is setting up an `https://` endpoint they control. When it exists:
+**Open: Withings and Oura reconnect wait for a callback endpoint (owner, 2026-12-11).** HUD **Reconnect Withings** fails with `redirect_uri_mismatch`: Withings refuses `localhost` and IP callbacks, so the default `http://127.0.0.1:8766/health/callback` can never be registered there. Release 23 lets each vendor's OAuth client JSON carry its own `redirect_uri`. Nothing on the Pi uses it yet, and the existing Withings token still works, so this is needed only to reconnect. The owner is setting up one `https://` endpoint they control and will use it for **both** Withings and Oura (ATLAS tells the flows apart by `state`). When it exists:
 
-1. Register it as the Callback URL in the Withings developer dashboard, character for character.
-2. Store `withings-oauth-client` again with `redirect_uri` set to it ([rotate-credentials.md](docs/runbooks/rotate-credentials.md#the-callback-address-redirect-uri)), then restart `atlas-health`. A malformed value is logged as `redirect_uri ignored`.
-3. HUD → Settings → Reconnect Withings, paste the address the browser lands on (`?code=…&state=…`), PIN, Finish.
+1. Register it as the callback / redirect URI in both the Withings and Oura developer dashboards, character for character.
+2. Store `withings-oauth-client` and `oura-oauth-client` again with `redirect_uri` set to it ([rotate-credentials.md](docs/runbooks/rotate-credentials.md#the-callback-address-redirect-uri)), then restart `atlas-health`. A malformed value is logged as `redirect_uri ignored`.
+3. HUD → Settings → Reconnect Withings, then Reconnect Oura: each time paste the address the browser lands on (`?code=…&state=…`), PIN, Finish.
 
-If the endpoint does anything other than show its address (for example, it redirects or strips the query), check it against `_code_from_redirect` in `backend/atlas/integrations/health/server.py` first: the pasted URL must still carry `code` and `state`. Oura keeps the default callback.
+If the endpoint does anything other than show its address (for example, it redirects or strips the query), check it against `_code_from_redirect` in `backend/atlas/integrations/health/server.py` first: the pasted URL must still carry `code` and `state`.
 
 The rest of this file below "Branch & Working Tree" describes 2026-12-07.
 
@@ -61,7 +61,7 @@ The rest of this file below "Branch & Working Tree" describes 2026-12-07.
 
 **Forward track:** [docs/ROADMAP.md](docs/ROADMAP.md). **Step-by-step owner guide:** [docs/runbooks/forward-ops-guide.md](docs/runbooks/forward-ops-guide.md) (R1 → R2 → R3 with checkboxes). Do not reopen PLAN §0.5. Never paste API keys into chat.
 
-1. **R2 finish** — Guide C4: HUD Reconnect Oura; Withings waits for the callback endpoint (open item above). Then A2: overlay on, reboot, `pi-verify.sh`.
+1. **R2 finish** — Guide C4: HUD Reconnect Withings and Oura, once the callback endpoint exists (open item above). Then A2: overlay on, reboot, `pi-verify.sh`.
 2. **R1 leftovers** — Guide B2–B4: HUD voice/research smoke, desktop firewall + HOST not UNKNOWN, wake spot-check. (B1 was skipped by choice on 2026-12-10 to run R2 in the open window.)
 3. **R3** — Guide Part D: 7-night overnight trial; Pi write allowlists + email/Discord Approve+PIN.
 4. **R4** — When hardware exists: backup USB, kiosk, RTC (guide Part E).

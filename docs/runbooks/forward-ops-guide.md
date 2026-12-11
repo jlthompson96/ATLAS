@@ -149,8 +149,7 @@ On your own machine (not the chat):
 - [ ] Hevy Pro personal API key ready (clipboard / password manager).
 - [ ] Withings developer app: `client_id` + `client_secret`.
 - [ ] Oura developer app: `client_id` + `client_secret`.
-- [ ] Oura app: register the redirect URI `http://127.0.0.1:8766/health/callback`.
-- [ ] Withings app: Withings refuses `localhost` and IP callbacks. Register an `https://` address on a host you control and store it as `redirect_uri` in `withings-oauth-client` ([rotate-credentials.md](rotate-credentials.md#the-callback-address-redirect-uri)).
+- [ ] In **both** OAuth apps, register one `https://` callback address on a host you control (Withings refuses `localhost` and IP callbacks). Store it as `redirect_uri` in `withings-oauth-client` and `oura-oauth-client` ([rotate-credentials.md](rotate-credentials.md#the-callback-address-redirect-uri)).
 
 - [ ] Know home lat/lon to ~1 decimal place (privacy rounding; fake example only in docs).
 
@@ -268,14 +267,14 @@ On a **can_approve** device:
 1. [ ] Settings → **Reconnect Withings…** (or Oura).
 2. [ ] Open the consent page from the dialog (pattern-checked URL only).
 3. [ ] Approve scopes (read daily / metrics only).
-4. [ ] Browser lands on the callback address: `http://127.0.0.1:8766/...` for Oura, your registered `https://` address for Withings. It may not load; that's expected.
+4. [ ] Browser lands on your registered `https://` callback address. It may not load; that's expected.
 5. [ ] Copy that address → paste into the dialog → PIN → Finish.
 6. [ ] Repeat for the other vendor.
 7. [ ] Ask ATLAS for weight / readiness / sleep scores after the next health refresh.
 
 If start says OAuth client not configured: client creds missing or unit not seeing `$CREDENTIALS_DIRECTORY`.
 
-`redirect_uri_mismatch` from Withings: the callback in `withings-oauth-client` is missing or differs from the one in the Withings dashboard ([rotate-credentials.md](rotate-credentials.md#the-callback-address-redirect-uri)).
+`redirect_uri_mismatch` (or Oura's equivalent): the `redirect_uri` in that vendor's client JSON is missing or differs from the one in its dashboard ([rotate-credentials.md](rotate-credentials.md#the-callback-address-redirect-uri)).
 
 ### C5. Logs hygiene
 

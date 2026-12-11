@@ -104,20 +104,26 @@ sudo systemctl restart atlas-health
 
 After you approve on the vendor's consent page, the browser goes to the app's callback address with a one-time `code` in it. You copy that address into the HUD. The page itself doesn't have to load.
 
-- **Oura:** register `http://127.0.0.1:8766/health/callback`. ATLAS uses it when the client JSON has no `redirect_uri`.
-- **Withings:** Withings refuses `localhost` and IP addresses as callbacks, so that default always fails with `redirect_uri_mismatch`. Register an `https://` address on a host you control (your own domain or your own GitHub Pages site, for example `https://<you>.github.io/atlas-callback`). The page can be a 404. Withings may refuse to save a host that doesn't answer. Don't use someone else's host: the one-time code is sent to it. Then put the same address in the client JSON as `redirect_uri`:
+Use one `https://` address on a host you control for **both** Withings and Oura: your own domain or your own GitHub Pages site, for example `https://<you>.github.io/atlas-callback`. Register it in both apps and store it as `redirect_uri` in both client JSONs. ATLAS tells the two apart by `state`, so they can share it.
+
+- Withings refuses `localhost` and IP addresses as callbacks, so ATLAS's built-in default `http://127.0.0.1:8766/health/callback` always fails there with `redirect_uri_mismatch`.
+- The page can be a 404. It must keep `?code=…&state=…` in the address bar: no redirect that drops the query. Withings may refuse to save a host that doesn't answer.
+- Don't use someone else's host: the one-time code is sent to it.
+
+Store each client with the address (run once with `V=withings`, once with `V=oura`):
 
 ```sh
-sudo rm -f $C/atlas-health/withings-oauth-client.cred
-read -rsp 'Withings client_id: ' ID; echo
-read -rsp 'Withings client_secret: ' SEC; echo
-read -rp 'Withings callback URL (exactly as registered): ' CB
-printf '{"client_id":"%s","client_secret":"%s","redirect_uri":"%s"}' "$ID" "$SEC" "$CB" | sudo $S atlas-health withings-oauth-client
+V=withings   # then again with V=oura
+sudo rm -f $C/atlas-health/$V-oauth-client.cred
+read -rsp "$V client_id: " ID; echo
+read -rsp "$V client_secret: " SEC; echo
+read -rp "$V callback URL (exactly as registered): " CB
+printf '{"client_id":"%s","client_secret":"%s","redirect_uri":"%s"}' "$ID" "$SEC" "$CB" | sudo $S atlas-health $V-oauth-client
 unset ID SEC CB
 sudo systemctl restart atlas-health
 ```
 
-The address must match what the vendor's dashboard shows character for character (scheme, host, path, trailing slash). If it isn't an absolute `http(s)` URL, atlas-health logs `withings-oauth-client: redirect_uri ignored` and falls back to the default. Any vendor's client JSON may carry `redirect_uri`; Oura's doesn't need one.
+The address must match what the vendor's dashboard shows character for character (scheme, host, path, trailing slash). If it isn't an absolute `http(s)` URL, atlas-health logs `<vendor>-oauth-client: redirect_uri ignored` and falls back to the `127.0.0.1` default. A client JSON with no `redirect_uri` also uses that default.
 
 ## Refresh tokens: use Reconnect in the HUD, not the shell
 
