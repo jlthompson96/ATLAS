@@ -47,7 +47,7 @@ The rest of this file below "Branch & Working Tree" describes 2026-12-07.
 ### Windows 11 Desktop (`10.77.0.2` on WireGuard `wg0` ↔ Pi `10.77.0.1`)
 
 - **LM Studio:** `google/gemma-4-e4b` on `:1234`. If the HUD says link down, check the model is loaded.
-- **Firewall: cleanup still open.** Remove `ATLAS-TEMP` if present; restore the ATLAS block rule; `hostd/scripts/desktop-firewall.ps1` check mode.
+- **Firewall: cleaned up 2026-12-11.** `ATLAS-TEMP` rules removed, `ATLAS` group matches `desktop-firewall.ps1`. From the Pi, hostd health and LM Studio (`401`) answer over the tunnel and HOST reports; `ping` no longer answers, by design.
 - **`atlas-hostd` / helper:** scheduled tasks on `:8770` / `:8771`.
 
 ## Research & voice notes
@@ -61,7 +61,7 @@ The rest of this file below "Branch & Working Tree" describes 2026-12-07.
 **Forward track:** [docs/ROADMAP.md](docs/ROADMAP.md). **Step-by-step owner guide:** [docs/runbooks/forward-ops-guide.md](docs/runbooks/forward-ops-guide.md) (R1 → R2 → R3 with checkboxes). Do not reopen PLAN §0.5. Never paste API keys into chat.
 
 1. **R2 finish** — Guide C4: HUD Reconnect Withings and Oura, once the callback endpoint exists (open item above). Needs a short overlay-off window (A1, then A2 again).
-2. **R1 leftovers** — Guide B2–B4: HUD voice/research smoke, desktop firewall, wake spot-check (HOST no longer UNKNOWN, 2026-12-11). (B1 was skipped by choice on 2026-12-10 to run R2 in the open window.)
+2. **R1 leftovers** — Guide B2 and B4: HUD voice/research smoke, wake spot-check. (B3 firewall + HOST done 2026-12-11.) (B1 was skipped by choice on 2026-12-10 to run R2 in the open window.)
 3. **R3** — Guide Part D: 7-night overnight trial; Pi write allowlists + email/Discord Approve+PIN.
 4. **R4** — When hardware exists: backup USB, kiosk, RTC (guide Part E).
 
