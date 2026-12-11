@@ -4,7 +4,7 @@
 - **Author:** Claude Code (local session), at the owner's request ("option A").
 - **Contracts:** events.v1 MINOR **1.17.0** (from 1.16.0). services.md: no change (the `core.sock` `text.input` / `voice.input` bodies aren't listed there; they are documented in `backend/atlas/core/control.py`).
 - **Bumps:** events.v1 MINOR: one optional field on an existing client payload, and one new payload definition for `ptt.start`, which today takes `Empty`. All additive: a HUD that doesn't send the field gets today's behaviour. No new message, code, service, socket, credential or egress host.
-- **Status:** Proposed. Awaiting the owner's review.
+- **Status:** Approved by Joey on 2026-12-11 as proposed (field name `units`; Withings weight in pounds left for a later change). Applied in this change.
 
 ## Why
 

@@ -34,7 +34,7 @@ and `atlas-research` all `active` on the Pi that day; LM Studio `google/gemma-4-
 Windows Desktop over WireGuard). **Release 10** (`8680dbf`) includes research trail, Egress/audit
 panel status, and Pi voice (models + badge fix). Close the current maintenance window by turning
 the read-only root overlay back on. `atlas-fallback`, `atlas-kiosk`, and USB `atlas-backup` remain
-off. Since that note, main also contains `atlas-mcp` and `atlas-health`, and durable memory with the Settings → Memory tab and episode notes (2026-12-10; services.md 1.15.0, events.v1 1.16.0, audit-record.v1 1.4.0). `deploy/provisioning/services.conf` marks `atlas-mcp` and `atlas-health` `yes`, so the next provision enables them; they are not in the 2026-12-07 active list. Memory reaches the Pi with the next deploy of main (no new unit). See [HANDOFF.md](HANDOFF.md) and [docs/ROADMAP.md](docs/ROADMAP.md).**
+off. Since that note, main also contains `atlas-mcp` and `atlas-health`, and durable memory with the Settings → Memory tab and episode notes (2026-12-10; services.md 1.15.0, events.v1 1.17.0, audit-record.v1 1.4.0). `deploy/provisioning/services.conf` marks `atlas-mcp` and `atlas-health` `yes`, so the next provision enables them; they are not in the 2026-12-07 active list. Memory reaches the Pi with the next deploy of main (no new unit). See [HANDOFF.md](HANDOFF.md) and [docs/ROADMAP.md](docs/ROADMAP.md).**
 
 - **Built:**
   - The contracts and the HUD.

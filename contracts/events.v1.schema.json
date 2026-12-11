@@ -3,7 +3,7 @@
   "$id": "urn:atlas:contracts:events:v1",
   "title": "ATLAS backend <-> HUD event stream, v1",
   "description": "Every WebSocket text frame on /ws/events is one JSON envelope. Validate server->client frames against #/$defs/ServerMessage and client->server frames against #/$defs/ClientMessage. Source: PLAN.md §4.5. Versioning rules: contracts/README.md.",
-  "x-atlas-schema-revision": "1.16.0",
+  "x-atlas-schema-revision": "1.17.0",
   "oneOf": [
     { "$ref": "#/$defs/ServerMessage" },
     { "$ref": "#/$defs/ClientMessage" }
@@ -94,7 +94,7 @@
           }
         },
         { "if": { "properties": { "type": { "const": "text.input" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/TextInput" } } } },
-        { "if": { "properties": { "type": { "const": "ptt.start" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/Empty" } } } },
+        { "if": { "properties": { "type": { "const": "ptt.start" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PttStart" } } } },
         { "if": { "properties": { "type": { "const": "ptt.stop" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PttStop" } } } },
         { "if": { "properties": { "type": { "const": "ptt.audio" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PttAudio" } } } },
         { "if": { "properties": { "type": { "const": "action.decide" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/ActionDecide" } } } },
@@ -909,6 +909,15 @@
       "then": { "required": ["code"] }
     },
 
+    "ReplyUnits": {
+      "enum": ["metric", "imperial"],
+      "description": "Units the asking device reads, from the HUD's temperature setting: metric = °C and km/h, imperial = °F and mph. Absent means metric. Tools give measurements in this unit so the model never converts (contracts/README.md, reply units; since 1.17.0)."
+    },
+    "PttStart": {
+      "type": "object", "additionalProperties": false,
+      "description": "Start a tap-to-talk recording. Empty, or with the units the reply should use (since 1.17.0).",
+      "properties": { "units": { "$ref": "#/$defs/ReplyUnits" } }
+    },
     "Empty": { "type": "object", "additionalProperties": false, "properties": {} },
     "PttStop": {
       "type": "object", "additionalProperties": false,
@@ -924,7 +933,8 @@
     },
     "TextInput": {
       "type": "object", "additionalProperties": false, "required": ["text"],
-      "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 2000, "x-atlas-sensitive": true, "description": "What the user typed. Content: never logged (redact_for_log; contracts/README.md, free-text client strings)." } }
+      "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 2000, "x-atlas-sensitive": true, "description": "What the user typed. Content: never logged (redact_for_log; contracts/README.md, free-text client strings)." },
+        "units": { "$ref": "#/$defs/ReplyUnits" } }
     },
     "ActionDecide": {
       "type": "object", "additionalProperties": false, "required": ["action_id", "decision", "payload_sha256", "step_up_token"],

@@ -2,7 +2,7 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.16.0" as const;
+export const SCHEMA_REVISION = "1.17.0" as const;
 
 export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail","memory.exported","memory.listed"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
@@ -560,6 +560,15 @@ export type RequestResult = {
   message?: ShortText;
 };
 
+/** Units the asking device reads, from the HUD's temperature setting: metric = °C and km/h, imperial = °F and mph. Absent means metric. Tools give measurements in this unit so the model never converts (contracts/README.md, reply units; since 1.17.0). */
+export const ReplyUnitsValues = ["metric","imperial"] as const;
+export type ReplyUnits = (typeof ReplyUnitsValues)[number];
+
+/** Start a tap-to-talk recording. Empty, or with the units the reply should use (since 1.17.0). */
+export type PttStart = {
+  units?: ReplyUnits;
+};
+
 export type Empty = Record<string, never>;
 
 export type PttStop = {
@@ -578,6 +587,7 @@ export type PttAudio = {
 export type TextInput = {
   /** What the user typed. Content: never logged (redact_for_log; contracts/README.md, free-text client strings). */
   text: string;
+  units?: ReplyUnits;
 };
 
 export type ActionDecide = {
@@ -946,7 +956,7 @@ export interface ServerPayloads {
 /** Payload type of each client -> server message. */
 export interface ClientPayloads {
   "text.input": TextInput;
-  "ptt.start": Empty;
+  "ptt.start": PttStart;
   "ptt.stop": PttStop;
   "ptt.audio": PttAudio;
   "action.decide": ActionDecide;
