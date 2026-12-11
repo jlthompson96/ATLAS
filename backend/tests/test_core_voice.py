@@ -183,3 +183,41 @@ def test_voice_spoken_outside_speaking_is_harmless() -> None:
         assert r.states() == []
 
     with_rig(body)
+
+
+# --- typed replies that atlas-ui will speak (speak-text): the orb animates the speech (2026-12-11) ----------------
+
+
+def test_a_spoken_typed_turn_holds_speaking_until_voice_spoken() -> None:
+    async def body(r: Rig) -> None:
+        assert (await r.call("text.input", device_id="dev-a", text="check my email", speak=True))["ok"]
+        await r.settle()
+        assert r.states() == ["thinking", "speaking"]
+        assert {f["source"] for f in r.finals()} == {"text"}
+        assert (await r.call("voice.spoken"))["ok"]
+        await r.settle()
+        assert r.states()[-1] == "idle"
+
+    with_rig(body)
+
+
+def test_a_spoken_typed_local_answer_also_speaks() -> None:
+    async def body(r: Rig) -> None:
+        # Answered in code (no model): before, a typed turn never left idle for these.
+        assert (await r.call("text.input", device_id="dev-a", text="what do you remember", speak=True))["ok"]
+        await r.settle()
+        assert r.states() == ["thinking", "speaking"]
+        await r.call("voice.spoken")
+        await r.settle()
+        assert r.states()[-1] == "idle"
+
+    with_rig(body)
+
+
+def test_speak_must_be_true_not_truthy() -> None:
+    async def body(r: Rig) -> None:
+        assert (await r.call("text.input", device_id="dev-a", text="check my email", speak="yes"))["ok"]
+        await r.settle()
+        assert "speaking" not in r.states()
+
+    with_rig(body)

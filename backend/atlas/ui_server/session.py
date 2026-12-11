@@ -819,15 +819,18 @@ class Session:
 
     async def _on_text_input(self, seq: int, p: Json) -> None:
         desk = self._backend.voice
-        if desk is not None:
-            desk.arm_text_speaker(self.device.device_id)
+        armed = desk.arm_text_speaker(self.device.device_id) if desk is not None else False
+        privacy = self.privacy.get("on") is True
+        # speak: the reply will be spoken, so core runs thinking -> speaking -> rest like a voice turn. Not in privacy
+        # mode: the session withholds tts.audio there, and the orb shouldn't claim to speak.
         await self._forward(
             seq,
             "text.input",
             device_id=self.device.device_id,
             text=p["text"],
-            privacy=self.privacy.get("on") is True,
+            privacy=privacy,
             **_units(p),
+            **({"speak": True} if armed and not privacy else {}),
         )
 
     # --- voice (tap-to-talk, ADR 0003; rules in atlas.ui_server.voice) -----------------------------
