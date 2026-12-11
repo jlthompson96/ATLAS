@@ -14,7 +14,9 @@ SECURITY-CRITICAL (portfolio encryption, PLAN.md §2.16 D21): reviewer agent bef
 * Alert rules (``alerts``) are checked on every publish; what fired today goes in the panel's ``alerts``.
 * **Value history** (events.v1 1.6.0): after each trading day's close, the first good round whose quotes are from
   that session adds one point (date, value, cost basis) to the encrypted document: one small vault write a trading
-  day, only while unlocked (locked days are gaps). The startup round on a weekend records the Friday it missed.
+  day, only while unlocked. The startup round on a weekend records the Friday it missed, and an unlock records the
+  last close if the quotes already held are from it (a restart locks the portfolio, so the close may have passed
+  while it was locked). A close is a gap only if it is still locked once the next session's quotes arrive.
 * **CSV import from the HUD** (events.v1 1.4.0, services.md 1.7.1): ``portfolio.import.preview`` parses the CSV text
   in memory (never written, never logged) and keeps one pending import for 10 minutes; ``portfolio.import.save``
   writes it to the vault (alert rules kept), adds new holdings to the request set (D22, as the terminal import does)
@@ -149,6 +151,7 @@ class PortfolioService:
         self._lock = asyncio.Lock()
         self.portfolio: Portfolio | None = None
         self._quotes: dict[str, RawQuote] = {}
+        self._quotes_at: int | None = None  # when those quotes were fetched (a close needs a round after it)
         self._alerts = AlertEngine()
         self._request_dir = request_dir  # market.json lives here; None: the request set isn't updated (tests)
         self._pending: _Pending | None = None
@@ -191,6 +194,10 @@ class PortfolioService:
         try:
             if self._on_holdings is not None:
                 self._on_holdings(tuple(sorted({*portfolio.priced_symbols, *portfolio.alerts.symbols})))
+            # A close that passed while locked (a restart locks): the quotes held now may be from it, so record it.
+            await self._record_close(self._clock())
+            if not self.unlocked:  # the file changed outside atlas-market during that write: locked again
+                return "NOT_AVAILABLE"
             await self.publish()
         except Exception as exc:  # unlocked is unlocked; the panel catches up on the next market round
             log.error("portfolio publish after unlock failed: %s", type(exc).__name__)
@@ -387,7 +394,7 @@ class PortfolioService:
 
     async def on_quotes(self, quotes: Mapping[str, RawQuote], now_ms: int) -> None:
         """Every good market round (``MarketPoller(on_quotes=...)``)."""
-        self._quotes = dict(quotes)
+        self._quotes, self._quotes_at = dict(quotes), now_ms
         if self.unlocked:
             await self._record_close(now_ms)
             await self.publish(now_ms)
@@ -395,14 +402,14 @@ class PortfolioService:
     async def _record_close(self, now_ms: int) -> None:
         """One history point for the most recent session that has closed, if these quotes are from it."""
         async with self._lock:
-            portfolio, quotes = self.portfolio, self._quotes
+            portfolio, quotes, fetched = self.portfolio, self._quotes, self._quotes_at
             if portfolio is None or not quotes:
                 return
             try:
                 close = last_close_before(datetime.fromtimestamp(now_ms / 1000, UTC))
                 latest = max(q.as_of_ms for q in quotes.values())
-                if close is None:
-                    return
+                if close is None or fetched is None or fetched < close.timestamp() * 1000:
+                    return  # no round since the close: the quotes held are intraday (review of the unlock record)
                 day = close.astimezone(EASTERN).date().isoformat()
                 quoted = datetime.fromtimestamp(latest / 1000, UTC).astimezone(EASTERN).date().isoformat()
                 if quoted != day or (portfolio.history and portfolio.history[-1].date >= day):
