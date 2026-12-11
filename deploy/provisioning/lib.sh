@@ -451,7 +451,7 @@ pi_ui_name() {
   local name
   name="$(site_define PI_UI_NAME "$1")"
   name="${name//\"/}"
-  name="${name,,}"
+  name="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" # not ${name,,}: macOS /bin/bash 3.2 runs the dry-run tests
   case "$name" in
     '' | *.example.com | *.example.org) return 0 ;;
   esac

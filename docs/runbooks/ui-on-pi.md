@@ -81,7 +81,7 @@ After a theft ([theft.md](theft.md)): the attacker has the card's credentials, b
 
 ### Optional: a DNS name for the HUD
 
-To open the HUD as `https://atlas.home.example.com` (for example, from a LAN resolver such as AdGuard Home, or over a home VPN that uses it) instead of only by address (proposal `contracts/proposals/2026-12-09-hud-dns-name.md`):
+To open the HUD as `https://atlas.home.example.com` (for example, from a LAN resolver such as AdGuard Home, or over a home VPN that uses it) instead of only by address (services.md 1.15.1, proposal `contracts/proposals/2026-12-09-hud-dns-name.md`):
 
 1. On the resolver, answer the name with `PI_LAN_IP`. In AdGuard Home, add an exact DNS rewrite, which takes precedence over any `*.home…` wildcard. The Pi doesn't need to resolve the name itself.
 2. Turn the overlay off. In `/etc/atlas/nftables-site.nft`, add `define PI_UI_NAME = "atlas.home.example.com"` (quoted). Then run `sudo gen-ui-keys.sh --renew-tls` and `sudo provision-pi.sh`, which writes `ATLAS_UI_NAME_ARGS` into the `atlas-ui` drop-in. Restart `atlas-ui`.

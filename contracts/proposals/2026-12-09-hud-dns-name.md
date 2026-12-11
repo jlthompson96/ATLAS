@@ -1,9 +1,9 @@
 # Proposal: an optional DNS name for the HUD
 
 **Date:** 2026-12-09
-**Target:** `contracts/services.md` §2 (the `atlas-ui` listener row) and §4 (the local CA paragraph). **Bump:** PATCH (wording; no listener, user, socket, port or credential changes).
+**Target:** `contracts/services.md` §2 (the `atlas-ui` listener row) and §4 (the local CA paragraph). **Bump:** PATCH, 1.15.0 → 1.15.1 (wording; no listener, user, socket, port or credential changes).
 **Affected:** `atlas-ui` (Origin list only), `gen-ui-keys.sh`, `provision-pi.sh`, `pi-verify.sh`, `docs/runbooks/ui-on-pi.md`.
-**Status:** Proposed. The owner asked for it on 2026-12-09 (the HUD as `atlas.home.<owner's domain>`, reached on the LAN and over the owner's home WireGuard VPN).
+**Status:** Approved by Joey on 2026-12-11 as proposed; applied as services.md 1.15.1. The owner asked for it on 2026-12-09 (the HUD as `atlas.home.<owner's domain>`, reached on the LAN and over the owner's home WireGuard VPN).
 
 ## What
 
