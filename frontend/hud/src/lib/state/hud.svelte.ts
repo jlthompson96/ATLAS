@@ -20,6 +20,7 @@ import type {
   PortfolioData,
   PortfolioPreview,
   PrivacyMode,
+  ReplyUnits,
   StateChanged,
   SyncSnapshot,
   TaskProgress,
@@ -120,6 +121,11 @@ export const MAX_MEMORY_EDIT = 500;
 const MAX_TRANSCRIPT = 50;
 
 export class HudStore {
+  /**
+   * The units replies should use (events.v1 1.17.0), sent with every text.input and ptt.start. App wires it to
+   * Settings → Temperature; until then, metric (the contract's default).
+   */
+  replyUnits: () => ReplyUnits = () => 'metric';
   connection = $state<ConnectionStatus>('closed');
   /** True once a sync.snapshot has been applied on this connection. */
   synced = $state(false);
@@ -560,7 +566,7 @@ export class HudStore {
   async sendText(text: string): Promise<Outcome> {
     // User gesture: unlock TTS so "Speak typed replies" can play when Talk was never pressed.
     this.voiceIO?.unlock();
-    return this.ask('text.input', { text: text.slice(0, 2000) }, { silent: false });
+    return this.ask('text.input', { text: text.slice(0, 2000), units: this.replyUnits() }, { silent: false });
   }
 
   // --- tap-to-talk (ADR 0003) -------------------------------------------------------------------------
@@ -591,7 +597,7 @@ export class HudStore {
     this.talkStarting = new Promise<void>((resolve) => (done = resolve));
     try {
       const mic = this.voiceIO?.startMic((c) => this.onMicChunk(talk, c));
-      const r = await this.ask('ptt.start', {});
+      const r = await this.ask('ptt.start', { units: this.replyUnits() });
       const micError = mic ? await mic : null;
       if (!r.ok || this.talk !== talk) {
         if (this.talk === talk) this.endTalkLocally();

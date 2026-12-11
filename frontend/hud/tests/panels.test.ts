@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { decimalSign, formatDecimal, formatPct, safeText } from '../src/lib/format/text';
 import Shell from '../src/lib/Shell.svelte';
-import { localeTemperatureUnit, resolveProfile, Settings } from '../src/lib/state/settings.svelte';
+import { localeTemperatureUnit, replyUnitsFor, resolveProfile, Settings } from '../src/lib/state/settings.svelte';
 import { formatTemp, formatWind } from '../src/lib/panels/weather';
 import { sanitizeSlots } from '../src/lib/panels/registry';
 import { ATTRIBUTION, fullSnapshot, TASKS } from './fixtures';
@@ -264,6 +264,11 @@ describe('temperature unit: the contract is Celsius, the viewer picks what to re
     expect(formatWind(14, 'f')).toBe('9 mph'); // 8.7
     expect(formatWind(14, 'c')).toBe('14 km/h');
     expect(formatWind('14', 'f')).toBe('—');
+  });
+
+  it('maps the temperature unit to reply units (events.v1 1.17.0)', () => {
+    expect(replyUnitsFor('f')).toBe('imperial');
+    expect(replyUnitsFor('c')).toBe('metric');
   });
 
   it('reads the region from the browser language', () => {

@@ -202,6 +202,7 @@ class Orchestrator:
         context: Context = Context.INTERACTIVE,
         correlation_id: str | None = None,
         history: Sequence[tuple[str, tuple[PromptPart, ...]]] = (),
+        units: str = "metric",
     ) -> Outcome:
         if context not in (Context.INTERACTIVE, Context.UNATTENDED):
             raise ValueError("the planner runs only in the interactive or unattended context")
@@ -214,6 +215,7 @@ class Orchestrator:
             deadline=self._monotonic() + budget.wall_s,
             audit=self._audit,
             request_text=text,
+            units=units,
         )
         # Drop expired variables and items the index no longer holds, with their fingerprints (F2, F8).
         store.prune(self._deps.index.resource_ids())

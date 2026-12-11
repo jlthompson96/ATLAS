@@ -24,7 +24,7 @@ from atlas.ui_server.devices import Device
 from atlas.ui_server.model import Model
 from atlas.ui_server.pin import PinVerifier
 from atlas.ui_server.protocol import Contract, ContractViolation, Sequencer, StreamChecker, now_ms, redact_for_log
-from atlas.ui_server.voice import VoiceDesk
+from atlas.ui_server.voice import REPLY_UNITS, VoiceDesk
 
 log = logging.getLogger("atlas.ui")
 Json = dict[str, Any]
@@ -116,6 +116,12 @@ _HEALTH_CONSENT_URL: Final = re.compile(
 )
 _FLOW_ID: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
 _HEALTH_VENDOR: Final = frozenset({"withings", "oura"})
+
+
+def _units(p: Json) -> Json:
+    """``units`` for the core.sock body, if the HUD sent a valid one (events.v1 1.17.0). Absent means metric."""
+    units = p.get("units")
+    return {"units": units} if units in REPLY_UNITS else {}
 
 
 def _consent_ok(consent: Json) -> bool:
@@ -821,6 +827,7 @@ class Session:
             device_id=self.device.device_id,
             text=p["text"],
             privacy=self.privacy.get("on") is True,
+            **_units(p),
         )
 
     # --- voice (tap-to-talk, ADR 0003; rules in atlas.ui_server.voice) -----------------------------
@@ -833,7 +840,7 @@ class Session:
         if not self._backend.device_can_talk(self.device.device_id):
             await self._result(seq, False, "FORBIDDEN_DEVICE", "Voice is turned off for this device")
             return
-        out = await desk.start(self.device.device_id)
+        out = await desk.start(self.device.device_id, p.get("units"))
         await self._result(seq, out.ok, out.code, out.message)
 
     async def _on_ptt_audio(self, seq: int, p: Json) -> None:

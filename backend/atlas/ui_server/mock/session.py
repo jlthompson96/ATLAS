@@ -832,7 +832,10 @@ class Session:
         await self._result(seq, True)
         uid = f"u{seq}"
         await self.emit("transcript.final", {"utterance_id": uid, "role": "user", "text": p["text"], "source": "text"})
-        reply = f"Mock reply. You typed {len(p['text'])} characters; the real answer comes from atlas-core."
+        units = "imperial" if p.get("units") == "imperial" else "metric"  # events.v1 1.17.0; absent = metric
+        reply = (
+            f"Mock reply. You typed {len(p['text'])} characters, units {units}; the real answer comes from atlas-core."
+        )
         steps = [
             sc.Step(0, "state.changed", {"state": "thinking"}),
             *sc.gen_assistant_reply(400, f"a{seq}", reply, source="text"),

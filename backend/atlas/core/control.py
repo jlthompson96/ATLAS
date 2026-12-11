@@ -367,6 +367,11 @@ class EventHub:
 # --- text requests -----------------------------------------------------------------------------------
 
 
+def _units(req: Json) -> str:
+    """``units`` from a ``text.input`` / ``voice.input`` body (events.v1 1.17.0). Anything but ``imperial`` is metric."""
+    return "imperial" if req.get("units") == "imperial" else "metric"
+
+
 def _same_request(text: str) -> str:
     """A saved request and a new one are the same question if they differ only in case, spacing or end punctuation."""
     return " ".join(text.casefold().split()).rstrip("?!.,;: ")
@@ -1220,11 +1225,17 @@ class ControlServer:
         if self._busy or self._hub.model.state["state"] not in ("idle", "llm_unreachable"):
             raise _Refuse("BUSY")
         self._busy = True
-        self._spawn(self._run_text(text, privacy=req.get("privacy") is True))
+        self._spawn(self._run_text(text, privacy=req.get("privacy") is True, units=_units(req)))
         return {"ok": True}
 
     async def _run_text(
-        self, text: str, source: str = "text", rest: Json | None = None, *, privacy: bool = False
+        self,
+        text: str,
+        source: str = "text",
+        rest: Json | None = None,
+        *,
+        privacy: bool = False,
+        units: str = "metric",
     ) -> None:
         """One request. Typed: from a resting state. Spoken: from ``listening``, which ``rest`` was before."""
         self._utterance += 1
@@ -1276,9 +1287,9 @@ class ControlServer:
             if hooks is not None:
                 resting = {"state": "idle"}  # the model answered, so whatever was wrong before is over
             for i, saved in enumerate(_unanswered(ready.saved, text)):  # requests queued while the host was down
-                spoken += await self._say(f"a{self._utterance}q{i}", await self._ask(saved), source)
+                spoken += await self._say(f"a{self._utterance}q{i}", await self._ask(saved, units), source)
             routed = await self._route_writing(text)
-            spoken += await self._say(f"a{self._utterance}", routed or await self._ask(text), source)
+            spoken += await self._say(f"a{self._utterance}", routed or await self._ask(text, units), source)
         except Exception as exc:
             log.error("text request failed: %s", type(exc).__name__)
             spoken = 0
@@ -1318,8 +1329,8 @@ class ControlServer:
         self._remember(text, (TrustedText(line),))
         return line
 
-    async def _ask(self, text: str) -> Reply:
-        outcome = await self._orchestrator.handle(text, store=self._store, history=tuple(self._chat))
+    async def _ask(self, text: str, units: str = "metric") -> Reply:
+        outcome = await self._orchestrator.handle(text, store=self._store, history=tuple(self._chat), units=units)
         if outcome.reply:
             reply = reply_text(outcome.reply, self._store)
             parts = outcome.reply
@@ -1403,7 +1414,13 @@ class ControlServer:
         self._listening = None
         self._busy = True
         self._spawn(
-            self._run_text(text, "voice", self._voice_rest or {"state": "idle"}, privacy=req.get("privacy") is True)
+            self._run_text(
+                text,
+                "voice",
+                self._voice_rest or {"state": "idle"},
+                privacy=req.get("privacy") is True,
+                units=_units(req),
+            )
         )
         return {"ok": True}
 

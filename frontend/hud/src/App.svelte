@@ -5,7 +5,7 @@
   import { startActivityPings } from './lib/protocol/activity';
   import { HudClient, defaultSocketUrl, type Logger } from './lib/protocol/client';
   import { HudStore } from './lib/state/hud.svelte';
-  import { applySpeakTextReplies, applyTtsVoice, Settings } from './lib/state/settings.svelte';
+  import { applySpeakTextReplies, applyTtsVoice, replyUnitsFor, Settings } from './lib/state/settings.svelte';
   import { Ticker } from './lib/state/ticker.svelte';
   import { Mic } from './lib/voice/mic';
   import { Player } from './lib/voice/player';
@@ -14,6 +14,8 @@
   const settings = new Settings();
   const ticker = new Ticker();
   setContext(HUD_CONTEXT, { store, settings, ticker });
+  // Replies use the unit this screen shows (events.v1 1.17.0): read at send time, so a change applies at once.
+  store.replyUnits = () => replyUnitsFor(settings.temperatureUnit);
 
   // Push voice prefs whenever the socket is open (and again after a reconnect / Pi deploy,
   // because atlas-ui keeps speak-typed and TTS voice only in memory).

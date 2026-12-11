@@ -17,6 +17,7 @@ import asyncio
 import contextlib
 import hashlib
 import logging
+import math
 import secrets
 import time
 from abc import ABC, abstractmethod
@@ -89,6 +90,7 @@ class RequestCtx:
     audit: AuditSink
     influence: Provenance = EMPTY_PROVENANCE
     request_text: str = ""  # the owner's own words for this request (get_portfolio: amounts only when asked, D23)
+    units: str = "metric"  # what the asking device reads (events.v1 1.17.0): "metric" or "imperial"
     calls: Counter[str] = field(default_factory=Counter)
     proposals: int = 0
     tokens: int = 0
@@ -934,24 +936,36 @@ class McpWeather(Tool):
         label = str(result.get("location_label") or "home")[:40]
         condition = str(result.get("condition") or "Unknown").replace(" ", "-")[:40]
 
-        def _n(key: str) -> str:
+        imperial = rc.units == "imperial"  # converted here, so the model never does the arithmetic (1.17.0)
+
+        def _n(key: str, convert: Callable[[float], float]) -> str:
             value = result.get(key)
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
-                return f"{float(value):.1f}"
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+                return f"{convert(float(value)) if imperial else float(value):.1f}"
             return "?"
 
         return text_output(
             gen(
-                "weather at {label}: {temp} C (feels {feels}), {condition}, high {high} / low {low}, wind {wind} kph",
+                "weather at {label}: {temp} {t} (feels {feels}), {condition}, high {high} / low {low}, wind {wind} {w}",
                 label=label,
-                temp=_n("temp_c"),
-                feels=_n("feels_like_c"),
+                temp=_n("temp_c", c_to_f),
+                t="F" if imperial else "C",
+                feels=_n("feels_like_c", c_to_f),
                 condition=condition,
-                high=_n("high_c"),
-                low=_n("low_c"),
-                wind=_n("wind_kph"),
+                high=_n("high_c", c_to_f),
+                low=_n("low_c", c_to_f),
+                wind=_n("wind_kph", kph_to_mph),
+                w="mph" if imperial else "kph",
             )
         )
+
+
+def c_to_f(c: float) -> float:
+    return c * 9 / 5 + 32
+
+
+def kph_to_mph(kph: float) -> float:
+    return kph * 0.621371  # the factor the HUD's Weather panel uses (frontend/hud/src/lib/panels/weather.ts)
 
 
 class McpSearch(Tool):
