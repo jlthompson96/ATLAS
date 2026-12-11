@@ -90,7 +90,7 @@ Expect: `/` = overlay; `/var/lib/atlas` = ext4; no failed units; listed services
 Optional:
 
 ```sh
-sudo /var/lib/atlas/current/deploy/provisioning/pi-verify.sh
+sudo ~/atlas-deploy/provisioning/pi-verify.sh
 ```
 
 ### B2. HUD smoke (from your Mac/browser)
@@ -157,100 +157,92 @@ http://127.0.0.1:8766/health/callback
 
 - [ ] Know home lat/lon to ~1 decimal place (privacy rounding; fake example only in docs).
 
-### C1. Ship latest `main` to the Pi
+### C1. Stage `deploy/` on the Pi and provision (overlay off)
 
-From the Mac (clean tree, pushed `main`):
+Provision **before** shipping. `atlas-release` builds one Python environment per service listed in `/etc/atlas/services.conf`, and only `provision-pi.sh` updates that file. A release shipped first has no `venv/atlas-mcp` or `venv/atlas-health`, and `atlas-mcp` crash-loops on start (2026-12-10). If that happens, stop it and ship again after provisioning.
 
-```sh
-# Preferred one-shot (gates on clean pushed main + checks):
-deploy/provisioning/ship-to-pi.sh
-# Or: deploy/provisioning/deploy.sh
-```
-
-- [ ] Deploy succeeds; HUD still loads after activate.
-- [ ] Confirm release includes health/mcp units (post-`9debb1e`).
-
-### C2. Maintenance window: overlay off → provision → config → creds
+Releases don't contain the provisioning scripts or unit files: those run from `~/atlas-deploy` on the Pi, a copy of this repository's `deploy/` folder. Refresh it from `main` every window.
 
 1. [ ] **A1** — overlay off; reboot; `/` is ext4.
-2. [ ] Provision (creates users, installs units, updates nftables for **3137/3138**):
+2. [ ] From the Mac (clean tree on `main`), copy `deploy/` over and keep the old copy. First compare the Pi's `services.conf` with `main`'s, so a hand edit isn't lost: `ssh atlas-pi cat ~/atlas-deploy/provisioning/services.conf | diff - deploy/provisioning/services.conf`. Then:
 
 ```sh
-# Path may be release or your deploy copy; adjust if you use ~/atlas-deploy:
-sudo /var/lib/atlas/current/deploy/provisioning/provision-pi.sh
+ssh atlas-pi 'mv ~/atlas-deploy ~/atlas-deploy.prev-$(date +%F)'
+# COPYFILE_DISABLE=1: macOS tar would otherwise add ._* files, some named like units (._atlas-mcp.service)
+git ls-files deploy | COPYFILE_DISABLE=1 tar -cf - -T - | ssh atlas-pi 'mkdir -p ~/stage && tar -xf - -C ~/stage && mv ~/stage/deploy ~/atlas-deploy && rmdir ~/stage'
+ssh atlas-pi 'find ~/atlas-deploy -name "._*" -delete; ls ~/atlas-deploy/systemd | grep -E "mcp|health"'
 ```
 
-Expect notes that services enable only when every `LoadCredentialEncrypted` file for that unit exists.
-
-3. [ ] Weather config (real coords; example shape only):
+3. [ ] On the Pi, in tmux (`tmux attach -t clude`; `tmux new -s clude` only if it doesn't exist, otherwise it says "duplicate session"), then `sudo -v`. Provisioning needs the admin user and LAN settings every time. The placeholders below are documentation values; the ones you used last time are in your shell history on the Pi: `grep 'provision-pi.sh' ~/.bash_history | grep ATLAS_ADMIN_USER | tail -1`.
 
 ```sh
-sudo install -d -m 755 /etc/atlas
-# Edit with your rounded lat/lon/timezone — do not commit this file:
-sudo nano /etc/atlas/weather.json
+cd ~/atlas-deploy/provisioning
+sudo ATLAS_ADMIN_USER=<your login> ATLAS_LAN_CIDR=192.0.2.0/24 ATLAS_LAN_BROADCAST=192.0.2.255 \
+     ATLAS_LAN_PREFIX6=fd00::/8 ./provision-pi.sh --dry-run
+# read the plan, then the same line without --dry-run
 ```
 
-Shape:
+   Without `ATLAS_ADMIN_USER` it stops with `admin user 'admin' does not exist`. Expect a note that `atlas-health.service` isn't enabled yet (its credentials are missing); `atlas-mcp` has none and is enabled. A firewall reload can freeze open SSH sessions: reconnect.
 
-```json
-{"latitude": 40.7, "longitude": -74.0, "timezone": "America/New_York"}
-```
+4. [ ] Weather config. `atlas-panels` already uses `/etc/atlas/weather.json`; if it exists (`ls -l /etc/atlas/weather.json`), skip this. Otherwise (example shape only; real coordinates rounded to one decimal, never committed):
 
 ```sh
+sudo nano /etc/atlas/weather.json      # {"latitude": 40.7, "longitude": -74.0, "timezone": "America/New_York"}
 sudo chmod 644 /etc/atlas/weather.json
 ```
 
-4. [ ] Store credentials (**stdin only**; replace placeholders with real values locally):
+### C2. Ship, credentials, enable
+
+1. [ ] From the Mac, ship `main` (now the release builds the new services' environments):
 
 ```sh
-STORE=/var/lib/atlas/current/deploy/provisioning/store-credential.sh
-# If that path is missing, use your usual ~/atlas-deploy/provisioning/store-credential.sh
-
-# Hevy (plain string)
-printf '%s' 'PASTE_HEVY_KEY_HERE' | sudo "$STORE" atlas-health hevy-api-key
-
-# Withings / Oura OAuth clients (JSON, one line)
-printf '%s' '{"client_id":"…","client_secret":"…"}' | sudo "$STORE" atlas-health withings-oauth-client
-printf '%s' '{"client_id":"…","client_secret":"…"}' | sudo "$STORE" atlas-health oura-oauth-client
+deploy/provisioning/ship-to-pi.sh            # gates on clean pushed main, runs every check, then deploys
 ```
 
-`store-credential.sh` refuses overwrite and an empty secret; to change a key later, follow [rotate-credentials.md](rotate-credentials.md) (after a theft, start with [theft.md](theft.md)).
+   Before credentials exist, its health check reports `atlas-health: inactive` and ends "active but unhealthy". That one line is expected here; anything else isn't.
 
-**Important:** `atlas-health.service` loads **all five** credentials (`withings-oauth-client`, `withings-refresh-token`, `oura-oauth-client`, `oura-refresh-token`, `hevy-api-key`). Until Withings/Oura refresh tokens exist, either:
-
-- seed temporary refresh-token creds after first HUD reconnect, or  
-- after first successful HUD reauth, tokens also land under the health StateDirectory — but the **unit still needs the systemd-cred files** present to start.
-
-Practical path for first boot:
+2. [ ] Start `atlas-mcp` and check it stays up:
 
 ```sh
-# Placeholder refresh tokens so LoadCredential can start the unit.
-# Replace immediately via HUD Reconnect (or re-store real refresh tokens).
-printf '%s' 'pending-hud-reauth' | sudo "$STORE" atlas-health withings-refresh-token
-printf '%s' 'pending-hud-reauth' | sudo "$STORE" atlas-health oura-refresh-token
+sudo systemctl start atlas-mcp.socket atlas-mcp.service
+systemctl show atlas-mcp -p ActiveState,SubState,NRestarts    # active, running, 0
 ```
 
-Then finish real grants in **C4** (HUD paste). After a good finish, re-store the real refresh tokens from the vendor if you rely on the systemd-cred seed (StateDirectory copy is preferred after reauth).
-
-5. [ ] Enable units (services.conf already has `yes` on main):
+3. [ ] Store the five `atlas-health` credentials. Type every value at a hidden prompt; never on the command line (it would land in `~/.bash_history`). `store-credential.sh` refuses an empty value and refuses to overwrite; to redo one, see [rotate-credentials.md](rotate-credentials.md).
 
 ```sh
-sudo systemctl enable --now atlas-mcp.socket atlas-mcp.service
-sudo systemctl enable --now atlas-health.socket atlas-health.service
-systemctl is-active atlas-mcp atlas-health
-systemctl status atlas-mcp atlas-health --no-pager
+S=~/atlas-deploy/provisioning/store-credential.sh
+
+# Hevy personal API key: prompts "secret for atlas-health/hevy-api-key:"
+sudo $S atlas-health hevy-api-key
+
+# Withings and Oura OAuth clients: the shell builds the JSON from two hidden prompts
+read -rsp 'Withings client_id: ' ID; echo; read -rsp 'Withings client_secret: ' SEC; echo
+printf '{"client_id":"%s","client_secret":"%s"}' "$ID" "$SEC" | sudo $S atlas-health withings-oauth-client; unset ID SEC
+read -rsp 'Oura client_id: ' ID; echo; read -rsp 'Oura client_secret: ' SEC; echo
+printf '{"client_id":"%s","client_secret":"%s"}' "$ID" "$SEC" | sudo $S atlas-health oura-oauth-client; unset ID SEC
+
+# Refresh-token placeholders, so the unit can start; the real tokens come from HUD Reconnect (C4)
+printf '%s' pending-hud-reauth | sudo $S atlas-health withings-refresh-token
+printf '%s' pending-hud-reauth | sudo $S atlas-health oura-refresh-token
 ```
 
-If inactive/failed: `journalctl -u atlas-health -u atlas-mcp -n 100 --no-pager` — common cause: missing `.cred` file for a LoadCredential line.
+   Check each one without printing it: [rotate-credentials.md](rotate-credentials.md#check-a-credential-without-showing-it). A length of 0 means it went in empty.
 
-6. [ ] Restart atlas-ui so it picks up `ATLAS_UI_HEALTH_SOCKET` (unit already sets it on current main):
+4. [ ] Run provisioning again (same line as C1 step 3, without `--dry-run`): it now enables `atlas-health`. Then start it and restart `atlas-ui` so the HUD picks up the health socket:
 
 ```sh
+sudo systemctl start atlas-health.socket atlas-health.service
 sudo systemctl restart atlas-ui
-systemctl is-active atlas-ui
+systemctl show atlas-health -p ActiveState,SubState,NRestarts     # active, running, 0
+sudo journalctl -u atlas-health --since -5min --no-pager | tail
 ```
 
-7. [ ] **A2** — overlay back on; reboot; confirm overlay + services still active.
+   Until C4, the log shows `withings refresh/fetch failed` and `oura refresh/fetch failed`: the placeholders. Hevy has no such warning.
+
+5. [ ] `sudo ~/atlas-deploy/provisioning/pi-verify.sh` ends with `all checks passed`, and a final `deploy/provisioning/ship-to-pi.sh status` from the Mac shows every service `ok`.
+
+6. [ ] After C3 and C4: **A2** — overlay back on; reboot; confirm overlay + services still active.
 
 ### C3. Verify weather / search / Hevy
 

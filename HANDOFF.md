@@ -4,7 +4,9 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 
 ## Read this first
 
-**Release 10** is active (`8680dbf`). Research and **tap-to-talk voice** are live on the Pi. The read-only root **overlay is still OFF** (voice enable window); turn it back on and reboot before leaving the machine (Next Steps 1).
+**Update 2026-12-11.** The Pi runs **release 21** (`6e06768`; the Pi's own release numbers, labelled by `ship-to-pi.sh status`). All 14 enabled services are active, now including `atlas-mcp` (weather, search) and `atlas-health` (Hevy live; Withings and Oura wait for their HUD reconnect). Also live: durable memory and the Memory tab, replies in the HUD's temperature unit (events.v1 1.17.0), and the fix for a saved request answered twice. The read-only root **overlay is still OFF**: R2 ran in the same window. Finish C4, then A2 (overlay on, reboot). HOST: UNKNOWN is still undiagnosed ([desktop-powershell.md](docs/runbooks/desktop-powershell.md)).
+
+The rest of this file below "Branch & Working Tree" describes 2026-12-07.
 
 ## Branch & Working Tree
 
@@ -51,8 +53,8 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 
 **Forward track:** [docs/ROADMAP.md](docs/ROADMAP.md). **Step-by-step owner guide:** [docs/runbooks/forward-ops-guide.md](docs/runbooks/forward-ops-guide.md) (R1 → R2 → R3 with checkboxes). Do not reopen PLAN §0.5. Never paste API keys into chat.
 
-1. **R1** — Guide Part B: overlay on, HUD smoke, desktop firewall + HOST not UNKNOWN, wake spot-check.
-2. **R2** — Guide Part C: ship `main` (≥ `9debb1e`), overlay-off provision, weather.json, store health creds, enable mcp/health, HUD Withings/Oura reconnect.
+1. **R2 finish** — Guide C4: HUD Reconnect Withings and Oura. Then A2: overlay on, reboot, `pi-verify.sh`.
+2. **R1 leftovers** — Guide B2–B4: HUD voice/research smoke, desktop firewall + HOST not UNKNOWN, wake spot-check. (B1 was skipped by choice on 2026-12-10 to run R2 in the open window.)
 3. **R3** — Guide Part D: 7-night overnight trial; Pi write allowlists + email/Discord Approve+PIN.
 4. **R4** — When hardware exists: backup USB, kiosk, RTC (guide Part E).
 
