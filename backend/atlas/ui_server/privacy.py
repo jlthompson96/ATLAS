@@ -21,6 +21,8 @@ PRIVACY_REFRESH: Final = "Privacy mode is on, sir. I won't refresh prices until 
 PRIVACY_PAIRING: Final = "Privacy mode is on, sir. I won't show a pairing code until you leave it."
 PRIVACY_DEVICES: Final = "Privacy mode is on, sir. I won't list devices until you leave it."
 PRIVACY_TRAIL: Final = "Privacy mode is on, sir. I won't show the research trail until you leave it."
+PRIVACY_EXPORT: Final = "Privacy mode is on, sir. I won't export memories until you leave it."
+PRIVACY_MEMORY: Final = "Privacy mode is on, sir. I won't show or change memories until you leave it."
 
 #: Server frame types withheld entirely while privacy mode is on.
 WITHHELD_TYPES = frozenset(
@@ -28,6 +30,8 @@ WITHHELD_TYPES = frozenset(
         "transcript.partial", "transcript.final", "assistant.delta", "tts.audio", "portfolio.preview",
         "pairing.code", "pairing.redeemed", "devices.listed",  # events.v1 1.10.0: devices from the HUD
         "task.trail",  # events.v1 1.12.0: the research trail
+        "memory.exported",  # events.v1 1.14.0: the memory export
+        "memory.listed",  # events.v1 1.15.0: the Memory tab
     }
 )  # fmt: skip
 

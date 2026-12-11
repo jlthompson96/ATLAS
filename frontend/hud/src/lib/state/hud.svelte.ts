@@ -12,12 +12,15 @@ import type {
   HostStatus,
   LayoutProfile,
   LayoutSlots,
+  MemoryListed,
+  MemorySettingsSet,
   PairingCode,
   PanelUpdate,
   PortfolioAlertRule,
   PortfolioData,
   PortfolioPreview,
   PrivacyMode,
+  ReplyUnits,
   StateChanged,
   SyncSnapshot,
   TaskProgress,
@@ -105,10 +108,24 @@ export interface Outcome {
   message: string;
 }
 
+/** A markdown export that has arrived and not yet been downloaded. Not stored on the class. */
+export interface MemoryExportFile {
+  filename: string;
+  markdown: string;
+  count: number;
+}
+
 const MAX_ALERTS = 20;
+/** events.v1 1.15.0 MemoryEdit.text. */
+export const MAX_MEMORY_EDIT = 500;
 const MAX_TRANSCRIPT = 50;
 
 export class HudStore {
+  /**
+   * The units replies should use (events.v1 1.17.0), sent with every text.input and ptt.start. App wires it to
+   * Settings → Temperature; until then, metric (the contract's default).
+   */
+  replyUnits: () => ReplyUnits = () => 'metric';
   connection = $state<ConnectionStatus>('closed');
   /** True once a sync.snapshot has been applied on this connection. */
   synced = $state(false);
@@ -155,6 +172,13 @@ export class HudStore {
   devices = $state<DeviceEntry[] | null>(null);
   /** Research trails by task, from `task.trail` (events.v1 1.12.0). Dropped when privacy mode turns on. */
   trails = $state<Record<string, TaskTrail>>({});
+  /**
+   * The Memory tab (events.v1 1.15.0): rows and settings from the last `memory.list` (null: not asked yet, or
+   * privacy mode). Row text is sensitive: rendered as plain text, never logged or persisted.
+   */
+  memories = $state<MemoryListed | null>(null);
+  /** Resolves the in-flight memory export. The markdown is not kept on the store. */
+  private exportWait: ((file: MemoryExportFile | null) => void) | null = null;
   pttActive = $state(false);
   /** Frame counters for diagnostics (no content). */
   unknownEnumSeen = $state(0);
@@ -301,7 +325,10 @@ export class HudStore {
         if (msg.payload.on) {
           this.importPreview = null;
           this.devices = null;
+          this.memories = null;
           this.trails = {};
+          this.exportWait?.(null);
+          this.exportWait = null;
           void this.cancelPairing(); // someone else may be looking: the code goes, and stops working
         }
         this.announce(msg.payload.on ? 'Privacy mode on' : 'Privacy mode off');
@@ -348,6 +375,21 @@ export class HudStore {
         break;
       case 'task.trail':
         if (!this.privacy.on) this.trails = { ...this.trails, [msg.payload.task_id]: msg.payload };
+        break;
+      case 'memory.listed':
+        if (!this.privacy.on) this.memories = msg.payload;
+        break;
+      case 'memory.exported':
+        if (this.privacy.on) {
+          this.exportWait?.(null);
+        } else {
+          this.exportWait?.({
+            filename: msg.payload.filename,
+            markdown: msg.payload.markdown,
+            count: msg.payload.count
+          });
+        }
+        this.exportWait = null;
         break;
       case 'tts.audio':
         if (!this.privacy.on) this.voiceIO?.play(msg.payload);
@@ -450,6 +492,7 @@ export class HudStore {
       // A pairing code survives a resync (the server still tells this device when it's used), but not privacy mode.
       this.pairing = null;
       this.devices = null;
+      this.memories = null;
       this.trails = {};
     }
     this.actions = [...s.actions];
@@ -523,7 +566,7 @@ export class HudStore {
   async sendText(text: string): Promise<Outcome> {
     // User gesture: unlock TTS so "Speak typed replies" can play when Talk was never pressed.
     this.voiceIO?.unlock();
-    return this.ask('text.input', { text: text.slice(0, 2000) }, { silent: false });
+    return this.ask('text.input', { text: text.slice(0, 2000), units: this.replyUnits() }, { silent: false });
   }
 
   // --- tap-to-talk (ADR 0003) -------------------------------------------------------------------------
@@ -554,7 +597,7 @@ export class HudStore {
     this.talkStarting = new Promise<void>((resolve) => (done = resolve));
     try {
       const mic = this.voiceIO?.startMic((c) => this.onMicChunk(talk, c));
-      const r = await this.ask('ptt.start', {});
+      const r = await this.ask('ptt.start', { units: this.replyUnits() });
       const micError = mic ? await mic : null;
       if (!r.ok || this.talk !== talk) {
         if (this.talk === talk) this.endTalkLocally();
@@ -796,6 +839,92 @@ export class HudStore {
     this.stepUp = null;
     const r = await this.ask('device.revoke', { device_id: deviceId, step_up_token: token }, { silent: true });
     if (r.ok && this.devices) this.devices = this.devices.filter((d) => d.device_id !== deviceId);
+    return r;
+  }
+
+  /**
+   * Download memories as markdown (events.v1 1.14.0). Needs the PIN. Refused in privacy mode and
+   * on a device that is not remote. The file is returned to the caller and not kept here.
+   */
+  async exportMemories(): Promise<Outcome & { file?: MemoryExportFile }> {
+    if (this.privacy.on) return fail('PRIVACY_MODE', 'Privacy mode is on. Leave it before exporting memories.');
+    if (this.device?.role !== 'remote') return fail('FORBIDDEN_DEVICE', "This device can't export memories.");
+    if (!this.stepUp || !this.stepUpValid) return fail('STEP_UP_REQUIRED', REQUEST_RESULT_MESSAGES.STEP_UP_REQUIRED ?? 'Enter your PIN.');
+    const token = this.stepUp.token;
+    this.stepUp = null;
+    const pending = new Promise<MemoryExportFile | null>((resolve) => {
+      this.exportWait = resolve;
+    });
+    const r = await this.ask('memory.export', { format: 'markdown', step_up_token: token }, { silent: true });
+    if (!r.ok) {
+      this.exportWait = null;
+      return r;
+    }
+    const file = await Promise.race([
+      pending,
+      new Promise<MemoryExportFile | null>((resolve) => setTimeout(() => resolve(null), 10_000))
+    ]);
+    this.exportWait = null;
+    if (!file) {
+      if (this.privacy.on) return fail('PRIVACY_MODE', 'Privacy mode is on. Leave it before exporting memories.');
+      return fail('NO_RESPONSE', 'ATLAS did not send the export.');
+    }
+    return { ok: true, message: '', file };
+  }
+
+  // --- the Memory tab (events.v1 1.15.0) --------------------------------------------------------------
+
+  /** Remote devices only: the kiosk is a wall display and does not list what is stored. */
+  get canManageMemories(): boolean {
+    return this.device?.role === 'remote';
+  }
+
+  /** Ask for the rows and settings; they arrive as `memory.listed`. Refused in privacy mode. */
+  async listMemories(): Promise<Outcome> {
+    if (this.privacy.on) return fail('PRIVACY_MODE', 'Privacy mode is on. Leave it to see memories.');
+    return this.ask('memory.list', {}, { silent: true });
+  }
+
+  /** Forget one row. Allowed in privacy mode (it only deletes). */
+  async forgetMemory(id: string): Promise<Outcome> {
+    const r = await this.ask('memory.forget', { id }, { silent: true });
+    if ((r.ok || r.code === 'UNKNOWN_MEMORY') && this.memories) {
+      this.memories = { ...this.memories, rows: this.memories.rows.filter((row) => row.id !== id) };
+    }
+    return r;
+  }
+
+  async pinMemory(id: string, pinned: boolean): Promise<Outcome> {
+    const r = await this.ask('memory.pin', { id, pinned }, { silent: true });
+    if (r.ok) await this.listMemories(); // the server sets the new expiry
+    return r;
+  }
+
+  async editMemory(id: string, text: string): Promise<Outcome> {
+    const clean = text.split(/\s+/).filter(Boolean).join(' ');
+    if (!clean) return fail('INVALID_MESSAGE', 'A memory needs some text.');
+    if (clean.length > MAX_MEMORY_EDIT) return fail('INVALID_MESSAGE', `Keep it under ${MAX_MEMORY_EDIT} characters.`);
+    if (clean.includes('$')) return fail('INVALID_MESSAGE', "A memory can't contain '$'.");
+    const r = await this.ask('memory.edit', { id, text: clean }, { silent: true });
+    if (r.ok) await this.listMemories();
+    return r;
+  }
+
+  /** Change one or more settings. Allowed in privacy mode: it shows no rows. */
+  async setMemorySettings(changes: MemorySettingsSet): Promise<Outcome> {
+    if (Object.keys(changes).length === 0) return { ok: true, message: '' };
+    const r = await this.ask('memory.settings', changes, { silent: true });
+    if (r.ok && this.memories) this.memories = { ...this.memories, settings: { ...this.memories.settings, ...changes } };
+    return r;
+  }
+
+  /** Delete every row. Needs the PIN (the token is spent). Allowed in privacy mode. */
+  async wipeMemories(): Promise<Outcome> {
+    if (!this.stepUp || !this.stepUpValid) return fail('STEP_UP_REQUIRED', REQUEST_RESULT_MESSAGES.STEP_UP_REQUIRED ?? 'Enter your PIN.');
+    const token = this.stepUp.token;
+    this.stepUp = null;
+    const r = await this.ask('memory.wipe', { step_up_token: token }, { silent: true });
+    if (r.ok && this.memories) this.memories = { ...this.memories, rows: [], truncated: false };
     return r;
   }
 

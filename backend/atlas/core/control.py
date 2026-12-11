@@ -20,12 +20,26 @@ Operations for atlas-ui::
     device.announce  {device_id, role}                            (a paired device connected)
     task.kill        {task_id}
     task.trail.get   {task_id}             a research task's trail (events.v1 1.12.0) -> {entries, truncated}
+    memory.export    {format: "markdown"}  non-expired memories as markdown (events.v1 1.14.0). atlas-ui
+                                           has already checked the device, privacy mode and the PIN.
     killswitch.all
     voice.start      {device_id}           a device began recording (tap-to-talk, ADR 0003) -> state listening
     voice.input      {device_id, text}     its transcript: runs the turn like text.input, source "voice"
     voice.cancel     {device_id}           recording dropped (cancelled, nothing heard, STT failed)
     voice.spoken     {}                    atlas-ui finished playing the spoken reply -> leave state speaking
     ping
+
+    The Memory tab (events.v1 1.15.0). atlas-ui has checked the device, privacy mode, the rate limit and, for wipe,
+    the PIN:
+
+    memory.list      {}                    the Memory tab -> {rows, settings, truncated}
+    memory.forget    {row}                 one row, by ``memory:row/<n>`` (UNKNOWN_MEMORY if there is none). ``row``,
+                                           not ``id``: ``id`` is this socket's request number.
+    memory.pin       {row, pinned}         a trusted row: pin (kept) or unpin (expires per the setting)
+    memory.edit      {row, text}           a trusted row's text, replaced by the owner's
+    memory.settings  {inject?, auto_extract?, extracted_retention_days?, episodes?, episode_retention_days?}
+                                           -> {settings}
+    memory.wipe      {}                    every row -> {count}. atlas-ui has checked the device and the PIN.
 
 A voice turn runs listening -> thinking -> speaking -> idle. Core never sees audio: atlas-ui records, has
 atlas-voice transcribe, and speaks every assistant ``transcript.final`` with ``source: "voice"`` to the device that
@@ -88,6 +102,7 @@ from typing import Any, Final, Protocol
 from atlas.audit.peercred import KernelPeerCredentials, PasswdDirectory, PeerCredentialError, SockLike
 from atlas.core.approvals import ApprovalService, DeviceDirectory, ExecutorLink, StepUpRegistry
 from atlas.core.health_figures import HealthFiguresRefused
+from atlas.core.hoststatus import llm_ready
 from atlas.core.orchestrator import Orchestrator, Phase
 from atlas.core.pending import PendingActionStore
 from atlas.core.portfolio_answer import alert_notice, portfolio_answer
@@ -97,6 +112,12 @@ from atlas.core.taint import Source, SourceKind, TaintedStr, UntrustedContent, V
 from atlas.core.tools import ResearchQueue
 from atlas.core.writing_route import acknowledgement, match_writing_request
 from atlas.llm.interface import LLMBackend
+from atlas.memory.commands import apply_memory_command
+from atlas.memory.episodes import CHECK_EVERY_S, EpisodeBuffer, write_episode
+from atlas.memory.export import FILENAME, FORMAT, render_markdown
+from atlas.memory.extract import learn_from_utterance
+from atlas.memory.settings import MemorySettings, save_settings
+from atlas.memory.store import MAX_EDIT_CHARS, row_payload
 from atlas.policy.payloads import display_clean
 from atlas.policy.types import DecisionChannel
 from atlas.power.interface import (
@@ -145,6 +166,13 @@ UI_OPS: Final = frozenset(
         "device.announce",
         "task.kill",
         "task.trail.get",
+        "memory.export",
+        "memory.list",
+        "memory.forget",
+        "memory.pin",
+        "memory.edit",
+        "memory.settings",
+        "memory.wipe",
         "killswitch.all",
         "voice.start",
         "voice.input",
@@ -339,6 +367,32 @@ class EventHub:
 # --- text requests -----------------------------------------------------------------------------------
 
 
+def _units(req: Json) -> str:
+    """``units`` from a ``text.input`` / ``voice.input`` body (events.v1 1.17.0). Anything but ``imperial`` is metric."""
+    return "imperial" if req.get("units") == "imperial" else "metric"
+
+
+def _same_request(text: str) -> str:
+    """A saved request and a new one are the same question if they differ only in case, spacing or end punctuation."""
+    return " ".join(text.casefold().split()).rstrip("?!.,;: ")
+
+
+def _unanswered(saved: tuple[str, ...], current: str) -> tuple[str, ...]:
+    """Saved requests still worth answering before ``current``: each once, and none that ``current`` repeats.
+
+    Asking again while the desktop wakes is the usual way a request gets saved twice. Answering both made the model
+    reply from the first answer in its history, without the tool, so the second reply was invented (2026-12-11).
+    """
+    seen = {_same_request(current)}
+    out: list[str] = []
+    for text in saved:
+        key = _same_request(text)
+        if key not in seen:
+            seen.add(key)
+            out.append(text)
+    return tuple(out)
+
+
 @dataclass(frozen=True)
 class Readiness:
     """``line``: why the model can't answer now (the request was queued), else ``None``.
@@ -463,6 +517,9 @@ class ControlServer:
         power: PowerController | None = None,
         power_available: bool = False,
         state_dir: Path | None = None,
+        auto_extract: bool = True,
+        memory_settings: MemorySettings | None = None,
+        memory_settings_dir: Path | None = None,
     ) -> None:
         self._hub = hub
         self._text_hooks = text_hooks
@@ -487,6 +544,13 @@ class ControlServer:
         self._busy = False
         self._utterance = 0
         self._announced_alerts: set[str] = set()  # portfolio alert ids already mentioned (RAM only)
+        # memory-settings.json (events.v1 1.15.0). Without a directory (Mac dev, RAM-only) changes last as long
+        # as the process. ``auto_extract`` is the older single switch, kept for callers that pass only that.
+        self._memory_settings = memory_settings or MemorySettings(auto_extract=auto_extract)
+        self._memory_settings_dir = memory_settings_dir
+        self._episodes = EpisodeBuffer()  # what the user said since the last episode note (RAM only)
+        self._episode_task: asyncio.Task[None] | None = None
+        self._orchestrator.inject_memory = self._memory_settings.inject
         self._chat: list[tuple[str, tuple[PromptPart, ...]]] = []  # recent turns, parts only (not revealed text)
         self._listening: str | None = None  # device recording right now (voice.start .. voice.input/cancel)
         self._voice_rest: Json | None = None  # the resting state a voice turn returns to
@@ -603,11 +667,15 @@ class ControlServer:
             finally:
                 os.umask(old)
         self._sweeper = asyncio.ensure_future(self._sweep_expired())
+        self._episode_task = asyncio.ensure_future(self._episode_loop())
         log.info("control socket listening on %s", path if path is not None else "the socket from systemd")
 
     async def stop(self) -> None:
         if self._sweeper is not None:
             self._sweeper.cancel()
+        if self._episode_task is not None:
+            self._episode_task.cancel()
+            await asyncio.gather(self._episode_task, return_exceptions=True)
         if self._server is not None:
             self._server.close()
             for writer in list(self._writers):  # wait_closed() waits for open connections: drop them first
@@ -627,6 +695,35 @@ class ControlServer:
                 await self._approvals.expire_due()
             except Exception as exc:  # the sweeper must outlive one bad pass
                 log.error("expiry sweep failed: %s", type(exc).__name__)
+
+    async def _episode_loop(self) -> None:
+        while True:
+            await asyncio.sleep(CHECK_EVERY_S)
+            try:
+                await self.maybe_write_episode()
+            except Exception as exc:  # the loop must outlive one bad pass; never the text
+                log.error("memory: episode check failed: %s", type(exc).__name__)
+
+    def _llm_up(self) -> bool:
+        """The desktop's model answered the last status round. Checking this never wakes the desktop."""
+        llm = self._hub.model.host.get("llm")
+        return isinstance(llm, dict) and llm_ready(llm)
+
+    async def maybe_write_episode(self) -> int | None:
+        """Write one episode note if a stretch has ended, notes are on, and the model is already up (no wake)."""
+        settings, buffer, now = self._memory_settings, self._episodes, self._clock()
+        if not settings.episodes:
+            buffer.clear()
+            return None
+        if buffer.stale(now):
+            log.info("memory: dropped an episode stretch the model was never up for (%d line(s))", len(buffer.lines))
+            buffer.clear()
+            return None
+        if not buffer.due(now) or self._busy or self._llm is None or not self._llm_up():
+            return None
+        return await write_episode(
+            self._llm, self._orchestrator.deps.memory, buffer, now_ms=now, ttl_ms=settings.episode_ttl_ms
+        )
 
     def _spawn(self, coro: Awaitable[None]) -> None:
         task = asyncio.ensure_future(coro)
@@ -868,6 +965,92 @@ class ControlServer:
             await self._hub.emit("task.progress", {**task, "status": "killed"})
         return {"ok": True}
 
+    async def _op_memory_export(self, req: Json) -> Json:
+        """events.v1 1.14.0. atlas-ui already refused the kiosk, privacy mode, and a missing PIN."""
+        if req.get("format") != FORMAT:
+            raise _Refuse("INVALID_MESSAGE")
+        now, rows = self._orchestrator.deps.memory.export_snapshot()
+        doc = render_markdown(rows, now_ms=now)
+        log.info("memory: exported %d row(s), truncated=%s", doc.count, doc.truncated)
+        return {
+            "ok": True,
+            "format": FORMAT,
+            "markdown": doc.markdown,
+            "filename": FILENAME,
+            "count": doc.count,
+            "truncated": doc.truncated,
+        }
+
+    # --- the Memory tab (events.v1 1.15.0). atlas-ui has refused the kiosk and, where the rule says so, privacy
+    # mode and a missing PIN. Row text is sensitive: these handlers log ids and counts only.
+
+    @property
+    def memory_settings(self) -> MemorySettings:
+        return self._memory_settings
+
+    async def _op_memory_list(self, req: Json) -> Json:
+        rows, truncated = self._orchestrator.deps.memory.list_rows()
+        return {
+            "ok": True,
+            "rows": [row_payload(row) for row in rows],
+            "settings": self._memory_settings.as_json(),
+            "truncated": truncated,
+        }
+
+    async def _op_memory_forget(self, req: Json) -> Json:
+        row_id = _memory_id(req)
+        if not self._orchestrator.deps.memory.forget(row_id):
+            raise _Refuse("UNKNOWN_MEMORY")
+        log.info("memory: forgot memory:row/%d from the HUD", row_id)
+        return {"ok": True}
+
+    async def _op_memory_pin(self, req: Json) -> Json:
+        row_id, pinned = _memory_id(req), req.get("pinned")
+        if not isinstance(pinned, bool):
+            raise _Refuse("INVALID_MESSAGE")
+        change = self._orchestrator.deps.memory.set_pinned(
+            row_id, pinned, ttl_ms=self._memory_settings.extracted_ttl_ms
+        )
+        _memory_change(change)
+        return {"ok": True}
+
+    async def _op_memory_edit(self, req: Json) -> Json:
+        row_id, text = _memory_id(req), req.get("text")
+        if not isinstance(text, str):
+            raise _Refuse("INVALID_MESSAGE")
+        clean = " ".join(display_clean(text).split())
+        if not clean or len(clean) > MAX_EDIT_CHARS or "$" in clean:  # "$" reads as a variable reference
+            raise _Refuse("INVALID_MESSAGE")
+        change = self._orchestrator.deps.memory.edit_trusted(
+            row_id, clean, utterance_id=f"hud-edit-{self._clock()}", ttl_ms=self._memory_settings.extracted_ttl_ms
+        )
+        _memory_change(change)
+        log.info("memory: edited memory:row/%d from the HUD (%d chars)", row_id, len(clean))
+        return {"ok": True}
+
+    async def _op_memory_settings(self, req: Json) -> Json:
+        fields = {k: v for k, v in req.items() if k not in ("id", "op")}
+        try:
+            settings = self._memory_settings.changed(fields)
+        except ValueError:
+            raise _Refuse("INVALID_MESSAGE") from None
+        if settings != self._memory_settings and self._memory_settings_dir is not None:
+            try:
+                save_settings(self._memory_settings_dir, settings)
+            except OSError as exc:
+                log.error("memory settings not saved: %s", type(exc).__name__)
+                raise _Refuse("NOT_AVAILABLE") from None
+        self._memory_settings = settings
+        self._orchestrator.inject_memory = settings.inject
+        if not settings.episodes:
+            self._episodes.clear()  # turning notes off drops what was waiting for one
+        return {"ok": True, "settings": settings.as_json()}
+
+    async def _op_memory_wipe(self, req: Json) -> Json:
+        count = self._orchestrator.deps.memory.wipe()
+        log.info("memory: wiped %d row(s) from the HUD", count)
+        return {"ok": True, "count": count}
+
     async def _op_task_trail_get(self, req: Json) -> Json:
         """events.v1 1.12.0: the trail of a research task, for the device atlas-ui checked (remote, not private)."""
         task_id = _id(req, "task_id")
@@ -1042,10 +1225,18 @@ class ControlServer:
         if self._busy or self._hub.model.state["state"] not in ("idle", "llm_unreachable"):
             raise _Refuse("BUSY")
         self._busy = True
-        self._spawn(self._run_text(text))
+        self._spawn(self._run_text(text, privacy=req.get("privacy") is True, units=_units(req)))
         return {"ok": True}
 
-    async def _run_text(self, text: str, source: str = "text", rest: Json | None = None) -> None:
+    async def _run_text(
+        self,
+        text: str,
+        source: str = "text",
+        rest: Json | None = None,
+        *,
+        privacy: bool = False,
+        units: str = "metric",
+    ) -> None:
         """One request. Typed: from a resting state. Spoken: from ``listening``, which ``rest`` was before."""
         self._utterance += 1
         uid = f"u{self._utterance}"
@@ -1057,6 +1248,22 @@ class ControlServer:
             await emit("transcript.final", {"utterance_id": uid, "role": "user", "text": text, "source": source})
             if voice:  # listening -> thinking first: listening -> speaking is not a legal transition
                 await emit("state.changed", {"state": "thinking"})
+            memory = self._orchestrator.deps.memory
+            command = apply_memory_command(memory, text, persona=self._orchestrator.persona, utterance_id=uid)
+            self._episodes.last_turn_ms = self._clock()  # any turn keeps the stretch open
+            if self._memory_settings.episodes and not privacy and command is None:
+                self._episodes.add(text, self._clock())  # the user's own line only; never in privacy mode
+            if command is not None:
+                spoken += await self._say(f"a{self._utterance}", command, source)
+                self._remember(text, (TrustedText(command),))
+                return
+            settings = self._memory_settings
+            if settings.auto_extract and not privacy:
+                learned = learn_from_utterance(
+                    memory, text, utterance_id=uid, enabled=True, privacy=False, ttl_ms=settings.extracted_ttl_ms
+                )
+                if learned:
+                    log.info("memory: learned %d row(s) from the user", learned)
             hooks = self._text_hooks
             notice = alert_notice(self._hub.model.panels.get("portfolio"), self._announced_alerts)
             if notice is not None:  # §2.16: new portfolio alerts are mentioned first, once
@@ -1079,10 +1286,10 @@ class ControlServer:
                 return
             if hooks is not None:
                 resting = {"state": "idle"}  # the model answered, so whatever was wrong before is over
-            for i, saved in enumerate(ready.saved):  # requests queued while the host was down
-                spoken += await self._say(f"a{self._utterance}q{i}", await self._ask(saved), source)
+            for i, saved in enumerate(_unanswered(ready.saved, text)):  # requests queued while the host was down
+                spoken += await self._say(f"a{self._utterance}q{i}", await self._ask(saved, units), source)
             routed = await self._route_writing(text)
-            spoken += await self._say(f"a{self._utterance}", routed or await self._ask(text), source)
+            spoken += await self._say(f"a{self._utterance}", routed or await self._ask(text, units), source)
         except Exception as exc:
             log.error("text request failed: %s", type(exc).__name__)
             spoken = 0
@@ -1122,8 +1329,8 @@ class ControlServer:
         self._remember(text, (TrustedText(line),))
         return line
 
-    async def _ask(self, text: str) -> Reply:
-        outcome = await self._orchestrator.handle(text, store=self._store, history=tuple(self._chat))
+    async def _ask(self, text: str, units: str = "metric") -> Reply:
+        outcome = await self._orchestrator.handle(text, store=self._store, history=tuple(self._chat), units=units)
         if outcome.reply:
             reply = reply_text(outcome.reply, self._store)
             parts = outcome.reply
@@ -1206,7 +1413,15 @@ class ControlServer:
             raise _Refuse("NOT_LISTENING")
         self._listening = None
         self._busy = True
-        self._spawn(self._run_text(text, "voice", self._voice_rest or {"state": "idle"}))
+        self._spawn(
+            self._run_text(
+                text,
+                "voice",
+                self._voice_rest or {"state": "idle"},
+                privacy=req.get("privacy") is True,
+                units=_units(req),
+            )
+        )
         return {"ok": True}
 
     async def _op_voice_spoken(self, req: Json) -> Json:
@@ -1393,6 +1608,24 @@ def _id(req: Json, key: str) -> str:
     if not isinstance(value, str) or not 1 <= len(value) <= ID_RE_MAX:
         raise _Refuse("INVALID_MESSAGE")
     return value
+
+
+def _memory_id(req: Json) -> int:
+    """The row number of the ``memory:row/<n>`` in ``row`` (events.v1 1.15.0 ``id``; ``id`` here is the request's)."""
+    value = req.get("row")
+    if not isinstance(value, str) or not value.startswith("memory:row/"):
+        raise _Refuse("INVALID_MESSAGE")
+    digits = value.removeprefix("memory:row/")
+    if not digits.isascii() or not digits.isdigit() or len(digits) > 12:
+        raise _Refuse("INVALID_MESSAGE")
+    return int(digits)
+
+
+def _memory_change(change: str) -> None:
+    if change == "unknown":
+        raise _Refuse("UNKNOWN_MEMORY")
+    if change in ("tainted", "episode"):  # untrusted rows and episode notes can be forgotten, not pinned or edited
+        raise _Refuse("INVALID_MESSAGE")
 
 
 def _peek_op(line: bytes) -> str | None:

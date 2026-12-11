@@ -31,10 +31,13 @@ umask 077
 if [ -t 0 ]; then
   read -rsp "secret for $service/$name: " secret
   echo >&2
-  printf '%s' "$secret" | systemd-creds encrypt --name="$name" - "$dest"
-  unset secret
 else
-  systemd-creds encrypt --name="$name" - "$dest"
+  secret="$(cat; printf x)" # the x keeps trailing newlines that $(...) would strip
+  secret="${secret%x}"
 fi
+# An empty secret would be stored, refuse future overwrites, and only fail when the service uses it.
+[ -n "${secret//[[:space:]]/}" ] || { unset secret; die "empty secret: nothing stored for $service/$name"; }
+printf '%s' "$secret" | systemd-creds encrypt --name="$name" - "$dest"
+unset secret
 chmod 600 "$dest"
 log "stored $dest"

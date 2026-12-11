@@ -1,54 +1,21 @@
 # Runbook: R2 enable atlas-mcp + atlas-health
 
-Owner ops after the Forward Roadmap code is released. **Full walkthrough:** [forward-ops-guide.md](forward-ops-guide.md) Part C. Never paste API keys into a chat or commit them.
+Short checklist. **Do it from the full walkthrough:** [forward-ops-guide.md](forward-ops-guide.md) Part C, which has every command. Never paste API keys into a chat, a commit or a command line.
 
-## 1. Provision (overlay off)
+Order matters (learned 2026-12-10):
 
-```sh
-sudo /var/lib/atlas/current/deploy/provisioning/provision-pi.sh
-# creates atlas-mcp / atlas-health users, installs units, nftables 3137/3138
-```
+1. **Overlay off** (guide A1).
+2. **Refresh `~/atlas-deploy`** on the Pi from `main` (`COPYFILE_DISABLE=1`, delete any `._*` files). Releases don't contain the provisioning scripts or unit files.
+3. **Provision** from `~/atlas-deploy/provisioning` with `ATLAS_ADMIN_USER`, `ATLAS_LAN_CIDR`, `ATLAS_LAN_BROADCAST` and `ATLAS_LAN_PREFIX6` set; `--dry-run` first. This adds `atlas-mcp` / `atlas-health` to `/etc/atlas/services.conf`, creates their users and units, and opens egress ports 3137/3138.
+4. **Ship `main`** (`ship-to-pi.sh`) *after* provisioning, so the release builds `venv/atlas-mcp` and `venv/atlas-health`. Shipped before, `atlas-mcp` crash-loops on a missing interpreter.
+5. **Start `atlas-mcp`**.
+6. **Store the five `atlas-health` credentials** at hidden prompts (`hevy-api-key`, `withings-oauth-client`, `oura-oauth-client`, and the two `*-refresh-token` placeholders). Format and checks: [rotate-credentials.md](rotate-credentials.md).
+7. **Provision again**, which enables `atlas-health`; start it; restart `atlas-ui`.
+8. `pi-verify.sh` passes; `ship-to-pi.sh status` shows every service `ok`.
+9. **Verify** from the HUD (guide C3), **reconnect** Withings and Oura (C4), then **overlay on** (A2).
 
-Ensure `/etc/atlas/weather.json` exists (lat/lon rounded per PLAN). Example shape only:
-
-```json
-{"latitude": 40.7, "longitude": -74.0, "timezone": "America/New_York"}
-```
-
-## 2. Store credentials (stdin only)
-
-```sh
-# Hevy personal API key (plain string)
-printf '%s' 'YOUR_KEY' | sudo store-credential.sh atlas-health hevy-api-key
-
-# Withings / Oura OAuth clients (JSON)
-printf '%s' '{"client_id":"...","client_secret":"..."}' | sudo store-credential.sh atlas-health withings-oauth-client
-printf '%s' '{"client_id":"...","client_secret":"..."}' | sudo store-credential.sh atlas-health oura-oauth-client
-```
-
-Register redirect URI `http://127.0.0.1:8766/health/callback` in each vendor console. Then use HUD **Settings → Reconnect Withings / Oura** (PIN + paste) to obtain refresh tokens. Optional seed:
-
-```sh
-printf '%s' 'REFRESH_TOKEN' | sudo store-credential.sh atlas-health withings-refresh-token
-printf '%s' 'REFRESH_TOKEN' | sudo store-credential.sh atlas-health oura-refresh-token
-```
-
-## 3. Enable + ship
-
-`services.conf` already lists `atlas-mcp` / `atlas-health` as `yes`. After provision and a release that includes those units:
-
-```sh
-sudo systemctl enable --now atlas-mcp.socket atlas-mcp.service
-sudo systemctl enable --now atlas-health.socket atlas-health.service
-systemctl is-active atlas-mcp atlas-health
-```
-
-## 4. Verify
-
-- Chat: weather, search enqueue, `get_hevy` / `get_withings` / `get_oura`.
-- `journalctl -u atlas-health -u atlas-mcp -n 50` — no secrets.
-- HUD Settings → Reconnect Withings/Oura for renewals.
+`/etc/atlas/weather.json` already exists when `atlas-panels` runs; create it only if it's missing.
 
 ## Done when
 
-Both units active; three health tools + weather/search work; no secrets in logs.
+`atlas-mcp` and `atlas-health` active with no restarts; weather, search and the three health tools answer; no secrets in the logs; overlay back on.

@@ -84,6 +84,31 @@ function rig(device = snapshot().device) {
   return { store, t, voice };
 }
 
+describe('reply units (events.v1 1.17.0)', () => {
+  it('sends metric by default with typed and spoken questions', async () => {
+    const { store, t } = rig();
+    t.reply = (_type, _p, seq) => [frame('request.result', { ref_seq: seq, ok: true })];
+    await store.sendText('how is the weather');
+    expect(t.last('text.input')?.payload).toEqual({ text: 'how is the weather', units: 'metric' });
+    await store.startTalk();
+    expect(t.last('ptt.start')?.payload).toEqual({ units: 'metric' });
+    await store.stopTalk();
+  });
+
+  it('sends imperial when the screen shows Fahrenheit, read at send time', async () => {
+    const { store, t } = rig();
+    t.reply = (_type, _p, seq) => [frame('request.result', { ref_seq: seq, ok: true })];
+    let unit: 'metric' | 'imperial' = 'metric';
+    store.replyUnits = () => unit;
+    unit = 'imperial';
+    await store.sendText('how is the weather');
+    expect(t.last('text.input')?.payload).toMatchObject({ units: 'imperial' });
+    await store.startTalk();
+    expect(t.last('ptt.start')?.payload).toEqual({ units: 'imperial' });
+    await store.stopTalk();
+  });
+});
+
 describe('tap-to-talk in the store', () => {
   it('holds early audio until ptt.start is accepted, then streams numbered chunks and stops cleanly', async () => {
     const { store, t, voice } = rig();

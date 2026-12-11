@@ -95,6 +95,7 @@ from atlas.integrations.panels.poller import WeatherPoller
 from atlas.integrations.panels.weather import Location
 from atlas.llm.interface import LLMBackend, Message, Role, ToolSpec
 from atlas.memory.retention import run_retention
+from atlas.memory.settings import mac_dev_memory_path
 from atlas.policy.engine import Allowlists
 from atlas.policy.payloads import normalize_address
 from atlas.power.controller import HostPowerController
@@ -258,6 +259,15 @@ def build_mac_executor(
     return InProcessExecutorLink(executor), audit, email, discord
 
 
+def dev_memory() -> tuple[str, bool]:
+    """SQLite ``:memory:`` and learning on. No database file and no settings file.
+
+    Any machine that runs this dev server, including one linked to the Windows desktop's
+    LM Studio, uses this same path.
+    """
+    return mac_dev_memory_path(), True
+
+
 def build_core(
     *,
     peers: PeerAuthenticator,
@@ -281,6 +291,8 @@ def build_core(
     persona: str = DEFAULT_PERSONA,
     audit_dir: Path | None = None,
     trail_dir: Path | None = None,
+    memory_path: Path | str | None = None,
+    auto_extract: bool = True,
 ) -> CoreStack:
     """atlas-core with the given (default: scripted) model, demo mail (unless real mail is on), a throwaway
     approval key, and (unless ``executor`` is injected) the real in-process executor with Mac senders."""
@@ -312,6 +324,7 @@ def build_core(
         research_unavailable=research_unavailable,
         persona=persona,
         trail_dir=trail_dir,
+        memory_path=memory_path if memory_path is not None else ":memory:",
     )
     t0 = clock_ms()
     if demo_mail:
@@ -367,6 +380,8 @@ def build_core(
         clock_ms=clock_ms,
         text_hooks=text_hooks,
         research=runtime.research,
+        auto_extract=auto_extract,
+        llm=runtime.orchestrator.backend,  # episode notes, only once the model is already up (never a wake)
     )
     return CoreStack(hub, runtime, approvals, stepups, devices, audit, control, exec_audit, fake_email, fake_discord)
 
@@ -782,6 +797,7 @@ async def run(args: argparse.Namespace) -> int:
         discord_channels = frozenset({post_cid})
         channel_labels = {post_cid: post_label}
         discord_post_note = f"Writes: DiscordPoster to {post_label} only (poster bot; Approve + PIN still required)."
+    memory_path, auto_extract = dev_memory()
     core = build_core(
         peers=SameUserPeers(),
         backend=link.backend if link is not None else None,
@@ -802,6 +818,8 @@ async def run(args: argparse.Namespace) -> int:
         persona=args.persona,
         audit_dir=audit_dir,
         trail_dir=directory / "research-trail",  # events.v1 1.12.0, kept 30 days like on the Pi
+        memory_path=memory_path,
+        auto_extract=auto_extract,
     )
     control = core.control
     sleeper = (
@@ -1083,6 +1101,11 @@ async def run(args: argparse.Namespace) -> int:
     if overnight_note:
         print(overnight_note)
     print(journal_note)
+    print(
+        f"Memory: {memory_path} for this process"
+        + ("" if auto_extract else " (learning off)")
+        + ". Nothing is written under .atlas-dev."
+    )
     print(
         "  Egress / audit panel: re-checks those chains every minute (an edited record shows CHAIN BROKEN). "
         "EGRESS PROXY shows DOWN: the Mac has no egress proxy."

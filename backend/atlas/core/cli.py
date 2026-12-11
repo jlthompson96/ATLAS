@@ -16,7 +16,14 @@ Commands::
     /retry         try the saved requests again (lmstudio backend)
     /quit
 
+``--export-memory PATH`` writes non-expired memories as markdown and exits. ``PATH`` of ``-`` writes
+the file to stdout. It does not start the model. The default ``--memory`` is this process's RAM
+store (``:memory:``), so a default export is that store: pass ``--memory <path>`` to export a file.
+The PIN, privacy mode and kiosk checks are the HUD's; this process is the local one.
+
 Audit records go to ``--audit-socket`` if given, otherwise to an in-memory validating sink.
+The memory store defaults to SQLite ``:memory:`` and lasts for this process. Pass ``--memory``
+for a file. ``--no-memory-extract`` skips learning from what you type.
 Approvals are deliberately not available here: only the HUD, with a step-up PIN, can approve.
 """
 
@@ -24,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import sys
 import time
 import unicodedata
@@ -40,6 +48,11 @@ from atlas.core.pending import EventSink, ListEventSink
 from atlas.core.prompt import PromptPart, TrustedText
 from atlas.core.runtime import CoreRuntime, build_runtime
 from atlas.core.taint import Source, SourceKind, TaintedStr, UntrustedContent, VariableStore
+from atlas.memory.commands import apply_memory_command
+from atlas.memory.export import render_markdown
+from atlas.memory.extract import learn_from_utterance
+from atlas.memory.settings import load_auto_extract, mac_dev_memory_path
+from atlas.memory.store import MemoryStore
 from atlas.power.controller import HostPowerController
 from atlas.power.flow import emit_state
 
@@ -117,6 +130,7 @@ async def _answer(
     """One model request through the orchestrator, with the state events the HUD would see.
 
     ``thinking``: the state is already ``thinking`` (the gate emitted it); otherwise it is emitted here.
+    Memory commands and automatic learning run before this, so they do not wake the desktop.
     """
     if link is not None:
         if not thinking:
@@ -152,6 +166,11 @@ async def run(args: argparse.Namespace, stdin: TextIO, stdout: TextIO) -> int:
     runtime = build_runtime(
         backend, audit=audit, events=events, clock_ms=now_ms, memory_path=args.memory, persona=args.persona
     )
+    runtime.memory.purge_expired()
+    if args.no_memory_extract or args.memory == mac_dev_memory_path():
+        auto_extract = not args.no_memory_extract
+    else:
+        auto_extract = load_auto_extract(Path(args.memory).parent)
     print(banner, file=stdout)
     loop = asyncio.get_running_loop()
     try:
@@ -191,6 +210,14 @@ async def run(args: argparse.Namespace, stdin: TextIO, stdout: TextIO) -> int:
             if len(text) > 2000:
                 print("input too long", file=stdout)
                 continue
+            command = apply_memory_command(
+                runtime.memory, text, persona=runtime.orchestrator.persona, utterance_id=f"cli-{now_ms()}"
+            )
+            if command is not None:
+                print(command, file=stdout)
+                continue
+            if auto_extract:
+                learn_from_utterance(runtime.memory, text, utterance_id=f"cli-{now_ms()}", enabled=True, privacy=False)
             if responder is not None and (intent := parse_intent(text)) is not None:
                 print(await responder.respond(intent), file=stdout)
                 continue
@@ -230,12 +257,60 @@ async def _retry_queue(runtime: CoreRuntime, link: Link, events: EventSink, stdo
         thinking = False
 
 
+def _write_private(path: Path, text: str) -> None:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    path.chmod(0o600)
+
+
+def export_memory(memory: str, dest: str, stdout: TextIO) -> int:
+    """Render ``memory`` (a path or ``:memory:``) and write it to ``dest`` or stdout. No model, no PIN."""
+    store = MemoryStore(memory, now_ms)
+    try:
+        now, rows = store.export_snapshot()
+        doc = render_markdown(rows, now_ms=now)
+    finally:
+        store.close()
+    if dest == "-":
+        stdout.write(doc.markdown)
+        return 0
+    path = Path(dest)
+    try:
+        _write_private(path, doc.markdown)
+    except OSError as exc:
+        print(f"could not write the export: {type(exc).__name__}", file=stdout)
+        return 1
+    extra = " (truncated)" if doc.truncated else ""
+    noun = "memory" if doc.count == 1 else "memories"
+    print(f"wrote {doc.count} {noun} to {path}{extra}", file=stdout)
+    return 0
+
+
 def main(argv: Sequence[str] | None = None, stdin: TextIO = sys.stdin, stdout: TextIO = sys.stdout) -> int:
     parser = argparse.ArgumentParser(prog="python -m atlas.core.cli", description=__doc__.splitlines()[0])
-    parser.add_argument("--memory", default=":memory:", help="sqlite path for the memory store")
+    parser.add_argument(
+        "--memory",
+        default=mac_dev_memory_path(),
+        help="sqlite path for the memory store (default: :memory:, kept only for this process)",
+    )
+    parser.add_argument(
+        "--export-memory",
+        metavar="PATH",
+        help="write non-expired memories as markdown to PATH, or - for stdout, then exit. "
+        "The default store is this process's RAM (:memory:); pass --memory <path> to export a file",
+    )
+    parser.add_argument(
+        "--no-memory-extract",
+        action="store_true",
+        help="do not learn facts from what you type (a file-backed --memory also reads memory-settings.json)",
+    )
     parser.add_argument("--audit-socket", default=None, help="atlas-audit socket (default: in-memory sink)")
     add_link_arguments(parser)
     args = parser.parse_args(argv)
+    if args.export_memory is not None:
+        return export_memory(args.memory, args.export_memory, stdout)
     return asyncio.run(run(args, stdin, stdout))
 
 

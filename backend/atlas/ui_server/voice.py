@@ -50,6 +50,7 @@ Json = dict[str, Any]
 MAX_BYTES: Final = MAX_RECORDING_S * MIC_RATE * 2
 RATE_FACTOR: Final = 1.5
 RATE_SLACK_S: Final = 1.0
+REPLY_UNITS: Final = frozenset({"metric", "imperial"})  # events.v1 1.17.0 ReplyUnits
 MIN_SPEECH_BYTES: Final = MIC_RATE * 2 // 4  # 250 ms: shorter is a mis-tap
 LEAD_MS: Final = 200  # tts.audio and audio.level are sent at least this far ahead of t_play (§4.4: >= 100 ms)
 LEVELS_PER_BATCH: Final = 64
@@ -73,6 +74,7 @@ class _Recording:
     started: float
     buf: bytearray = field(default_factory=bytearray)
     next_chunk: int = 0
+    units: str | None = None  # from ptt.start (events.v1 1.17.0), passed on with voice.input
 
 
 class VoiceDesk:
@@ -102,6 +104,8 @@ class VoiceDesk:
         #: When True, typed chat replies are spoken to the device that sent ``text.input``.
         self.speak_text_replies: bool = False
         self._apply_task: asyncio.Task[None] | None = None
+        #: When this says the device is in privacy mode, the utterance is not learned from.
+        self.privacy_on: Callable[[str], bool] | None = None
 
     def voice_catalog(self) -> list[dict[str, str]]:
         return [{"id": v.id, "label": v.label} for v in TTS_VOICES.values()]
@@ -124,7 +128,7 @@ class VoiceDesk:
 
     # --- recording ------------------------------------------------------------------------------
 
-    async def start(self, device_id: str) -> Outcome:
+    async def start(self, device_id: str, units: str | None = None) -> Outcome:
         if self.recording is not None:
             return Outcome(False, "BUSY", "Someone else is talking to ATLAS")
         if not await self._client.ping():
@@ -136,7 +140,7 @@ class VoiceDesk:
             return Outcome(False, str(reply.get("code") or "INTERNAL"))
         self._stop_speaking()  # barge-in: core already moved speaking -> listening
         self.speaker = None
-        self.recording = _Recording(device_id, self._mono())
+        self.recording = _Recording(device_id, self._mono(), units=units if units in REPLY_UNITS else None)
         log.info("%s started recording", device_id)
         return Outcome(True)
 
@@ -190,7 +194,13 @@ class VoiceDesk:
             await self._core("voice.cancel", device_id=device_id)
             return Outcome(False, "NOT_HEARD", "I didn't catch that")
         self.speaker = device_id
-        reply = await self._core("voice.input", device_id=device_id, text=text[:2000])
+        private = self.privacy_on is not None and self.privacy_on(device_id)
+        fields: dict[str, Any] = {"device_id": device_id, "text": text[:2000]}
+        if private:
+            fields["privacy"] = True
+        if rec.units is not None:
+            fields["units"] = rec.units
+        reply = await self._core("voice.input", **fields)
         if reply is None or not reply.get("ok"):
             self.speaker = None
             if reply is not None and reply.get("code") != "NOT_LISTENING":

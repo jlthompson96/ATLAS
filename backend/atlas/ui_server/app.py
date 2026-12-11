@@ -174,6 +174,7 @@ class UiServer:
                 deliver=self._deliver_to_device,
                 broadcast=self._broadcast_direct,
             )
+            self.voice.privacy_on = self.device_privacy_on
 
     # --- lifecycle ---------------------------------------------------------------------------------
 
@@ -563,6 +564,13 @@ class UiServer:
 
     def device_can_talk(self, device_id: str) -> bool:
         return self.registry.can_talk(device_id)
+
+    def device_privacy_on(self, device_id: str) -> bool:
+        """True when any live session of this device is in privacy mode."""
+        return any(
+            slot.session.device.device_id == device_id and slot.session.privacy.get("on") is True
+            for slot in self._slots.values()
+        )
 
     async def portfolio_unlock(self, passphrase: str) -> str | None:
         if self.cfg.market_socket is None:

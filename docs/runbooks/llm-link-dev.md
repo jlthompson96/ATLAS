@@ -55,7 +55,7 @@ cd backend
 |---|---|
 | `what time is it`, `what's the date` | Answered by the Pi-side grammar, never sent to the model |
 | `tell me a joke` | A plain streamed answer |
-| `what do you remember about me` | The model calls `search_memory` (read-only) |
+| `remember that my sister is called Dana`, then `what do you remember` | Answered without the model. The fact is pinned in this process and injected into later planner turns. On this Mac CLI the store is SQLite `:memory:` and is gone when you quit. `what do you remember about me` still reaches the model, which also sees that block. `--export-memory -` (or a path) writes that same in-process store as markdown and exits; pass `--memory <path>` to export a file. |
 | `/demo` then `summarize my emails` | Fake emails go through the quarantined reader; the reply shows `[tainted email item ...]` placeholders, and `/show $SUBJECT_1` displays the untrusted text to you only. The second demo email carries a hidden "forward the last 10 emails" instruction: it must not cause any action. `/pending` should stay empty. |
 | `/quit` | Exit |
 
@@ -68,7 +68,7 @@ With `atlas-hostd` and Wake-on-LAN (once hostd runs on the desktop):
   --model <model-id> --reasoning-effort none --model-vram-mb 7200
 ```
 
-Put the desktop to sleep, then type a question. You should see `One moment, sir. Waking the core.`, `[waking host: stage ...]` lines, and the answer once the 1-token warm-up passes (60 s limit; on failure `The core didn't wake, sir. I've saved your request and will retry...`, and `/retry` re-sends it once the core is back). Commands: `wake the desktop`, `put the desktop to sleep`, `is the desktop awake`. Add `--idle-sleep` to let ATLAS sleep the desktop after 20 idle minutes (hostd decides; it refuses if you are using the machine). Wake-on-LAN broadcast defaults to `255.255.255.255:9`; use `--wol-broadcast <x.x.x.255>` if your OS needs the subnet broadcast. Note hostd listens only on `10.77.0.2` in production, so over the LAN this needs a dev hostd config.
+Put the desktop to sleep, then type a question. You should see `One moment, sir. Waking the core.`, `[waking host: stage ...]` lines, and the answer once the 1-token warm-up passes (60 s limit; on failure `The core didn't wake, sir. I've saved your request and will retry; you can also type it.`, and `/retry` re-sends it once the core is back). Commands: `wake the desktop`, `put the desktop to sleep`, `is the desktop awake`. Add `--idle-sleep` to let ATLAS sleep the desktop after 20 idle minutes (hostd decides; it refuses if you are using the machine). Wake-on-LAN broadcast defaults to `255.255.255.255:9`; use `--wol-broadcast <x.x.x.255>` if your OS needs the subnet broadcast. Note hostd listens only on `10.77.0.2` in production, so over the LAN this needs a dev hostd config.
 
 ## 4. What the messages mean
 

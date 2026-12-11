@@ -28,6 +28,7 @@ export const REQUEST_RESULT_MESSAGES: Readonly<Record<string, string>> = {
   ACCOUNT_CHANGED: "That's a different Google account. Switching accounts is done in a terminal.",
   UNKNOWN_DEVICE: "That device isn't paired any more.",
   DEVICE_LIMIT: 'Too many devices are paired. Revoke one first.',
+  UNKNOWN_MEMORY: 'That memory is already gone.',
   MOCK_SCENARIO_PLAYING: 'A mock scenario is playing. Run the mock with --scenario interactive to try this.'
 };
 

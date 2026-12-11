@@ -2,15 +2,15 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.13.0" as const;
+export const SCHEMA_REVISION = "1.17.0" as const;
 
-export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail"] as const;
+export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail","memory.exported","memory.listed"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
-export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","health.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke","task.trail.get"] as const;
+export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","health.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke","task.trail.get","memory.export","memory.list","memory.forget","memory.pin","memory.edit","memory.settings","memory.wipe"] as const;
 export type ClientType = (typeof CLIENT_TYPES)[number];
 
 /** Fields that must never be logged (x-atlas-sensitive). */
-export const SENSITIVE_KEYS: readonly string[] = ["csv","device_name","pairing_code","passphrase","pcm","pin","query","redirect_url","step_up_token","text","token","url"];
+export const SENSITIVE_KEYS: readonly string[] = ["csv","device_name","markdown","pairing_code","passphrase","pcm","pin","query","redirect_url","step_up_token","text","token","url"];
 
 export const STATE_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
   "idle": [
@@ -506,7 +506,7 @@ export type Device = {
   role: "kiosk" | "remote";
   /** False for the kiosk by default (AP-4). */
   can_approve: boolean;
-  /** False for the kiosk unless allowed in settings (§4.5). */
+  /** False for a kiosk. Only a remote device may unlock or change the portfolio (FORBIDDEN_DEVICE otherwise). There is no settings exception. */
   can_unlock_portfolio: boolean;
   /** Whether this device may use push-to-talk (ADR 0003). Absent: the server didn't say (before 1.3.0). */
   can_talk?: boolean;
@@ -560,6 +560,15 @@ export type RequestResult = {
   message?: ShortText;
 };
 
+/** Units the asking device reads, from the HUD's temperature setting: metric = °C and km/h, imperial = °F and mph. Absent means metric. Tools give measurements in this unit so the model never converts (contracts/README.md, reply units; since 1.17.0). */
+export const ReplyUnitsValues = ["metric","imperial"] as const;
+export type ReplyUnits = (typeof ReplyUnitsValues)[number];
+
+/** Start a tap-to-talk recording. Empty, or with the units the reply should use (since 1.17.0). */
+export type PttStart = {
+  units?: ReplyUnits;
+};
+
 export type Empty = Record<string, never>;
 
 export type PttStop = {
@@ -578,6 +587,7 @@ export type PttAudio = {
 export type TextInput = {
   /** What the user typed. Content: never logged (redact_for_log; contracts/README.md, free-text client strings). */
   text: string;
+  units?: ReplyUnits;
 };
 
 export type ActionDecide = {
@@ -598,7 +608,7 @@ export type PrivacySet = {
   step_up_token?: string;
 };
 
-/** Never logged, never sent to an LLM, rate-limited; refused from the kiosk unless allowed (§4.5). */
+/** Never logged, never sent to an LLM, rate-limited. A kiosk is FORBIDDEN_DEVICE: only a remote device may unlock the portfolio. There is no settings exception. */
 export type PortfolioUnlock = {
   passphrase: string;
 };
@@ -827,6 +837,92 @@ export type TrailEntry = {
   fallback?: boolean;
 };
 
+/** Since 1.14.0 (proposal 2026-12-10-memory-export). Ask for a markdown copy of non-expired memories. Only from a remote device (FORBIDDEN_DEVICE on the kiosk), not in privacy mode (PRIVACY_MODE), with a step-up token spent once (STEP_UP_REQUIRED). format is markdown. On ok, memory.exported follows to this device only. The text is never logged and is not part of sync.snapshot. */
+export type MemoryExport = {
+  format: "markdown";
+  step_up_token: string;
+};
+
+/** Since 1.14.0. The markdown export. Answers memory.export; to the asking device only; never in sync.snapshot; withheld in privacy mode. markdown is the whole file (sensitive: it is the memories). filename is the download name. count is how many non-expired rows are in the file. truncated is true when the file was cut so the frame stays under the WebSocket limit. */
+export type MemoryExported = {
+  format: "markdown";
+  markdown: string;
+  filename: "atlas-memories.md";
+  count: number;
+  truncated: boolean;
+};
+
+/** Since 1.15.0. A memory row, named as the audit log already names it (memory:row/17). */
+export type MemoryId = string;
+
+/** Since 1.15.0 (proposal 2026-12-10-memory-tab). Forget one row, trusted or not. Remote device only (FORBIDDEN_DEVICE on the kiosk). Allowed in privacy mode: it only deletes. No PIN. A row that does not exist or has expired: UNKNOWN_MEMORY. */
+export type MemoryForget = {
+  id: MemoryId;
+};
+
+/** Since 1.15.0. Pin a trusted row (kept until deleted) or unpin it (it expires extracted_retention_days from now). The flag and the expiry change together. An untrusted row or an episode note: INVALID_MESSAGE. Remote device only; refused in privacy mode (PRIVACY_MODE); UNKNOWN_MEMORY. */
+export type MemoryPin = {
+  id: MemoryId;
+  pinned: boolean;
+};
+
+/** Since 1.15.0. Replace a trusted row's text with the owner's. It stays trusted, its provenance is this edit, and a pinned row stays pinned. Whitespace is collapsed; text with '$', or nothing left after cleaning: INVALID_MESSAGE. An untrusted row or an episode note: INVALID_MESSAGE. Remote device only; refused in privacy mode; UNKNOWN_MEMORY. text is sensitive. */
+export type MemoryEdit = {
+  id: MemoryId;
+  text: string;
+};
+
+/** Since 1.15.0. Change memory settings (atlas-core keeps them in memory-settings.json). Only the fields sent change. Remote device only. Allowed in privacy mode: it shows no rows. Answered by request.result; the current settings come with memory.listed. */
+export type MemorySettingsSet = {
+  /** Put trusted rows on each planner turn. Off keeps the rows. */
+  inject?: boolean;
+  /** Learn facts from the owner's own words. */
+  auto_extract?: boolean;
+  /** How long a learned (unpinned) row lives. Applies to rows learned or unpinned from now on. */
+  extracted_retention_days?: 7 | 30 | 90 | 365;
+  /** Since 1.16.0. After a quiet stretch, write a short note of what the owner said (his own lines only; never while the desktop is asleep). Off by default. */
+  episodes?: boolean;
+  /** Since 1.16.0. How long an episode note lives. Applies to notes written from now on. */
+  episode_retention_days?: 7 | 30 | 90;
+};
+
+/** Since 1.15.0. The memory settings as atlas-core holds them. episodes and episode_retention_days since 1.16.0. */
+export type MemorySettings = {
+  inject: boolean;
+  auto_extract: boolean;
+  extracted_retention_days: 7 | 30 | 90 | 365;
+  episodes: boolean;
+  episode_retention_days: 7 | 30 | 90;
+};
+
+/** Since 1.15.0. Delete every row. Remote device only; allowed in privacy mode; a step-up token spent once (STEP_UP_REQUIRED). atlas-core logs the count only. Backups keep deleted rows for their retention window (PLAN §2.7). */
+export type MemoryWipe = {
+  step_up_token: string;
+};
+
+/** Since 1.15.0. One stored row for the Memory tab. category since 1.16.0. */
+export type MemoryRow = {
+  id: MemoryId;
+  /** Rendered as plain text: no Markdown, no links. A tainted row's text came from untrusted content and is shown as such. */
+  text: string;
+  pinned: boolean;
+  /** Written from untrusted content. Can be forgotten, not pinned or edited. */
+  tainted: boolean;
+  /** Unix ms of the write or the last edit. */
+  created_at: number;
+  /** Since 1.16.0. fact: something the owner said, or text stored from outside (see tainted). episode: a note ATLAS wrote from the owner's own lines over a quiet stretch; never tainted, never pinned, never shown to the planner, and it can only be forgotten. */
+  category: "fact" | "episode";
+  /** Unix ms. Absent when the row is kept until deleted. */
+  expires_at?: number;
+};
+
+/** Since 1.15.0. Answers memory.list (remote device only, not in privacy mode, at most 30 a minute). Non-expired rows, pinned first then newest, at most 200; truncated when more were left out. To the asking device only; never in sync.snapshot; withheld in privacy mode. */
+export type MemoryListed = {
+  rows: MemoryRow[];
+  settings: MemorySettings;
+  truncated: boolean;
+};
+
 /** Payload type of each server -> client event. */
 export interface ServerPayloads {
   "state.changed": StateChanged;
@@ -853,12 +949,14 @@ export interface ServerPayloads {
   "pairing.redeemed": PairingRedeemed;
   "devices.listed": DevicesListed;
   "task.trail": TaskTrail;
+  "memory.exported": MemoryExported;
+  "memory.listed": MemoryListed;
 }
 
 /** Payload type of each client -> server message. */
 export interface ClientPayloads {
   "text.input": TextInput;
-  "ptt.start": Empty;
+  "ptt.start": PttStart;
   "ptt.stop": PttStop;
   "ptt.audio": PttAudio;
   "action.decide": ActionDecide;
@@ -882,4 +980,11 @@ export interface ClientPayloads {
   "device.list": Empty;
   "device.revoke": DeviceRevoke;
   "task.trail.get": TaskTrailGet;
+  "memory.export": MemoryExport;
+  "memory.list": Empty;
+  "memory.forget": MemoryForget;
+  "memory.pin": MemoryPin;
+  "memory.edit": MemoryEdit;
+  "memory.settings": MemorySettingsSet;
+  "memory.wipe": MemoryWipe;
 }

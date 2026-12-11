@@ -20,7 +20,7 @@ After reboot:
 findmnt -no FSTYPE,OPTIONS / | head -1          # expect overlay
 findmnt -no FSTYPE /var/lib/atlas               # expect ext4
 systemctl --failed                              # empty
-sudo /var/lib/atlas/current/deploy/provisioning/pi-verify.sh   # if present
+sudo ~/atlas-deploy/provisioning/pi-verify.sh   # the Pi's copy of deploy/; releases don't contain it
 ```
 
 Details: [pi-bringup.md](pi-bringup.md) step 11.

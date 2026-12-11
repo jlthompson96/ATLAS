@@ -4,7 +4,7 @@
 - **Author:** Claude Code session with the owner (Phase 4 start: portfolio first, on the Mac)
 - **Contract:** `contracts/services.md` (now 1.6.0)
 - **Bump:** MINOR, to **1.7.0** (one new listener; nothing existing changes)
-- **Status:** Approved by the owner 2026-11-29, applied in services.md 1.7.0
+- **Status:** Approved by the owner 2026-11-29, applied in services.md 1.7.0. **Errata 2026-12-10 (events.v1 1.14.1):** the "unless allowed" kiosk exception below was never implemented. A kiosk is always `FORBIDDEN_DEVICE` for portfolio unlock.
 
 ## What
 

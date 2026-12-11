@@ -30,7 +30,8 @@ IDLE_TIMEOUT_S: Final = 60.0
 MAX_REQUEST_BYTES: Final = 8_192
 MAX_REDIRECT: Final = 2048
 FLOW_TTL_MS: Final = 10 * 60 * 1000
-# Registered in the vendor developer console; paste lands here after consent (Google-style).
+# Used when the vendor's client JSON has no redirect_uri. Oura accepts it; Withings refuses localhost and IP callbacks,
+# so a Withings client carries its own https redirect_uri (rotate-credentials.md).
 DEFAULT_REDIRECT_URI: Final = "http://127.0.0.1:8766/health/callback"
 
 
@@ -40,6 +41,16 @@ def _reply(**fields: Any) -> bytes:
 
 def _now_ms() -> int:
     return time.time_ns() // 1_000_000
+
+
+def valid_redirect_uri(value: object) -> bool:
+    """An absolute http(s) URL with a host, no whitespace or control characters, at most MAX_REDIRECT long."""
+    if not isinstance(value, str) or not 1 <= len(value) <= MAX_REDIRECT:
+        return False
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        return False
+    parsed = urlparse(value)
+    return parsed.scheme in ("http", "https") and bool(parsed.hostname) and not parsed.fragment
 
 
 def _code_from_redirect(url: str, expected_state: str) -> str:
@@ -178,10 +189,11 @@ class HealthServer:
         if client is None:
             return _reply(ok=False, code="NOT_AVAILABLE", message=f"{vendor} OAuth client not configured")
         state = secrets.token_urlsafe(24)
+        redirect_uri = client.get("redirect_uri") or self._redirect_uri
         if vendor == "withings":
-            url = withings_consent_url(client["client_id"], self._redirect_uri, state)
+            url = withings_consent_url(client["client_id"], redirect_uri, state)
         else:
-            url = oura_consent_url(client["client_id"], self._redirect_uri, state)
+            url = oura_consent_url(client["client_id"], redirect_uri, state)
         now = self._clock()
         flow_id = f"h-{vendor}-{now}"
         self._flows[vendor] = {
@@ -190,7 +202,7 @@ class HealthServer:
             "expires_at": now + FLOW_TTL_MS,
             "consent_url": url,
             "state": state,
-            "redirect_uri": self._redirect_uri,
+            "redirect_uri": redirect_uri,
         }
         return _reply(ok=True, flow_id=flow_id, consent_url=url, vendor=vendor, expires_at=now + FLOW_TTL_MS)
 

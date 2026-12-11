@@ -35,6 +35,11 @@ const TTS_VOICE: readonly TtsVoiceSetting[] = [
 const FAHRENHEIT_REGIONS: ReadonlySet<string> = new Set(['US', 'PR', 'GU', 'VI', 'AS', 'MP', 'UM', 'BS', 'BZ', 'KY', 'PW', 'LR', 'FM', 'MH']);
 
 /** The unit a browser locale such as `en-US` implies; Celsius when the region can't be told. */
+/** The reply units (events.v1 1.17.0) that go with a temperature unit: Fahrenheit replies use °F and mph. */
+export function replyUnitsFor(unit: TemperatureUnit): 'metric' | 'imperial' {
+  return unit === 'f' ? 'imperial' : 'metric';
+}
+
 export function localeTemperatureUnit(locale: string): TemperatureUnit {
   try {
     const region = new Intl.Locale(locale).maximize().region;

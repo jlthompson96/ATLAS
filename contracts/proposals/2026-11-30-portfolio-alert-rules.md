@@ -4,7 +4,7 @@
 - **Author:** Claude Code session with the owner (Phase 4, portfolio on the Mac)
 - **Contracts:** `contracts/events.v1.schema.json` (now 1.6.0), `contracts/services.md` (now 1.7.1), the code catalogue and "Portfolio" notes in `contracts/README.md`
 - **Bumps:** events.v1 MINOR to **1.7.0** (one new client message, two new optional fields, all additive); services.md PATCH to **1.7.2** (the `market.sock` row lists every operation and code it answers; no new listener)
-- **Status:** Approved by the owner 2026-11-30, applied in events.v1 1.7.0 and services.md 1.7.2. Owner decisions taken 2026-11-30: no PIN for rule changes; "and N more" totals rather than bigger caps.
+- **Status:** Approved by the owner 2026-11-30, applied in events.v1 1.7.0 and services.md 1.7.2. Owner decisions taken 2026-11-30: no PIN for rule changes; "and N more" totals rather than bigger caps. **Errata 2026-12-10 (events.v1 1.14.1):** the "unless allowed" kiosk exception below was never implemented. A kiosk is always `FORBIDDEN_DEVICE` for alert-rule changes.
 
 ## What
 

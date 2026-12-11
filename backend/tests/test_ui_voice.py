@@ -116,6 +116,18 @@ def test_a_recording_is_transcribed_and_handed_to_core() -> None:
     run(go())
 
 
+def test_privacy_mode_is_told_to_core_with_the_transcript() -> None:
+    async def go() -> None:
+        r = Rig()
+        r.desk.privacy_on = lambda _device: True
+        assert (await r.desk.start("dev-a")).ok
+        await r.record("dev-a", SECOND * 2)
+        assert (await r.desk.stop("dev-a")).ok
+        assert r.core[-1] == ("voice.input", {"device_id": "dev-a", "text": "what time is it", "privacy": True})
+
+    run(go())
+
+
 def test_one_recording_at_a_time() -> None:
     async def go() -> None:
         r = Rig()

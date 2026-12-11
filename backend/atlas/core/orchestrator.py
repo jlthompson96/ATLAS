@@ -50,6 +50,7 @@ from atlas.llm.interface import (
     ToolCall,
     ToolSpec,
 )
+from atlas.memory.inject import injection_parts
 from atlas.policy.engine import ArgTaint, PolicyInput, Verdict, decide
 from atlas.policy.types import Context
 
@@ -154,6 +155,12 @@ class Orchestrator:
             SYSTEM_PROMPT if persona == DEFAULT_PERSONA else TrustedText(compose_system_prompt(persona))
         )
         self._registries: dict[Context, ToolRegistry] = {}
+        #: ``inject`` in memory-settings.json (events.v1 1.15.0). Off: rows are kept but not shown to the model.
+        self.inject_memory = True
+
+    @property
+    def backend(self) -> LLMBackend:
+        return self._backend
 
     @property
     def deps(self) -> ToolDeps:
@@ -195,6 +202,7 @@ class Orchestrator:
         context: Context = Context.INTERACTIVE,
         correlation_id: str | None = None,
         history: Sequence[tuple[str, tuple[PromptPart, ...]]] = (),
+        units: str = "metric",
     ) -> Outcome:
         if context not in (Context.INTERACTIVE, Context.UNATTENDED):
             raise ValueError("the planner runs only in the interactive or unattended context")
@@ -207,6 +215,7 @@ class Orchestrator:
             deadline=self._monotonic() + budget.wall_s,
             audit=self._audit,
             request_text=text,
+            units=units,
         )
         # Drop expired variables and items the index no longer holds, with their fingerprints (F2, F8).
         store.prune(self._deps.index.resource_ids())
@@ -214,6 +223,17 @@ class Orchestrator:
         specs = registry.specs()
         corpus = [s.description for s in specs] + [str(s.parameters) for s in specs]
         planner = PlannerContext(self._system_prompt, store, corpus)
+        remembered = (
+            injection_parts(
+                self._deps.memory,
+                store.index,
+                self._deps.index.list(None, limit=self._deps.index.MAX_ITEMS, unread_only=False),
+            )
+            if self.inject_memory
+            else None
+        )
+        if remembered is not None:
+            planner.add_user_parts(remembered)
         for earlier, reply in tuple(history)[-MAX_HISTORY_TURNS:]:
             if isinstance(earlier, str) and earlier:
                 planner.add_exchange(earlier, reply)

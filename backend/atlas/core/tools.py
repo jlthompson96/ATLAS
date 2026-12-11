@@ -17,6 +17,8 @@ import asyncio
 import contextlib
 import hashlib
 import logging
+import math
+import re
 import secrets
 import time
 from abc import ABC, abstractmethod
@@ -89,6 +91,7 @@ class RequestCtx:
     audit: AuditSink
     influence: Provenance = EMPTY_PROVENANCE
     request_text: str = ""  # the owner's own words for this request (get_portfolio: amounts only when asked, D23)
+    units: str = "metric"  # what the asking device reads (events.v1 1.17.0): "metric" or "imperial"
     calls: Counter[str] = field(default_factory=Counter)
     proposals: int = 0
     tokens: int = 0
@@ -934,24 +937,36 @@ class McpWeather(Tool):
         label = str(result.get("location_label") or "home")[:40]
         condition = str(result.get("condition") or "Unknown").replace(" ", "-")[:40]
 
-        def _n(key: str) -> str:
+        imperial = rc.units == "imperial"  # converted here, so the model never does the arithmetic (1.17.0)
+
+        def _n(key: str, convert: Callable[[float], float]) -> str:
             value = result.get(key)
-            if isinstance(value, (int, float)) and not isinstance(value, bool):
-                return f"{float(value):.1f}"
-            return "?"
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+                return f"{convert(float(value)) if imperial else float(value):.1f}"
+            return "n/a"  # gen() refuses "?"
 
         return text_output(
             gen(
-                "weather at {label}: {temp} C (feels {feels}), {condition}, high {high} / low {low}, wind {wind} kph",
+                "weather at {label}: {temp} {t} (feels {feels}), {condition}, high {high} / low {low}, wind {wind} {w}",
                 label=label,
-                temp=_n("temp_c"),
-                feels=_n("feels_like_c"),
+                temp=_n("temp_c", c_to_f),
+                t="F" if imperial else "C",
+                feels=_n("feels_like_c", c_to_f),
                 condition=condition,
-                high=_n("high_c"),
-                low=_n("low_c"),
-                wind=_n("wind_kph"),
+                high=_n("high_c", c_to_f),
+                low=_n("low_c", c_to_f),
+                wind=_n("wind_kph", kph_to_mph),
+                w="mph" if imperial else "kph",
             )
         )
+
+
+def c_to_f(c: float) -> float:
+    return c * 9 / 5 + 32
+
+
+def kph_to_mph(kph: float) -> float:
+    return kph * 0.621371  # the factor the HUD's Weather panel uses (frontend/hud/src/lib/panels/weather.ts)
 
 
 class McpSearch(Tool):
@@ -983,12 +998,43 @@ class McpSearch(Tool):
         return text_output(gen("queued search as research task {task_id}", task_id=task.task_id))
 
 
+_DAY_RE: Final = re.compile(r"\d{4}-\d{2}-\d{2}")
+_TITLE_UNSAFE: Final = re.compile(r"[^A-Za-z0-9 _.,:;/@+=()\[\]'#-]+")
+
+
+def _fig_num(block: Mapping[str, Any], key: str, convert: Callable[[float], float] | None = None) -> str:
+    """One figure for gen(): a finite number (converted if asked), one decimal unless whole; else "n/a"."""
+    value = block.get(key)
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value):
+        return "n/a"  # gen() refuses "?"
+    number = convert(float(value)) if convert is not None else float(value)
+    return str(int(number)) if number.is_integer() else f"{number:.1f}"
+
+
+def _fig_day(block: Mapping[str, Any], key: str) -> str:
+    value = block.get(key)
+    return value if isinstance(value, str) and _DAY_RE.fullmatch(value) else "unknown day"
+
+
+def _fig_title(block: Mapping[str, Any], key: str) -> str:
+    """A workout title cut down to what gen() accepts: other characters become spaces, at most 80."""
+    value = block.get(key)
+    if not isinstance(value, str):
+        return "untitled"
+    cleaned = " ".join(_TITLE_UNSAFE.sub(" ", value).split())[:80].strip()
+    return cleaned or "untitled"
+
+
+def kg_to_lb(kg: float) -> float:
+    return kg * 2.20462
+
+
 class GetWithings(Tool):
     name = "get_withings"
     tag = ToolTag.READ
     description = (
-        "The owner's latest Withings daily figures (weight and related measures) held by ATLAS. "
-        "Repeat the numbers; do not invent measurements."
+        "The owner's latest Withings weight and the day it was measured, held by ATLAS. Weight is the only "
+        "Withings figure ATLAS has: repeat it with its day and unit; do not mention or invent other measures."
     )
     args = Obj({})
 
@@ -1000,16 +1046,25 @@ class GetWithings(Tool):
         block = fig.get("withings") if isinstance(fig, dict) else None
         if not isinstance(block, dict) or not block:
             return text_output(t("withings: not connected or no recent figures"))
-        parts = [f"{k}={v}" for k, v in sorted(block.items()) if k != "source"]
-        return text_output(gen("withings: {body}", body=", ".join(parts)[:400] or "no fields"))
+        if _fig_num(block, "weight_kg") == "n/a":
+            return text_output(t("withings: connected, but no weight among the recent measures"))
+        imperial = rc.units == "imperial"  # events.v1 1.17.0: converted here, never by the model
+        return text_output(
+            gen(
+                "withings: weight {weight} {unit}, measured {day}",
+                weight=_fig_num(block, "weight_kg", kg_to_lb if imperial else None),
+                unit="lb" if imperial else "kg",
+                day=_fig_day(block, "weight_day"),
+            )
+        )
 
 
 class GetOura(Tool):
     name = "get_oura"
     tag = ToolTag.READ
     description = (
-        "The owner's latest Oura daily scores (sleep, readiness, activity) held by ATLAS. "
-        "Repeat the numbers; do not invent scores."
+        "The owner's latest Oura daily scores (sleep, readiness, activity; 0 to 100) and their days, held by "
+        "ATLAS. Repeat the numbers; do not invent scores."
     )
     args = Obj({})
 
@@ -1021,16 +1076,26 @@ class GetOura(Tool):
         block = fig.get("oura") if isinstance(fig, dict) else None
         if not isinstance(block, dict) or not block:
             return text_output(t("oura: not connected or no recent figures"))
-        parts = [f"{k}={v}" for k, v in sorted(block.items()) if k != "source"]
-        return text_output(gen("oura: {body}", body=", ".join(parts)[:400] or "no fields"))
+        return text_output(
+            gen(
+                "oura: sleep score {sleep} ({sleep_day}), readiness score {ready} ({ready_day}), "
+                "activity score {act} ({act_day}); n/a means no score",
+                sleep=_fig_num(block, "sleep_score"),
+                sleep_day=_fig_day(block, "sleep_day"),
+                ready=_fig_num(block, "readiness_score"),
+                ready_day=_fig_day(block, "readiness_day"),
+                act=_fig_num(block, "activity_score"),
+                act_day=_fig_day(block, "activity_day"),
+            )
+        )
 
 
 class GetHevy(Tool):
     name = "get_hevy"
     tag = ToolTag.READ
     description = (
-        "The owner's latest Hevy workout summary held by ATLAS (title, day, exercise and set counts). "
-        "Repeat those fields; do not invent workouts or set details."
+        "The owner's latest Hevy workout summary held by ATLAS (title, day, duration, exercise and set counts). "
+        "Repeat those fields; do not invent workouts, weights or set details."
     )
     args = Obj({})
 
@@ -1040,10 +1105,19 @@ class GetHevy(Tool):
     async def run(self, args: Mapping[str, Any], prepared: Prepared, decision: Decision, rc: RequestCtx) -> ToolOutput:
         fig = self._health.latest
         block = fig.get("hevy") if isinstance(fig, dict) else None
-        if not isinstance(block, dict) or not block:
+        if not isinstance(block, dict) or "last_day" not in block:
             return text_output(t("hevy: not connected or no recent workout"))
-        parts = [f"{k}={v}" for k, v in sorted(block.items()) if k != "source"]
-        return text_output(gen("hevy: {body}", body=", ".join(parts)[:400] or "no fields"))
+        return text_output(
+            gen(
+                "hevy: last workout {title} on {day}, {minutes} minutes, {exercises} exercises, {sets} sets; "
+                "n/a means not recorded",
+                title=_fig_title(block, "last_title"),
+                day=_fig_day(block, "last_day"),
+                minutes=_fig_num(block, "duration_min"),
+                exercises=_fig_num(block, "exercise_count"),
+                sets=_fig_num(block, "set_count"),
+            )
+        )
 
 
 class QueueResearch(Tool):

@@ -3,7 +3,7 @@
   "$id": "urn:atlas:contracts:events:v1",
   "title": "ATLAS backend <-> HUD event stream, v1",
   "description": "Every WebSocket text frame on /ws/events is one JSON envelope. Validate server->client frames against #/$defs/ServerMessage and client->server frames against #/$defs/ClientMessage. Source: PLAN.md §4.5. Versioning rules: contracts/README.md.",
-  "x-atlas-schema-revision": "1.13.0",
+  "x-atlas-schema-revision": "1.17.0",
   "oneOf": [
     { "$ref": "#/$defs/ServerMessage" },
     { "$ref": "#/$defs/ClientMessage" }
@@ -39,7 +39,8 @@
                 "action.pending", "action.resolved", "alert", "privacy.mode",
                 "clock.pong", "sync.snapshot", "stepup.granted", "request.result",
                 "tts.audio", "portfolio.preview", "google.reauth.state", "health.reauth.state",
-                "pairing.code", "pairing.redeemed", "devices.listed", "task.trail"
+                "pairing.code", "pairing.redeemed", "devices.listed", "task.trail",
+                "memory.exported", "memory.listed"
               ]
             }
           }
@@ -67,7 +68,9 @@
         { "if": { "properties": { "type": { "const": "pairing.code" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PairingCode" } } } },
         { "if": { "properties": { "type": { "const": "pairing.redeemed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PairingRedeemed" } } } },
         { "if": { "properties": { "type": { "const": "devices.listed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/DevicesListed" } } } },
-        { "if": { "properties": { "type": { "const": "task.trail" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/TaskTrail" } } } }
+        { "if": { "properties": { "type": { "const": "task.trail" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/TaskTrail" } } } },
+        { "if": { "properties": { "type": { "const": "memory.exported" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryExported" } } } },
+        { "if": { "properties": { "type": { "const": "memory.listed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryListed" } } } }
       ]
     },
 
@@ -84,13 +87,14 @@
                 "portfolio.import", "portfolio.import.decide", "portfolio.alert_rule",
                 "google.reauth", "health.reauth", "markets.refresh",
                 "pairing.create", "pairing.cancel", "device.list", "device.revoke",
-                "task.trail.get"
+                "task.trail.get", "memory.export",
+                "memory.list", "memory.forget", "memory.pin", "memory.edit", "memory.settings", "memory.wipe"
               ]
             }
           }
         },
         { "if": { "properties": { "type": { "const": "text.input" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/TextInput" } } } },
-        { "if": { "properties": { "type": { "const": "ptt.start" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/Empty" } } } },
+        { "if": { "properties": { "type": { "const": "ptt.start" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PttStart" } } } },
         { "if": { "properties": { "type": { "const": "ptt.stop" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PttStop" } } } },
         { "if": { "properties": { "type": { "const": "ptt.audio" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PttAudio" } } } },
         { "if": { "properties": { "type": { "const": "action.decide" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/ActionDecide" } } } },
@@ -113,7 +117,14 @@
         { "if": { "properties": { "type": { "const": "pairing.cancel" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/PairingCancel" } } } },
         { "if": { "properties": { "type": { "const": "device.list" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/Empty" } } } },
         { "if": { "properties": { "type": { "const": "device.revoke" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/DeviceRevoke" } } } },
-        { "if": { "properties": { "type": { "const": "task.trail.get" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/TaskTrailGet" } } } }
+        { "if": { "properties": { "type": { "const": "task.trail.get" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/TaskTrailGet" } } } },
+        { "if": { "properties": { "type": { "const": "memory.export" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryExport" } } } },
+        { "if": { "properties": { "type": { "const": "memory.list" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/Empty" } } } },
+        { "if": { "properties": { "type": { "const": "memory.forget" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryForget" } } } },
+        { "if": { "properties": { "type": { "const": "memory.pin" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryPin" } } } },
+        { "if": { "properties": { "type": { "const": "memory.edit" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryEdit" } } } },
+        { "if": { "properties": { "type": { "const": "memory.settings" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemorySettingsSet" } } } },
+        { "if": { "properties": { "type": { "const": "memory.wipe" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryWipe" } } } }
       ]
     },
 
@@ -824,7 +835,7 @@
         "device_id": { "$ref": "#/$defs/Id" },
         "role": { "enum": ["kiosk", "remote"] },
         "can_approve": { "type": "boolean", "description": "False for the kiosk by default (AP-4)." },
-        "can_unlock_portfolio": { "type": "boolean", "description": "False for the kiosk unless allowed in settings (§4.5)." },
+        "can_unlock_portfolio": { "type": "boolean", "description": "False for a kiosk. Only a remote device may unlock or change the portfolio (FORBIDDEN_DEVICE otherwise). There is no settings exception." },
         "can_talk": { "type": "boolean", "description": "Whether this device may use push-to-talk (ADR 0003). Absent: the server didn't say (before 1.3.0)." }
       }
     },
@@ -898,6 +909,15 @@
       "then": { "required": ["code"] }
     },
 
+    "ReplyUnits": {
+      "enum": ["metric", "imperial"],
+      "description": "Units the asking device reads, from the HUD's temperature setting: metric = °C and km/h, imperial = °F and mph. Absent means metric. Tools give measurements in this unit so the model never converts (contracts/README.md, reply units; since 1.17.0)."
+    },
+    "PttStart": {
+      "type": "object", "additionalProperties": false,
+      "description": "Start a tap-to-talk recording. Empty, or with the units the reply should use (since 1.17.0).",
+      "properties": { "units": { "$ref": "#/$defs/ReplyUnits" } }
+    },
     "Empty": { "type": "object", "additionalProperties": false, "properties": {} },
     "PttStop": {
       "type": "object", "additionalProperties": false,
@@ -913,7 +933,8 @@
     },
     "TextInput": {
       "type": "object", "additionalProperties": false, "required": ["text"],
-      "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 2000, "x-atlas-sensitive": true, "description": "What the user typed. Content: never logged (redact_for_log; contracts/README.md, free-text client strings)." } }
+      "properties": { "text": { "type": "string", "minLength": 1, "maxLength": 2000, "x-atlas-sensitive": true, "description": "What the user typed. Content: never logged (redact_for_log; contracts/README.md, free-text client strings)." },
+        "units": { "$ref": "#/$defs/ReplyUnits" } }
     },
     "ActionDecide": {
       "type": "object", "additionalProperties": false, "required": ["action_id", "decision", "payload_sha256", "step_up_token"],
@@ -938,7 +959,7 @@
     "PortfolioUnlock": {
       "type": "object", "additionalProperties": false, "required": ["passphrase"],
       "properties": { "passphrase": { "type": "string", "minLength": 1, "maxLength": 1024, "x-atlas-sensitive": true } },
-      "description": "Never logged, never sent to an LLM, rate-limited; refused from the kiosk unless allowed (§4.5)."
+      "description": "Never logged, never sent to an LLM, rate-limited. A kiosk is FORBIDDEN_DEVICE: only a remote device may unlock the portfolio. There is no settings exception."
     },
     "PortfolioImport": {
       "type": "object", "additionalProperties": false, "required": ["csv"],
@@ -1216,6 +1237,98 @@
         },
         "unattended": { "type": "boolean", "description": "started." },
         "fallback": { "type": "boolean", "description": "summarized: the model gave no usable summary and the short fallback was used." }
+      }
+    },
+    "MemoryExport": {
+      "type": "object", "additionalProperties": false, "required": ["format", "step_up_token"],
+      "description": "Since 1.14.0 (proposal 2026-12-10-memory-export). Ask for a markdown copy of non-expired memories. Only from a remote device (FORBIDDEN_DEVICE on the kiosk), not in privacy mode (PRIVACY_MODE), with a step-up token spent once (STEP_UP_REQUIRED). format is markdown. On ok, memory.exported follows to this device only. The text is never logged and is not part of sync.snapshot.",
+      "properties": {
+        "format": { "const": "markdown" },
+        "step_up_token": { "type": "string", "pattern": "^[A-Za-z0-9_-]{16,128}$", "x-atlas-sensitive": true }
+      }
+    },
+    "MemoryExported": {
+      "type": "object", "additionalProperties": false, "required": ["format", "markdown", "filename", "count", "truncated"],
+      "description": "Since 1.14.0. The markdown export. Answers memory.export; to the asking device only; never in sync.snapshot; withheld in privacy mode. markdown is the whole file (sensitive: it is the memories). filename is the download name. count is how many non-expired rows are in the file. truncated is true when the file was cut so the frame stays under the WebSocket limit.",
+      "properties": {
+        "format": { "const": "markdown" },
+        "markdown": { "type": "string", "maxLength": 200000, "x-atlas-sensitive": true },
+        "filename": { "const": "atlas-memories.md" },
+        "count": { "type": "integer", "minimum": 0, "maximum": 100000 },
+        "truncated": { "type": "boolean" }
+      }
+    },
+    "MemoryId": {
+      "type": "string", "pattern": "^memory:row/[0-9]{1,12}$",
+      "description": "Since 1.15.0. A memory row, named as the audit log already names it (memory:row/17)."
+    },
+    "MemoryForget": {
+      "type": "object", "additionalProperties": false, "required": ["id"],
+      "description": "Since 1.15.0 (proposal 2026-12-10-memory-tab). Forget one row, trusted or not. Remote device only (FORBIDDEN_DEVICE on the kiosk). Allowed in privacy mode: it only deletes. No PIN. A row that does not exist or has expired: UNKNOWN_MEMORY.",
+      "properties": { "id": { "$ref": "#/$defs/MemoryId" } }
+    },
+    "MemoryPin": {
+      "type": "object", "additionalProperties": false, "required": ["id", "pinned"],
+      "description": "Since 1.15.0. Pin a trusted row (kept until deleted) or unpin it (it expires extracted_retention_days from now). The flag and the expiry change together. An untrusted row or an episode note: INVALID_MESSAGE. Remote device only; refused in privacy mode (PRIVACY_MODE); UNKNOWN_MEMORY.",
+      "properties": { "id": { "$ref": "#/$defs/MemoryId" }, "pinned": { "type": "boolean" } }
+    },
+    "MemoryEdit": {
+      "type": "object", "additionalProperties": false, "required": ["id", "text"],
+      "description": "Since 1.15.0. Replace a trusted row's text with the owner's. It stays trusted, its provenance is this edit, and a pinned row stays pinned. Whitespace is collapsed; text with '$', or nothing left after cleaning: INVALID_MESSAGE. An untrusted row or an episode note: INVALID_MESSAGE. Remote device only; refused in privacy mode; UNKNOWN_MEMORY. text is sensitive.",
+      "properties": {
+        "id": { "$ref": "#/$defs/MemoryId" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 500, "x-atlas-sensitive": true }
+      }
+    },
+    "MemorySettingsSet": {
+      "type": "object", "additionalProperties": false, "minProperties": 1,
+      "description": "Since 1.15.0. Change memory settings (atlas-core keeps them in memory-settings.json). Only the fields sent change. Remote device only. Allowed in privacy mode: it shows no rows. Answered by request.result; the current settings come with memory.listed.",
+      "properties": {
+        "inject": { "type": "boolean", "description": "Put trusted rows on each planner turn. Off keeps the rows." },
+        "auto_extract": { "type": "boolean", "description": "Learn facts from the owner's own words." },
+        "extracted_retention_days": { "enum": [7, 30, 90, 365], "description": "How long a learned (unpinned) row lives. Applies to rows learned or unpinned from now on." },
+        "episodes": { "type": "boolean", "description": "Since 1.16.0. After a quiet stretch, write a short note of what the owner said (his own lines only; never while the desktop is asleep). Off by default." },
+        "episode_retention_days": { "enum": [7, 30, 90], "description": "Since 1.16.0. How long an episode note lives. Applies to notes written from now on." }
+      }
+    },
+    "MemorySettings": {
+      "type": "object", "additionalProperties": false, "required": ["inject", "auto_extract", "extracted_retention_days", "episodes", "episode_retention_days"],
+      "description": "Since 1.15.0. The memory settings as atlas-core holds them. episodes and episode_retention_days since 1.16.0.",
+      "properties": {
+        "inject": { "type": "boolean" },
+        "auto_extract": { "type": "boolean" },
+        "extracted_retention_days": { "enum": [7, 30, 90, 365] },
+        "episodes": { "type": "boolean" },
+        "episode_retention_days": { "enum": [7, 30, 90] }
+      }
+    },
+    "MemoryWipe": {
+      "type": "object", "additionalProperties": false, "required": ["step_up_token"],
+      "description": "Since 1.15.0. Delete every row. Remote device only; allowed in privacy mode; a step-up token spent once (STEP_UP_REQUIRED). atlas-core logs the count only. Backups keep deleted rows for their retention window (PLAN §2.7).",
+      "properties": {
+        "step_up_token": { "type": "string", "pattern": "^[A-Za-z0-9_-]{16,128}$", "x-atlas-sensitive": true }
+      }
+    },
+    "MemoryRow": {
+      "type": "object", "additionalProperties": false, "required": ["id", "text", "pinned", "tainted", "created_at", "category"],
+      "description": "Since 1.15.0. One stored row for the Memory tab. category since 1.16.0.",
+      "properties": {
+        "id": { "$ref": "#/$defs/MemoryId" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000, "x-atlas-sensitive": true, "description": "Rendered as plain text: no Markdown, no links. A tainted row's text came from untrusted content and is shown as such." },
+        "pinned": { "type": "boolean" },
+        "tainted": { "type": "boolean", "description": "Written from untrusted content. Can be forgotten, not pinned or edited." },
+        "created_at": { "type": "integer", "minimum": 0, "description": "Unix ms of the write or the last edit." },
+        "category": { "enum": ["fact", "episode"], "description": "Since 1.16.0. fact: something the owner said, or text stored from outside (see tainted). episode: a note ATLAS wrote from the owner's own lines over a quiet stretch; never tainted, never pinned, never shown to the planner, and it can only be forgotten." },
+        "expires_at": { "type": "integer", "minimum": 0, "description": "Unix ms. Absent when the row is kept until deleted." }
+      }
+    },
+    "MemoryListed": {
+      "type": "object", "additionalProperties": false, "required": ["rows", "settings", "truncated"],
+      "description": "Since 1.15.0. Answers memory.list (remote device only, not in privacy mode, at most 30 a minute). Non-expired rows, pinned first then newest, at most 200; truncated when more were left out. To the asking device only; never in sync.snapshot; withheld in privacy mode.",
+      "properties": {
+        "rows": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/MemoryRow" } },
+        "settings": { "$ref": "#/$defs/MemorySettings" },
+        "truncated": { "type": "boolean" }
       }
     }
   }

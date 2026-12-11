@@ -24,7 +24,7 @@ from atlas.ui_server.devices import Device
 from atlas.ui_server.model import Model
 from atlas.ui_server.pin import PinVerifier
 from atlas.ui_server.protocol import Contract, ContractViolation, Sequencer, StreamChecker, now_ms, redact_for_log
-from atlas.ui_server.voice import VoiceDesk
+from atlas.ui_server.voice import REPLY_UNITS, VoiceDesk
 
 log = logging.getLogger("atlas.ui")
 Json = dict[str, Any]
@@ -35,6 +35,8 @@ REAUTH_STARTS: Final = 5  # per device per 10 minutes (events.v1 1.8.0 GoogleRea
 REAUTH_WINDOW_S: Final = 600.0
 TRAIL_GETS: Final = 60  # per device per minute (events.v1 1.12.0 TaskTrailGet)
 TRAIL_WINDOW_S: Final = 60.0
+MEMORY_LISTS: Final = 30  # per device per minute (events.v1 1.15.0 memory.list)
+MEMORY_WINDOW_S: Final = 60.0
 REAUTH_POLL_S: Final = 2.0  # a flow that can finish on its own (same machine): check its state this often
 INACTIVITY_S: Final = {"remote": 300.0, "kiosk": 600.0}  # PLAN.md section 4.6
 NO_ACTIVITY: Final = frozenset({"clock.ping", "sync.request"})
@@ -116,6 +118,12 @@ _FLOW_ID: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
 _HEALTH_VENDOR: Final = frozenset({"withings", "oura"})
 
 
+def _units(p: Json) -> Json:
+    """``units`` for the core.sock body, if the HUD sent a valid one (events.v1 1.17.0). Absent means metric."""
+    units = p.get("units")
+    return {"units": units} if units in REPLY_UNITS else {}
+
+
 def _consent_ok(consent: Json) -> bool:
     url, flow_id, expires = consent.get("consent_url"), consent.get("flow_id"), consent.get("expires_at")
     return (
@@ -181,6 +189,7 @@ class Session:
         self._snapshot_version = -1
         self._reauth_starts: list[float] = []
         self._trail_gets: list[float] = []
+        self._memory_lists: list[float] = []
         self._reauth_watch: asyncio.Task[None] | None = None
 
     # --- outgoing -------------------------------------------------------------------------------
@@ -679,6 +688,107 @@ class Session:
     async def _on_task_kill(self, seq: int, p: Json) -> None:
         await self._forward(seq, "task.kill", task_id=p["task_id"])
 
+    async def _on_memory_export(self, seq: int, p: Json) -> None:
+        """events.v1 1.14.0: a remote device, not in privacy mode, one spent step-up token."""
+        if self.device.role != "remote":
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "This device can't export memories")
+            return
+        if self.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_EXPORT)
+            return
+        token = p.get("step_up_token")
+        if not isinstance(token, str) or not self._step_up_ok(token):
+            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to export memories")
+            return
+        await self._spend(token)
+        reply = await self._forward(seq, "memory.export", format=p["format"])
+        if reply is None:
+            return
+        markdown, filename, count, truncated = (
+            reply.get("markdown"),
+            reply.get("filename"),
+            reply.get("count"),
+            reply.get("truncated"),
+        )
+        if (
+            not isinstance(markdown, str)
+            or not isinstance(filename, str)
+            or isinstance(count, bool)
+            or not isinstance(count, int)
+            or not isinstance(truncated, bool)
+        ):
+            log.error("memory export reply was not markdown")
+            return
+        await self.emit(
+            "memory.exported",
+            {
+                "format": "markdown",
+                "markdown": markdown,
+                "filename": filename,
+                "count": count,
+                "truncated": truncated,
+            },
+        )
+
+    # --- the Memory tab (events.v1 1.15.0; contracts/README.md "Memory tab") ---------------------------------
+
+    async def _memory_device_ok(self, seq: int, *, private_ok: bool) -> bool:
+        """A remote device; and, unless the message only deletes or shows nothing, not in privacy mode."""
+        if self.device.role != "remote":
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "Memories aren't managed on this device")
+            return False
+        if not private_ok and self.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_MEMORY)
+            return False
+        return True
+
+    async def _on_memory_list(self, seq: int, p: Json) -> None:
+        if not await self._memory_device_ok(seq, private_ok=False):
+            return
+        now = self._mono()
+        self._memory_lists = [t for t in self._memory_lists if now - t < MEMORY_WINDOW_S]
+        if len(self._memory_lists) >= MEMORY_LISTS:
+            await self._result(seq, False, "RATE_LIMITED", "Too many memory requests; try again in a minute")
+            return
+        self._memory_lists.append(now)
+        reply = await self._forward(seq, "memory.list")
+        if reply is None:
+            return
+        rows, settings = reply.get("rows"), reply.get("settings")
+        if not isinstance(rows, list) or not isinstance(settings, dict):
+            log.error("memory list reply was malformed")
+            return
+        # This device only; withheld in privacy mode; validated against events.v1 on the way out.
+        await self.emit(
+            "memory.listed", {"rows": rows[:200], "settings": settings, "truncated": reply.get("truncated") is True}
+        )
+
+    async def _on_memory_forget(self, seq: int, p: Json) -> None:
+        if await self._memory_device_ok(seq, private_ok=True):  # forgetting only deletes
+            await self._forward(seq, "memory.forget", row=p["id"])
+
+    async def _on_memory_pin(self, seq: int, p: Json) -> None:
+        if await self._memory_device_ok(seq, private_ok=False):
+            await self._forward(seq, "memory.pin", row=p["id"], pinned=p["pinned"])
+
+    async def _on_memory_edit(self, seq: int, p: Json) -> None:
+        if await self._memory_device_ok(seq, private_ok=False):
+            await self._forward(seq, "memory.edit", row=p["id"], text=p["text"])
+
+    async def _on_memory_settings(self, seq: int, p: Json) -> None:
+        if await self._memory_device_ok(seq, private_ok=True):  # a toggle shows no rows
+            await self._forward(seq, "memory.settings", **p)
+
+    async def _on_memory_wipe(self, seq: int, p: Json) -> None:
+        if not await self._memory_device_ok(seq, private_ok=True):  # wiping only deletes
+            return
+        token = p.get("step_up_token")
+        if not isinstance(token, str) or not self._step_up_ok(token):
+            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to wipe memories")
+            return
+        await self._spend(token)
+        await self._forward(seq, "memory.wipe")
+
     async def _on_task_trail_get(self, seq: int, p: Json) -> None:
         """events.v1 1.12.0 (contracts/README.md "Research trail"): a remote device, not in privacy mode."""
         if self.device.role != "remote":  # the trail names the pages a question led to: more than the panel shows
@@ -711,7 +821,14 @@ class Session:
         desk = self._backend.voice
         if desk is not None:
             desk.arm_text_speaker(self.device.device_id)
-        await self._forward(seq, "text.input", device_id=self.device.device_id, text=p["text"])
+        await self._forward(
+            seq,
+            "text.input",
+            device_id=self.device.device_id,
+            text=p["text"],
+            privacy=self.privacy.get("on") is True,
+            **_units(p),
+        )
 
     # --- voice (tap-to-talk, ADR 0003; rules in atlas.ui_server.voice) -----------------------------
 
@@ -723,7 +840,7 @@ class Session:
         if not self._backend.device_can_talk(self.device.device_id):
             await self._result(seq, False, "FORBIDDEN_DEVICE", "Voice is turned off for this device")
             return
-        out = await desk.start(self.device.device_id)
+        out = await desk.start(self.device.device_id, p.get("units"))
         await self._result(seq, out.ok, out.code, out.message)
 
     async def _on_ptt_audio(self, seq: int, p: Json) -> None:
