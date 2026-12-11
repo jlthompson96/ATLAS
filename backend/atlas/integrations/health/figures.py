@@ -7,6 +7,7 @@ import logging
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime
 from typing import Any, Final
 
 log = logging.getLogger("atlas.health.figures")
@@ -112,25 +113,40 @@ def fetch_withings_daily(access_token: str) -> dict[str, Any]:
     inner = doc.get("body")
     if not isinstance(inner, dict):
         return {}
-    # Prefer last weight (type 1) if present; never include raw provider blobs.
+    # The newest weight (type 1) and the day it was measured; never raw provider blobs. The order of measuregrps
+    # isn't relied on: the group with the latest date wins.
     out: dict[str, Any] = {"source": "withings"}
     groups = inner.get("measuregrps")
-    if isinstance(groups, list) and groups:
-        out["measure_groups"] = min(len(groups), 30)
-        for grp in groups[:5]:
+    best: tuple[int, float] | None = None
+    if isinstance(groups, list):
+        for grp in groups[:500]:
             if not isinstance(grp, dict):
                 continue
-            measures = grp.get("measures")
-            if not isinstance(measures, list):
+            date, measures = grp.get("date"), grp.get("measures")
+            if not isinstance(date, int) or isinstance(date, bool) or not isinstance(measures, list):
                 continue
             for m in measures:
-                if not isinstance(m, dict):
+                if not isinstance(m, dict) or m.get("type") != 1:
                     continue
-                if m.get("type") == 1 and isinstance(m.get("value"), int) and isinstance(m.get("unit"), int):
-                    # value * 10^unit kg
-                    out["weight_kg"] = round(m["value"] * (10 ** m["unit"]), 2)
-                    return out
+                value, unit = m.get("value"), m.get("unit")
+                if isinstance(value, int) and isinstance(unit, int) and -6 <= unit <= 0:
+                    kg = round(value * (10**unit), 2)  # value * 10^unit kg
+                    if 0 < kg < 1000 and (best is None or date > best[0]):
+                        best = (date, kg)
+    if best is not None:
+        out["weight_kg"] = best[1]
+        day = _local_day(best[0])
+        if day is not None:
+            out["weight_day"] = day
     return out
+
+
+def _local_day(epoch_s: int) -> str | None:
+    """The calendar day of a Unix time in the Pi's own time zone (the owner's), as YYYY-MM-DD."""
+    try:
+        return datetime.fromtimestamp(epoch_s).astimezone().date().isoformat()
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 def fetch_oura_daily(access_token: str) -> dict[str, Any]:
@@ -187,8 +203,11 @@ def fetch_hevy_last_workout(api_key: str) -> dict[str, Any]:
         out["last_title"] = title.strip()[:80]
     start = w.get("start_time")
     if isinstance(start, str) and len(start) >= 10:
-        # ISO date prefix only (no full timestamp prose in the planner).
-        out["last_day"] = start[:10]
+        # The day in the Pi's time zone: an evening workout's UTC date is often tomorrow. Date only, no timestamp.
+        try:
+            out["last_day"] = datetime.fromisoformat(start.replace("Z", "+00:00")).astimezone().date().isoformat()
+        except ValueError:
+            out["last_day"] = start[:10]
     exercises = w.get("exercises")
     if isinstance(exercises, list):
         out["exercise_count"] = min(len(exercises), 200)
@@ -203,9 +222,6 @@ def fetch_hevy_last_workout(api_key: str) -> dict[str, Any]:
     start_s, end_s = w.get("start_time"), w.get("end_time")
     if isinstance(start_s, str) and isinstance(end_s, str) and len(start_s) >= 19 and len(end_s) >= 19:
         try:
-            # Rough duration from ISO strings without importing datetime parsers that log.
-            from datetime import datetime
-
             t0 = datetime.fromisoformat(start_s.replace("Z", "+00:00"))
             t1 = datetime.fromisoformat(end_s.replace("Z", "+00:00"))
             secs = int((t1 - t0).total_seconds())
