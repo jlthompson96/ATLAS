@@ -23,7 +23,7 @@ from atlas.integrations.health.figures import (
     refresh_oura_token,
     refresh_withings_token,
 )
-from atlas.integrations.health.server import DEFAULT_REDIRECT_URI, HealthServer
+from atlas.integrations.health.server import DEFAULT_REDIRECT_URI, HealthServer, valid_redirect_uri
 from atlas.service_runtime import (
     DEFAULT_CONFIG_DIR,
     DEFAULT_CORE_SOCKET,
@@ -77,9 +77,18 @@ def _client_json(creds: Path, name: str) -> dict[str, str] | None:
     if not isinstance(doc, dict):
         return None
     cid, secret = doc.get("client_id"), doc.get("client_secret")
-    if isinstance(cid, str) and isinstance(secret, str) and cid and secret:
-        return {"client_id": cid, "client_secret": secret}
-    return None
+    if not (isinstance(cid, str) and isinstance(secret, str) and cid and secret):
+        return None
+    client = {"client_id": cid, "client_secret": secret}
+    # Optional: the callback registered with this vendor's app. Withings refuses localhost and IP addresses,
+    # so its app cannot register the default http://127.0.0.1 address (rotate-credentials.md).
+    redirect = doc.get("redirect_uri")
+    if redirect is not None:
+        if not valid_redirect_uri(redirect):
+            log.warning("%s: redirect_uri ignored (not an http(s) URL)", name)
+        else:
+            client["redirect_uri"] = redirect
+    return client
 
 
 def _token_from_cred(creds: Path, name: str) -> str | None:
