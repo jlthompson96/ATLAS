@@ -4,7 +4,7 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 
 ## Read this first
 
-**Update 2026-12-11.** The Pi runs **release 23** (`03e81bc`; the Pi's own release numbers, labelled by `ship-to-pi.sh status`). All 14 enabled services are active, now including `atlas-mcp` (weather, search) and `atlas-health` (Hevy live; Withings returns the weight; Oura not checked). Also live: durable memory and the Memory tab, replies in the HUD's temperature unit (events.v1 1.17.0), the fix for a saved request answered twice, and health replies that give weight in the HUD's unit with its day and name no other Withings measure (release 22). The read-only root **overlay is still OFF**: R2 ran in the same window. Finish C4, then A2 (overlay on, reboot). HOST: UNKNOWN is still undiagnosed ([desktop-powershell.md](docs/runbooks/desktop-powershell.md)).
+**Update 2026-12-11.** The Pi runs **release 23** (`03e81bc`; the Pi's own release numbers, labelled by `ship-to-pi.sh status`). All 14 enabled services are active, now including `atlas-mcp` (weather, search) and `atlas-health` (Hevy live; Withings returns the weight; Oura not checked). Also live: durable memory and the Memory tab, replies in the HUD's temperature unit (events.v1 1.17.0), the fix for a saved request answered twice, and health replies that give weight in the HUD's unit with its day and name no other Withings measure (release 22). The read-only root **overlay is still OFF**: R2 ran in the same window. A2 (overlay on, reboot) doesn't depend on C4, which waits for the callback endpoint below; storing the new OAuth clients then needs a short window with the overlay off. HOST: UNKNOWN on the HUD is resolved (owner, 2026-12-11).
 
 **Open: Withings and Oura reconnect wait for a callback endpoint (owner, 2026-12-11).** HUD **Reconnect Withings** fails with `redirect_uri_mismatch`: Withings refuses `localhost` and IP callbacks, so the default `http://127.0.0.1:8766/health/callback` can never be registered there. Release 23 lets each vendor's OAuth client JSON carry its own `redirect_uri`. Nothing on the Pi uses it yet, and the existing Withings token still works, so this is needed only to reconnect. The owner is setting up one `https://` endpoint they control and will use it for **both** Withings and Oura (ATLAS tells the flows apart by `state`). When it exists:
 
@@ -28,9 +28,11 @@ The rest of this file below "Branch & Working Tree" describes 2026-12-07.
 
   | Branch | Action |
   | --- | --- |
-  | `feat/audit-status`, `feat/voice-pi-lock`, `feat/egress-audit-panel` | Merged — delete local/remote. |
   | `feat/panels-on-pi` (worktree `.worktrees/panels`) | Diff vs `main`, salvage notes if any, delete branch + worktree. |
   | `feat/kiosk` | Leave until a display exists. |
+  | `ui-dns-name` (PR #14, open) | Optional DNS name for the HUD; review or close. |
+
+  Merged branches deleted locally and on the remote 2026-12-11.
 
 - **Note for Windows `git`:** `core.autocrlf = true` locally. Never commit real LAN IPs, MACs, WireGuard keys, usernames, or secrets.
 
@@ -49,7 +51,6 @@ The rest of this file below "Branch & Working Tree" describes 2026-12-07.
 - **LM Studio:** `google/gemma-4-e4b` on `:1234`. If the HUD says link down, check the model is loaded.
 - **Firewall: cleanup still open.** Remove `ATLAS-TEMP` if present; restore the ATLAS block rule; `hostd/scripts/desktop-firewall.ps1` check mode.
 - **`atlas-hostd` / helper:** scheduled tasks on `:8770` / `:8771`.
-- **Open: "HOST: UNKNOWN"** on the Pi HUD — diagnose badges / System panel vs core logs.
 
 ## Research & voice notes
 
@@ -62,7 +63,7 @@ The rest of this file below "Branch & Working Tree" describes 2026-12-07.
 **Forward track:** [docs/ROADMAP.md](docs/ROADMAP.md). **Step-by-step owner guide:** [docs/runbooks/forward-ops-guide.md](docs/runbooks/forward-ops-guide.md) (R1 → R2 → R3 with checkboxes). Do not reopen PLAN §0.5. Never paste API keys into chat.
 
 1. **R2 finish** — Guide C4: HUD Reconnect Withings and Oura, once the callback endpoint exists (open item above). Then A2: overlay on, reboot, `pi-verify.sh`.
-2. **R1 leftovers** — Guide B2–B4: HUD voice/research smoke, desktop firewall + HOST not UNKNOWN, wake spot-check. (B1 was skipped by choice on 2026-12-10 to run R2 in the open window.)
+2. **R1 leftovers** — Guide B2–B4: HUD voice/research smoke, desktop firewall, wake spot-check (HOST no longer UNKNOWN, 2026-12-11). (B1 was skipped by choice on 2026-12-10 to run R2 in the open window.)
 3. **R3** — Guide Part D: 7-night overnight trial; Pi write allowlists + email/Discord Approve+PIN.
 4. **R4** — When hardware exists: backup USB, kiosk, RTC (guide Part E).
 
