@@ -62,6 +62,8 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 
 ### Windows (`C:\Users\Joey-PC\Dev\ATLAS`)
 
+Bringing the desktop side up (WireGuard, LM Studio, hostd, firewall): [docs/runbooks/desktop-powershell.md](docs/runbooks/desktop-powershell.md).
+
 ```powershell
 cd backend
 .\.venv\Scripts\ruff.exe format --check .

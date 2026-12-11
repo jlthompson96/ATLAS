@@ -108,6 +108,8 @@ If Talk fails entirely: `journalctl -u atlas-voice -u atlas-ui -n 80 --no-pager`
 
 ### B3. Windows desktop firewall + hostd
 
+All desktop PowerShell (tunnel, LM Studio, hostd tasks, firewall, checks from the Pi): [desktop-powershell.md](desktop-powershell.md).
+
 On the **Windows** desktop, in your ATLAS clone:
 
 ```powershell
