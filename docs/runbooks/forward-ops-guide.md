@@ -212,7 +212,7 @@ printf '%s' '{"client_id":"…","client_secret":"…"}' | sudo "$STORE" atlas-he
 printf '%s' '{"client_id":"…","client_secret":"…"}' | sudo "$STORE" atlas-health oura-oauth-client
 ```
 
-`store-credential.sh` refuses overwrite; to rotate, remove the old `.cred` deliberately first (see theft runbook).
+`store-credential.sh` refuses overwrite and an empty secret; to change a key later, follow [rotate-credentials.md](rotate-credentials.md) (after a theft, start with [theft.md](theft.md)).
 
 **Important:** `atlas-health.service` loads **all five** credentials (`withings-oauth-client`, `withings-refresh-token`, `oura-oauth-client`, `oura-refresh-token`, `hevy-api-key`). Until Withings/Oura refresh tokens exist, either:
 
