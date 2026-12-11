@@ -100,13 +100,30 @@ sudo systemctl restart atlas-health
 
 **A new app** (new `client_id`), or the vendor revoked access: the old refresh tokens belong to the old app and stop working. After storing the client and restarting, connect again from the HUD (next section).
 
-Whenever you create a new Withings or Oura app, register this redirect URI in it exactly: `http://127.0.0.1:8766/health/callback`.
+### The callback address (redirect URI)
+
+After you approve on the vendor's consent page, the browser goes to the app's callback address with a one-time `code` in it. You copy that address into the HUD. The page itself doesn't have to load.
+
+- **Oura:** register `http://127.0.0.1:8766/health/callback`. ATLAS uses it when the client JSON has no `redirect_uri`.
+- **Withings:** Withings refuses `localhost` and IP addresses as callbacks, so that default always fails with `redirect_uri_mismatch`. Register an `https://` address on a host you control (your own domain or your own GitHub Pages site, for example `https://<you>.github.io/atlas-callback`). The page can be a 404. Withings may refuse to save a host that doesn't answer. Don't use someone else's host: the one-time code is sent to it. Then put the same address in the client JSON as `redirect_uri`:
+
+```sh
+sudo rm -f $C/atlas-health/withings-oauth-client.cred
+read -rsp 'Withings client_id: ' ID; echo
+read -rsp 'Withings client_secret: ' SEC; echo
+read -rp 'Withings callback URL (exactly as registered): ' CB
+printf '{"client_id":"%s","client_secret":"%s","redirect_uri":"%s"}' "$ID" "$SEC" "$CB" | sudo $S atlas-health withings-oauth-client
+unset ID SEC CB
+sudo systemctl restart atlas-health
+```
+
+The address must match what the vendor's dashboard shows character for character (scheme, host, path, trailing slash). If it isn't an absolute `http(s)` URL, atlas-health logs `withings-oauth-client: redirect_uri ignored` and falls back to the default. Any vendor's client JSON may carry `redirect_uri`; Oura's doesn't need one.
 
 ## Refresh tokens: use Reconnect in the HUD, not the shell
 
 Withings, Oura and Google read access get their refresh tokens from a consent page, not from a key you copy. To renew one, use the HUD on a paired remote device:
 
-- **Withings / Oura:** Settings → **Reconnect Withings…** / **Reconnect Oura…**. Open the consent page from the dialog, approve, copy the `http://127.0.0.1:8766/...` address the browser lands on (it won't load; that's expected), paste it into the dialog, enter your PIN, Finish.
+- **Withings / Oura:** Settings → **Reconnect Withings…** / **Reconnect Oura…**. Open the consent page from the dialog, approve, copy the address the browser lands on (the callback above, ending in `?code=…&state=…`; it may not load, which is expected), paste it into the dialog, enter your PIN, Finish.
 - **Google (read):** the HUD's **Reconnect** for Google works the same way ([google-dev.md](google-dev.md)).
 
 A HUD reconnect writes the new token into the service's own state directory (`/var/lib/atlas/health/withings-refresh-token.txt`, `…/oura-refresh-token.txt`, `/var/lib/atlas/google/google-read-grant.json`). The service uses that copy in preference to the `.cred` seed, so you don't need to touch `withings-refresh-token`, `oura-refresh-token` or `google-read-refresh-token` again.
