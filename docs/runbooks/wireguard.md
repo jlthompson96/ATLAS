@@ -65,12 +65,15 @@ It only creates or removes rules in its own `ATLAS` group. `-Remove` takes them 
 On the Pi:
 
 ```sh
-sudo runuser -u atlas-core -- ping -c 3 10.77.0.2     # atlas-core is the only user allowed through
 sudo wg show wg0                                       # "latest handshake: ... seconds ago", fwmark 0x5182
-sudo runuser -u nobody -- ping -c 1 -W 2 10.77.0.2     # must fail: the firewall drops it
+sudo runuser -u atlas-core -- curl -s -m 5 -o /dev/null -w '%{http_code}\n' http://10.77.0.2:1234/v1/models   # 401 once LM Studio's server runs
+sudo runuser -u atlas-core -- curl -s -m 5 http://10.77.0.2:8770/v1/health    # once atlas-hostd runs: {"status":"ok",…}
+sudo runuser -u nobody -- curl -s -m 3 http://10.77.0.2:8770/v1/health        # must fail: only atlas-core may use the tunnel
 ```
 
-From another machine on the LAN (the Mac), the desktop's ports must **not** answer: `nc -vz -w 3 <desktop LAN IP> 1234` should time out. Once `atlas-hostd` runs, `sudo runuser -u atlas-core -- curl -s http://10.77.0.2:8770/v1/health` answers.
+Don't use `ping` for this. The desktop's `ATLAS` firewall rules allow only WireGuard and TCP 1234 and 8770, and Windows drops incoming echo requests, so `ping 10.77.0.2` fails even when the tunnel works. A handshake with no answer on either port means the desktop end: the server isn't running, or the rules don't match (`desktop-firewall.ps1` check mode).
+
+From another machine on the LAN (the Mac), the desktop's ports must **not** answer: `nc -vz -w 3 <desktop LAN IP> 1234` should time out.
 
 The Pi drops pings from the desktop over the tunnel. That's by design: nothing on the desktop starts a connection to the Pi.
 
@@ -81,7 +84,7 @@ Then turn the overlay back on (pi-bringup §11), and run `base-os.sh check`.
 | Symptom | Check |
 |---|---|
 | No handshake | The desktop is awake and the tunnel is active; `DESKTOP_LAN_IP` is right; the desktop has the "ATLAS: WireGuard from the Pi" rule; `sudo wg show wg0 fwmark` is `0x5182`. |
-| Handshake, but `ping` as `atlas-core` fails | The desktop's `AllowedIPs` is `10.77.0.1/32` and its `Address` is `10.77.0.2/32`. |
+| Handshake, but `curl` as `atlas-core` gets no answer on 1234 or 8770 | The server is running on the desktop; the `ATLAS` rules match (`desktop-firewall.ps1`); the desktop's `AllowedIPs` is `10.77.0.1/32` and its `Address` is `10.77.0.2/32`. `ping` is not a test: the desktop drops it by design. |
 | After changing `FirewallMark` the result doesn't change | Connection tracking still remembers the old flow for up to 3 minutes. Wait, or reboot. (Seen in the VM.) |
 | `networkctl` shows `wg0` failed | `journalctl -u systemd-networkd`: a missing or unreadable credential, or a malformed public key in `/etc/atlas/wireguard-desktop.pub`. |
 

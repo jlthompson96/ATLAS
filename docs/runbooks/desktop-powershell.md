@@ -107,14 +107,16 @@ Get-NetFirewallRule -DisplayName 'ATLAS-TEMP*' -ErrorAction SilentlyContinue | R
 
 ## 2. Check from the Pi
 
-Only the `atlas-core` user may use the tunnel; your own login on the Pi is blocked by design, so a plain `ping` or `curl` from `joe` always fails. Use `runuser`:
+Only the `atlas-core` user may use the tunnel; your own login on the Pi is blocked by design, so a plain `curl` from it always fails. Use `runuser`:
 
 ```sh
 sudo wg show wg0 latest-handshakes                                   # a recent time, not 0
-sudo runuser -u atlas-core -- ping -c 3 10.77.0.2
-sudo runuser -u atlas-core -- curl -s http://10.77.0.2:8770/v1/health    # {"status":"ok","api_version":"1.1.0",…}
+sudo runuser -u atlas-core -- curl -s -m 5 http://10.77.0.2:8770/v1/health    # {"status":"ok","api_version":"1.1.0",…}
+sudo runuser -u atlas-core -- curl -s -m 5 -o /dev/null -w '%{http_code}\n' http://10.77.0.2:1234/v1/models   # 401: LM Studio up, wants its key
 sudo journalctl -u atlas-core --since -15min --no-pager | grep -i -E 'host|link|unreach' | tail -20
 ```
+
+Don't test the tunnel with `ping`. The desktop's `ATLAS` rules allow only WireGuard and TCP 1234 and 8770, and Windows drops incoming echo requests, so `ping 10.77.0.2` fails even when everything works (seen 2026-12-11, after the `ATLAS-TEMP` rules were removed). The two `curl` lines are the check.
 
 ## 3. When the HUD shows a problem
 
