@@ -14,7 +14,9 @@ SECURITY-CRITICAL (portfolio encryption, PLAN.md §2.16 D21): reviewer agent bef
 * Alert rules (``alerts``) are checked on every publish; what fired today goes in the panel's ``alerts``.
 * **Value history** (events.v1 1.6.0): after each trading day's close, the first good round whose quotes are from
   that session adds one point (date, value, cost basis) to the encrypted document: one small vault write a trading
-  day, only while unlocked (locked days are gaps). The startup round on a weekend records the Friday it missed.
+  day, only while unlocked. The startup round on a weekend records the Friday it missed, and an unlock records the
+  last close if the quotes already held are from it (a restart locks the portfolio, so the close may have passed
+  while it was locked). A close is a gap only if it is still locked once the next session's quotes arrive.
 * **CSV import from the HUD** (events.v1 1.4.0, services.md 1.7.1): ``portfolio.import.preview`` parses the CSV text
   in memory (never written, never logged) and keeps one pending import for 10 minutes; ``portfolio.import.save``
   writes it to the vault (alert rules kept), adds new holdings to the request set (D22, as the terminal import does)
@@ -191,6 +193,8 @@ class PortfolioService:
         try:
             if self._on_holdings is not None:
                 self._on_holdings(tuple(sorted({*portfolio.priced_symbols, *portfolio.alerts.symbols})))
+            # A close that passed while locked (a restart locks): the quotes held now may be from it, so record it.
+            await self._record_close(self._clock())
             await self.publish()
         except Exception as exc:  # unlocked is unlocked; the panel catches up on the next market round
             log.error("portfolio publish after unlock failed: %s", type(exc).__name__)

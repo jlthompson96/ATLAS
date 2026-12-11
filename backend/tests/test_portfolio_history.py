@@ -97,6 +97,38 @@ def test_a_weekend_startup_records_the_friday_it_missed_but_not_stale_quotes(tmp
     asyncio.run(go())
 
 
+def test_an_unlock_after_the_close_records_the_close_it_missed(tmp_path: Path) -> None:
+    """A restart locks the portfolio; the after-close round still runs (locked), and the unlock that evening records
+    that close from the quotes already held. Once the next session's quotes arrive, the missed close is a gap."""
+    rig = Rig(tmp_path)
+    clock = [FRI_AFTER]
+    rig.svc._clock = lambda: clock[0]
+
+    async def go() -> None:
+        await rig.svc.on_quotes(q("120", FRI_AFTER - 60_000), FRI_AFTER)  # locked: nothing written
+        assert rig.on_disk().history == ()
+        clock[0] = FRI_AFTER + 3 * 3600_000  # Friday evening
+        assert await rig.svc.unlock(PASS) is None
+        assert [(p.date, p.value) for p in rig.on_disk().history] == [("2026-11-20", Decimal(1200))]
+        assert rig.published[-1]["data"]["history"][-1]["date"] == "2026-11-20"
+        assert await rig.svc.unlock(PASS) is None  # a second unlock adds nothing
+        assert len(rig.on_disk().history) == 1
+
+    asyncio.run(go())
+
+
+def test_an_unlock_mid_session_does_not_record_the_close_it_missed(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    rig.svc._clock = lambda: FRI_OPEN
+
+    async def go() -> None:
+        await rig.svc.on_quotes(q("110", FRI_OPEN), FRI_OPEN)  # Friday's session; Thursday's close passed locked
+        assert await rig.svc.unlock(PASS) is None
+        assert rig.on_disk().history == ()
+
+    asyncio.run(go())
+
+
 def test_history_survives_a_hud_import(tmp_path: Path) -> None:
     start = Portfolio(holding().accounts, "2026-11-19", FRI_OPEN, history=(HistoryPoint("2026-11-19", Decimal(1000)),))
     rig = Rig(tmp_path, start)
