@@ -129,6 +129,44 @@ def test_an_unlock_mid_session_does_not_record_the_close_it_missed(tmp_path: Pat
     asyncio.run(go())
 
 
+def test_an_unlock_between_the_close_and_the_after_close_round_waits_for_that_round(tmp_path: Path) -> None:
+    """Review finding 1: the 15:30 round's quotes carry Friday's date, but they are not the close."""
+    rig = Rig(tmp_path)
+    rig.svc._clock = lambda: FRI_AFTER - 4 * 60_000  # 16:01
+
+    async def go() -> None:
+        await rig.svc.on_quotes(q("110", FRI_OPEN + 1800_000), FRI_OPEN + 1800_000)  # the 15:30 round, locked
+        assert await rig.svc.unlock(PASS) is None
+        assert rig.on_disk().history == ()
+        await rig.svc.on_quotes(q("120", FRI_AFTER - 60_000), FRI_AFTER)  # the after-close round
+        assert [(p.date, p.value) for p in rig.on_disk().history] == [("2026-11-20", Decimal(1200))]
+
+    asyncio.run(go())
+
+
+def test_an_unlock_whose_close_write_finds_the_file_changed_is_not_ok(tmp_path: Path) -> None:
+    """Review finding 2: the file changed outside atlas-market during the record, so the portfolio locked again."""
+    rig = Rig(tmp_path)
+    rig.svc._clock = lambda: FRI_AFTER + 3600_000
+    vault = rig.svc._vault
+    save = vault.save
+
+    def racing(doc: Json) -> None:
+        other = Vault(rig.path, params=FAST)
+        other.save({**other.unlock(PASS), "export_date": "2026-11-21"})  # a terminal `import` in between
+        save(doc)
+
+    vault.save = racing  # type: ignore[method-assign]
+
+    async def go() -> None:
+        await rig.svc.on_quotes(q("120", FRI_AFTER - 60_000), FRI_AFTER)
+        assert await rig.svc.unlock(PASS) == "NOT_AVAILABLE"
+        assert not rig.svc.unlocked and rig.on_disk().history == ()
+        assert rig.published[-1]["data"] == {"locked": True}
+
+    asyncio.run(go())
+
+
 def test_history_survives_a_hud_import(tmp_path: Path) -> None:
     start = Portfolio(holding().accounts, "2026-11-19", FRI_OPEN, history=(HistoryPoint("2026-11-19", Decimal(1000)),))
     rig = Rig(tmp_path, start)

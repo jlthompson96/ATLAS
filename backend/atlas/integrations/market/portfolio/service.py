@@ -151,6 +151,7 @@ class PortfolioService:
         self._lock = asyncio.Lock()
         self.portfolio: Portfolio | None = None
         self._quotes: dict[str, RawQuote] = {}
+        self._quotes_at: int | None = None  # when those quotes were fetched (a close needs a round after it)
         self._alerts = AlertEngine()
         self._request_dir = request_dir  # market.json lives here; None: the request set isn't updated (tests)
         self._pending: _Pending | None = None
@@ -195,6 +196,8 @@ class PortfolioService:
                 self._on_holdings(tuple(sorted({*portfolio.priced_symbols, *portfolio.alerts.symbols})))
             # A close that passed while locked (a restart locks): the quotes held now may be from it, so record it.
             await self._record_close(self._clock())
+            if not self.unlocked:  # the file changed outside atlas-market during that write: locked again
+                return "NOT_AVAILABLE"
             await self.publish()
         except Exception as exc:  # unlocked is unlocked; the panel catches up on the next market round
             log.error("portfolio publish after unlock failed: %s", type(exc).__name__)
@@ -391,7 +394,7 @@ class PortfolioService:
 
     async def on_quotes(self, quotes: Mapping[str, RawQuote], now_ms: int) -> None:
         """Every good market round (``MarketPoller(on_quotes=...)``)."""
-        self._quotes = dict(quotes)
+        self._quotes, self._quotes_at = dict(quotes), now_ms
         if self.unlocked:
             await self._record_close(now_ms)
             await self.publish(now_ms)
@@ -399,14 +402,14 @@ class PortfolioService:
     async def _record_close(self, now_ms: int) -> None:
         """One history point for the most recent session that has closed, if these quotes are from it."""
         async with self._lock:
-            portfolio, quotes = self.portfolio, self._quotes
+            portfolio, quotes, fetched = self.portfolio, self._quotes, self._quotes_at
             if portfolio is None or not quotes:
                 return
             try:
                 close = last_close_before(datetime.fromtimestamp(now_ms / 1000, UTC))
                 latest = max(q.as_of_ms for q in quotes.values())
-                if close is None:
-                    return
+                if close is None or fetched is None or fetched < close.timestamp() * 1000:
+                    return  # no round since the close: the quotes held are intraday (review of the unlock record)
                 day = close.astimezone(EASTERN).date().isoformat()
                 quoted = datetime.fromtimestamp(latest / 1000, UTC).astimezone(EASTERN).date().isoformat()
                 if quoted != day or (portfolio.history and portfolio.history[-1].date >= day):
