@@ -4,7 +4,7 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 
 ## Read this first
 
-**Update 2026-12-11.** The Pi runs **release 23** (`03e81bc`; the Pi's own release numbers, labelled by `ship-to-pi.sh status`). All 14 enabled services are active, now including `atlas-mcp` (weather, search) and `atlas-health` (Hevy live; Withings returns the weight; Oura not checked). Also live: durable memory and the Memory tab, replies in the HUD's temperature unit (events.v1 1.17.0), the fix for a saved request answered twice, and health replies that give weight in the HUD's unit with its day and name no other Withings measure (release 22). The read-only root **overlay is still OFF**: R2 ran in the same window. A2 (overlay on, reboot) doesn't depend on C4, which waits for the callback endpoint below; storing the new OAuth clients then needs a short window with the overlay off. HOST: UNKNOWN on the HUD is resolved (owner, 2026-12-11).
+**Update 2026-12-11.** The Pi runs **release 23** (`03e81bc`; the Pi's own release numbers, labelled by `ship-to-pi.sh status`). All 14 enabled services are active, now including `atlas-mcp` (weather, search) and `atlas-health` (Hevy live; Withings returns the weight; Oura not checked). Also live: durable memory and the Memory tab, replies in the HUD's temperature unit (events.v1 1.17.0), the fix for a saved request answered twice, and health replies that give weight in the HUD's unit with its day and name no other Withings measure (release 22). The read-only root **overlay is still OFF**: R2 ran in the same window. A2 (overlay on, reboot) doesn't depend on C4, which waits for the callback endpoint below; storing the new OAuth clients then needs a short window with the overlay off. HOST: UNKNOWN on the HUD is resolved (owner, 2026-12-11). PR #14 merged (services.md 1.15.1): an optional `PI_UI_NAME` in the site file lets the HUD answer at a DNS name; nothing changes on the Pi until it is set. Rollout needs an overlay-off window (`gen-ui-keys.sh --renew-tls`, `provision-pi.sh`, restart atlas-ui; each device trusts the new CA and pairs again): [ui-on-pi.md](docs/runbooks/ui-on-pi.md#optional-a-dns-name-for-the-hud). It can share the window with the Withings/Oura client re-store.
 
 **Open: Withings and Oura reconnect wait for a callback endpoint (owner, 2026-12-11).** HUD **Reconnect Withings** fails with `redirect_uri_mismatch`: Withings refuses `localhost` and IP callbacks, so the default `http://127.0.0.1:8766/health/callback` can never be registered there. Release 23 lets each vendor's OAuth client JSON carry its own `redirect_uri`. Nothing on the Pi uses it yet, and the existing Withings token still works, so this is needed only to reconnect. The owner is setting up one `https://` endpoint they control and will use it for **both** Withings and Oura (ATLAS tells the flows apart by `state`). When it exists:
 
@@ -29,7 +29,6 @@ The rest of this file below "Branch & Working Tree" describes 2026-12-07.
   | Branch | Action |
   | --- | --- |
   | `feat/kiosk` | Leave until a display exists. |
-  | `ui-dns-name` (PR #14, open) | Optional DNS name for the HUD; review or close. |
 
   Merged branches deleted locally and on the remote 2026-12-11, and `feat/panels-on-pi` (superseded by main's atlas-panels) with its worktree.
 
