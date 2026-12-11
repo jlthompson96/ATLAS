@@ -12,6 +12,8 @@ Secrets never enter chat or the repo. Store Pi credentials with `store-credentia
 
 **In the tree, not in the 2026-12-07 active list:** `atlas-mcp` and `atlas-health`. [`deploy/provisioning/services.conf`](../deploy/provisioning/services.conf) already marks both `yes`, so the next provision enables them. Credentials and the R2e check are still the owner's step.
 
+**On main, not yet deployed:** durable memory (2026-12-10): commands, learning, export, Settings → Memory tab, episode notes (off by default); events.v1 1.16.0, services.md 1.15.0. Ships with the R2 deploy (C1); no new unit or credential.
+
 **Partial:** health OAuth finish + Hevy (this wave); overnight research unproven on Pi; backup / kiosk / fallback off.
 
 ## Locked choices

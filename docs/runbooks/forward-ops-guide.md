@@ -263,6 +263,13 @@ sudo systemctl restart atlas-health
 journalctl -u atlas-health -n 40 --no-pager   # should NOT print keys or tokens
 ```
 
+Memory (first deploy that carries it; main ≥ `a3bf5ad`). Use a harmless test fact, nothing private:
+
+- [ ] Say or type "remember that my test colour is teal" → confirmed without waiting for the model.
+- [ ] `sudo systemctl restart atlas-core`, then "what do you remember" → the test fact is still listed (file store at `/var/lib/atlas/core/memory.sqlite3`).
+- [ ] Settings → Memory lists the row; forget it there; the list empties.
+- [ ] Episode notes stay off unless you turn them on in that tab.
+
 ### C4. Withings / Oura HUD reconnect
 
 On a **can_approve** device:

@@ -8,7 +8,7 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 
 ## Branch & Working Tree
 
-- **`main` was `8680dbf` on 2026-12-07.** It has moved since. As of this note's correction, `main` is `a9249c0` (PR #15). After the live list below: `atlas-mcp` and `atlas-health` are in the tree (services.md 1.13.1, events.v1 1.13.0, audit-record.v1 1.4.0) and `services.conf` marks both `yes`. They are not in the 2026-12-07 active list. Recent ships that day: Release 9 (`5e2452a`, voice lock + audit status), Release 10 (`8680dbf`, HUD voice badge from atlas-ui ping).
+- **`main` was `8680dbf` on 2026-12-07.** It has moved since. As of 2026-12-10, `main` is `a3bf5ad` (PR #22). After the live list below: `atlas-mcp` and `atlas-health` are in the tree and `services.conf` marks both `yes`; they are not in the 2026-12-07 active list. Durable memory merged 2026-12-10 (PRs #16–#22): remember/forget/list commands, learning from the owner's own lines, markdown export, Settings → Memory tab, and episode notes (off by default). Contracts now: services.md 1.15.0, events.v1 1.16.0, audit-record.v1 1.4.0. None of this is on the Pi yet; it ships with the R2 deploy of main (Guide C1). Recent ships that day: Release 9 (`5e2452a`, voice lock + audit status), Release 10 (`8680dbf`, HUD voice badge from atlas-ui ping).
 - **Merged today (on main / on the Pi):**
   - Research on Pi (earlier window): `atlas-search`, `atlas-research`, KS-1 timed.
   - `feat/audit-status` (PR #13): `audit.sock` `status` / `heartbeat`, egress heartbeat, Pi `AuditPanelPoller`.
