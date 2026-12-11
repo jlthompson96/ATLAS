@@ -243,6 +243,21 @@ if systemctl is-active --quiet atlas-ui.service; then
   else
     fail "[ui] certificate expires within 30 days (gen-ui-keys.sh --renew-tls)"
   fi
+  ui_name="$(pi_ui_name "$SITE")"
+  if [ -n "$ui_name" ]; then
+    if openssl x509 -in /etc/atlas/tls/atlas-ui.crt -noout -ext subjectAltName 2>/dev/null | grep -q "DNS:$ui_name\(,\|$\)"; then
+      pass "[ui] certificate names $ui_name"
+    else
+      fail "[ui] PI_UI_NAME is $ui_name but the certificate doesn't name it (gen-ui-keys.sh --renew-tls)"
+    fi
+    # The running process, not the unit file: after provision-pi.sh the unit has the name before a restart does.
+    ui_pid="$(systemctl show -p MainPID --value atlas-ui.service)"
+    if [ "${ui_pid:-0}" != 0 ] && tr '\0' ' ' <"/proc/$ui_pid/cmdline" | grep -q -- "--origin https://$ui_name "; then
+      pass "[ui] running atlas-ui allows the Origin https://$ui_name"
+    else
+      fail "[ui] running atlas-ui doesn't allow https://$ui_name yet (provision-pi.sh, then restart atlas-ui)"
+    fi
+  fi
   if grep -rlq "PRIVATE KEY" /etc/atlas 2>/dev/null; then fail "[ui] a private key file is in /etc/atlas"; else pass "[ui] no private key in /etc/atlas (the CA keeps none)"; fi
 else
   note "[ui] atlas-ui not running (runbook ui-on-pi.md)"

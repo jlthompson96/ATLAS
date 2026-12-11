@@ -34,7 +34,7 @@ and `atlas-research` all `active` on the Pi that day; LM Studio `google/gemma-4-
 Windows Desktop over WireGuard). **Release 10** (`8680dbf`) includes research trail, Egress/audit
 panel status, and Pi voice (models + badge fix). Close the current maintenance window by turning
 the read-only root overlay back on. `atlas-fallback`, `atlas-kiosk`, and USB `atlas-backup` remain
-off. Since 2026-12-11 the Pi also runs `atlas-mcp` (weather and search tools) and `atlas-health` (Hevy; Withings and Oura after their HUD reconnect), plus durable memory with the Settings → Memory tab and episode notes (services.md 1.15.0, events.v1 1.17.0, audit-record.v1 1.4.0). See [HANDOFF.md](HANDOFF.md) and [docs/ROADMAP.md](docs/ROADMAP.md).**
+off. Since 2026-12-11 the Pi also runs `atlas-mcp` (weather and search tools) and `atlas-health` (Hevy; Withings and Oura after their HUD reconnect), plus durable memory with the Settings → Memory tab and episode notes (services.md 1.15.1, events.v1 1.17.0, audit-record.v1 1.4.0). See [HANDOFF.md](HANDOFF.md) and [docs/ROADMAP.md](docs/ROADMAP.md).**
 
 - **Built:**
   - The contracts and the HUD.

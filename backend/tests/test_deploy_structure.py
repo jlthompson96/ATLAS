@@ -609,7 +609,7 @@ def test_nft_variables_are_all_defined_in_the_site_example() -> None:
     site = (DEPLOY / "nftables" / "site.nft.example").read_text()
     defined = set(re.findall(r"^define (\w+) =", site, flags=re.M))
     used = set(re.findall(r"\$(\w+)", "\n".join(NFT_ACTIVE)))
-    not_rules = {"PI_LAN_IP"}  # site values read by provision-pi.sh and gen-ui-keys.sh, not by the rules
+    not_rules = {"PI_LAN_IP", "PI_UI_NAME"}  # site values read by provision-pi.sh and gen-ui-keys.sh, not by the rules
     assert used == defined - not_rules, (used - defined, defined - used - not_rules)
     assert 'include "/etc/atlas/nftables-site.nft"' in NFT_ACTIVE
 

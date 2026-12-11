@@ -2,6 +2,8 @@
 # Source of truth: contracts/services.md (user, credentials, sockets, ports, sandbox baseline). Status: Phase 2.
 # Site values: provision-pi.sh writes /etc/systemd/system/atlas-ui.service.d/lan.conf with ATLAS_UI_LAN_IP (the Pi's LAN
 # address, PI_LAN_IP in the nftables site file) and enables the unit only once that and the credentials exist.
+# With the optional PI_UI_NAME in the site file, lan.conf also sets ATLAS_UI_NAME_ARGS="--origin https://<name>";
+# unset, $ATLAS_UI_NAME_ARGS expands to no arguments (the HUD is then reachable by address only, as before).
 # The certificate is public, in /etc/atlas/tls/ (gen-ui-keys.sh; the local CA keeps no private key, services.md section 4).
 #
 # Relaxations of the services.md section 5 baseline (each is also marked RELAXED where it applies):
@@ -90,7 +92,7 @@ Environment=ATLAS_UI_HEALTH_SOCKET=/run/atlas/health.sock
 
 # --- code runs from the active release through the symlink, never a versioned path (services.md section 6) ---
 ExecStart=/var/lib/atlas/current/venv/atlas-ui/bin/python -m atlas.ui_server serve --tls-cert /etc/atlas/tls/atlas-ui.crt \
-    --host 127.0.0.1 --host ${ATLAS_UI_LAN_IP} --origin https://${ATLAS_UI_LAN_IP}
+    --host 127.0.0.1 --host ${ATLAS_UI_LAN_IP} --origin https://${ATLAS_UI_LAN_IP} $ATLAS_UI_NAME_ARGS
 Restart=on-failure
 # 5 s: five quick failures (say, the address not up yet) stay under systemd's default limit of 5 starts in 10 s.
 RestartSec=5

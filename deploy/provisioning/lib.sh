@@ -443,3 +443,19 @@ pi_lan_ip() {
   [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die "$1: PI_LAN_IP must be a plain IPv4 address"
   printf '%s\n' "$ip"
 }
+
+# pi_ui_name SITE: the optional DNS name of the HUD (`define PI_UI_NAME = "atlas.home.example.com"` in the site file),
+# lower-cased, or nothing. It is added to atlas-ui's certificate (and its CA's name constraints) and to atlas-ui's
+# allowed Origins. Resolving it to PI_LAN_IP is the LAN resolver's job; the Pi itself never looks it up.
+pi_ui_name() {
+  local name
+  name="$(site_define PI_UI_NAME "$1")"
+  name="${name//\"/}"
+  name="$(printf '%s' "$name" | tr '[:upper:]' '[:lower:]')" # not ${name,,}: macOS /bin/bash 3.2 runs the dry-run tests
+  case "$name" in
+    '' | *.example.com | *.example.org) return 0 ;;
+  esac
+  [[ "$name" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] && [ "${#name}" -le 253 ] ||
+    die "$1: PI_UI_NAME must be a plain DNS name such as atlas.home.example.com, not $name"
+  printf '%s\n' "$name"
+}
