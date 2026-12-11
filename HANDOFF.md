@@ -28,9 +28,11 @@ The rest of this file below "Branch & Working Tree" describes 2026-12-07.
 
   | Branch | Action |
   | --- | --- |
-  | `feat/audit-status`, `feat/voice-pi-lock`, `feat/egress-audit-panel` | Merged — delete local/remote. |
   | `feat/panels-on-pi` (worktree `.worktrees/panels`) | Diff vs `main`, salvage notes if any, delete branch + worktree. |
   | `feat/kiosk` | Leave until a display exists. |
+  | `ui-dns-name` (PR #14, open) | Optional DNS name for the HUD; review or close. |
+
+  Merged branches deleted locally and on the remote 2026-12-11.
 
 - **Note for Windows `git`:** `core.autocrlf = true` locally. Never commit real LAN IPs, MACs, WireGuard keys, usernames, or secrets.
 
