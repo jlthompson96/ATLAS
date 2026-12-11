@@ -117,6 +117,27 @@ def test_saved_requests_are_answered_first_then_the_new_one_and_the_orb_rests_id
     run_text(lambda hub: hooks, "hello", check)
 
 
+def test_a_saved_request_the_new_one_repeats_is_answered_once() -> None:
+    # Asked while the desktop was asleep, then asked again: one answer, to the new request (2026-12-11).
+    hooks = StubHooks(ready=Readiness(None, saved=("Hows the weather at home?",)))
+
+    async def check(core: CoreStack, events: Events) -> None:
+        ids = [(uid, role) for uid, role, _ in finals(events)]
+        assert ids == [("u1", "user"), ("a1", "assistant")]
+        assert states(events)[-1] == "idle"
+
+    run_text(lambda hub: hooks, "hows the weather at home", check)
+
+
+def test_saved_requests_are_each_answered_once_in_order() -> None:
+    from atlas.core.control import _unanswered
+
+    saved = ("what's on my calendar", "What's on my calendar?", "hows the weather", "tell me a joke")
+    assert _unanswered(saved, "Hows the weather?") == ("what's on my calendar", "tell me a joke")
+    assert _unanswered((), "hello") == ()
+    assert _unanswered(("hello",), "hello there") == ("hello",)  # only the same question is dropped
+
+
 def test_without_hooks_the_scripted_path_is_unchanged() -> None:
     async def check(core: CoreStack, events: Events) -> None:
         assert [(u, r) for u, r, _ in finals(events)] == [("u1", "user"), ("a1", "assistant")]

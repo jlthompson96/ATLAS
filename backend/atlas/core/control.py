@@ -367,6 +367,27 @@ class EventHub:
 # --- text requests -----------------------------------------------------------------------------------
 
 
+def _same_request(text: str) -> str:
+    """A saved request and a new one are the same question if they differ only in case, spacing or end punctuation."""
+    return " ".join(text.casefold().split()).rstrip("?!.,;: ")
+
+
+def _unanswered(saved: tuple[str, ...], current: str) -> tuple[str, ...]:
+    """Saved requests still worth answering before ``current``: each once, and none that ``current`` repeats.
+
+    Asking again while the desktop wakes is the usual way a request gets saved twice. Answering both made the model
+    reply from the first answer in its history, without the tool, so the second reply was invented (2026-12-11).
+    """
+    seen = {_same_request(current)}
+    out: list[str] = []
+    for text in saved:
+        key = _same_request(text)
+        if key not in seen:
+            seen.add(key)
+            out.append(text)
+    return tuple(out)
+
+
 @dataclass(frozen=True)
 class Readiness:
     """``line``: why the model can't answer now (the request was queued), else ``None``.
@@ -1254,7 +1275,7 @@ class ControlServer:
                 return
             if hooks is not None:
                 resting = {"state": "idle"}  # the model answered, so whatever was wrong before is over
-            for i, saved in enumerate(ready.saved):  # requests queued while the host was down
+            for i, saved in enumerate(_unanswered(ready.saved, text)):  # requests queued while the host was down
                 spoken += await self._say(f"a{self._utterance}q{i}", await self._ask(saved), source)
             routed = await self._route_writing(text)
             spoken += await self._say(f"a{self._utterance}", routed or await self._ask(text), source)
