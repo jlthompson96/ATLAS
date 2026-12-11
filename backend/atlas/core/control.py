@@ -12,7 +12,8 @@ adds the envelope, the per-connection ``seq`` and the privacy filter).
 Operations for atlas-ui::
 
     subscribe        -> {"ok": true, "snapshot": {state, host, panels, actions, tasks, alerts, transcript}}
-    text.input       {text, device_id}
+    text.input       {text, device_id, speak?}   speak: atlas-ui will speak the reply (speak-text), so the turn
+                                           runs thinking -> speaking -> rest like a voice turn
     action.decide    {device_id, action_id, decision, payload_sha256, step_up_token}
     stepup.register  {device_id, token, expires_at, action_id?}   (the PIN was verified by atlas-ui)
     stepup.consume   {token}                                      (atlas-ui used it for something else, e.g. a
@@ -151,7 +152,9 @@ MAX_TEXT: Final = 2000
 MAX_CHAT_TURNS: Final = 6  # kept in RAM; the planner sees these parts, never the revealed reply text
 SPEAKING_MIN_S: Final = 5.0
 SPEAKING_MAX_S: Final = 300.0
-CHARS_PER_S: Final = 12.0  # Piper reads about 15 characters a second; err long
+# Speech reads about 15 characters a second, and Kokoro on the Pi makes the whole utterance before the first sample
+# (175 characters: 8.6 s, then 11.6 s of audio; 2026-12-11). This is only the fallback when voice.spoken never comes.
+CHARS_PER_S: Final = 6.0
 ID_RE_MAX: Final = 64
 
 #: Which Unix users may connect, and the operations each may call (contracts/services.md section 2).
@@ -1225,7 +1228,9 @@ class ControlServer:
         if self._busy or self._hub.model.state["state"] not in ("idle", "llm_unreachable"):
             raise _Refuse("BUSY")
         self._busy = True
-        self._spawn(self._run_text(text, privacy=req.get("privacy") is True, units=_units(req)))
+        self._spawn(
+            self._run_text(text, privacy=req.get("privacy") is True, units=_units(req), speak=req.get("speak") is True)
+        )
         return {"ok": True}
 
     async def _run_text(
@@ -1236,17 +1241,22 @@ class ControlServer:
         *,
         privacy: bool = False,
         units: str = "metric",
+        speak: bool = False,
     ) -> None:
-        """One request. Typed: from a resting state. Spoken: from ``listening``, which ``rest`` was before."""
+        """One request. Typed: from a resting state. Spoken: from ``listening``, which ``rest`` was before.
+
+        ``speak`` (typed only): atlas-ui will speak the reply, so the orb goes thinking -> speaking as for a voice turn.
+        """
         self._utterance += 1
         uid = f"u{self._utterance}"
         voice = source == "voice"
+        talking = voice or speak  # the reply is spoken: hold `speaking` until voice.spoken
         resting: dict[str, Any] | None = dict(rest if rest is not None else self._hub.model.state)
         spoken = 0
         try:
             emit = self._hub.emit
             await emit("transcript.final", {"utterance_id": uid, "role": "user", "text": text, "source": source})
-            if voice:  # listening -> thinking first: listening -> speaking is not a legal transition
+            if talking:  # -> thinking first: listening -> speaking is not legal, and idle -> speaking isn't either
                 await emit("state.changed", {"state": "thinking"})
             memory = self._orchestrator.deps.memory
             command = apply_memory_command(memory, text, persona=self._orchestrator.persona, utterance_id=uid)
@@ -1298,7 +1308,7 @@ class ControlServer:
                 {"alert_id": f"e{self._utterance}", "level": "warn", "code": "LLM_ERROR", "message": "Request failed"},
             )
         finally:
-            if voice and spoken and resting is not None and self._hub.model.state["state"] == "thinking":
+            if talking and spoken and resting is not None and self._hub.model.state["state"] == "thinking":
                 await self._start_speaking(resting, spoken)
             elif resting is not None and self._hub.model.state != resting:
                 await self._hub.emit("state.changed", resting)

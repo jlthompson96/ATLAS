@@ -438,3 +438,34 @@ def test_atlas_ui_overwrites_host_voice_from_its_own_ping(tmp_path: Path) -> Non
     (tmp_path / "novoice").mkdir()
     no_voice = build_server(bare)
     assert no_voice._with_voice_status(core_host)["voice"]["status"] == "unavailable"
+
+
+def test_arm_text_speaker_says_whether_it_armed() -> None:
+    r = Rig()
+    assert r.desk.arm_text_speaker("dev-a") is False
+    r.desk.speak_text_replies = True
+    assert r.desk.arm_text_speaker("dev-a") is True and r.desk.speaker == "dev-a"
+
+
+@pytest.mark.parametrize(
+    ("speak_text", "privacy_on", "forwarded"),
+    [(True, False, True), (False, False, None), (True, True, None)],
+)
+def test_atlas_ui_tells_core_a_typed_reply_will_be_spoken(
+    speak_text: bool, privacy_on: bool, forwarded: bool | None
+) -> None:
+    from tests.test_ui_session import Rig as SessionRig
+
+    async def go() -> None:
+        s = SessionRig()
+        desk = Rig()
+        desk.desk.speak_text_replies = speak_text
+        s.backend.voice = desk.desk
+        s.session.privacy = {"on": privacy_on, "reason": "user"}
+        await s.session.snapshot()
+        await s.client(1, "text.input", {"text": "what time is it"})
+        op, fields = s.backend.calls[-1]
+        assert op == "text.input"
+        assert fields.get("speak") is forwarded
+
+    asyncio.run(go())

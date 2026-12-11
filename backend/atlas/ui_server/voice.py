@@ -227,14 +227,19 @@ class VoiceDesk:
 
     # --- speaking -------------------------------------------------------------------------------
 
-    def arm_text_speaker(self, device_id: str) -> None:
-        """Before a typed turn: if speak-text is on, route the next assistant reply to this device."""
+    def arm_text_speaker(self, device_id: str) -> bool:
+        """Before a typed turn: if speak-text is on, route the next assistant reply to this device.
+
+        True when armed: atlas-ui then sends ``speak`` with the ``text.input``, so core holds ``speaking`` (and the orb
+        its voice animation) until ``voice.spoken``, as for a spoken turn.
+        """
         if not self.speak_text_replies:
             log.debug("speak-text off; not arming %s", device_id)
-            return
+            return False
         self._stop_speaking()
         self.speaker = device_id
         log.info("%s armed for typed reply TTS", device_id)
+        return True
 
     def on_core_event(self, type_: str, payload: Json) -> None:
         """Called for every atlas-core event (``UiServer._apply``)."""
