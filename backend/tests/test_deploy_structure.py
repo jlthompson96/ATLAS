@@ -378,6 +378,19 @@ def test_backup_unit_specifics() -> None:
             assert not plus, f"{name} {key} runs privileged"
 
 
+def test_market_quote_cache_survives_a_restart() -> None:
+    """The quote cache stays on tmpfs (no card writes) and survives `systemctl restart` and Restart=on-failure.
+
+    Without RuntimeDirectoryPreserve every deploy wiped it: a full round of credits spent at start, and the day's
+    credit count forgotten.
+    """
+    u = unit("atlas-market")
+    assert u.one("RuntimeDirectory") == "atlas-market"
+    assert u.one("RuntimeDirectoryMode") == "0700"
+    assert u.one("RuntimeDirectoryPreserve") == "restart"
+    assert u.one("DynamicUser") == "no", "a preserved directory keeps a static owner"
+
+
 def test_backup_mount_helper_unit() -> None:
     """Root, host mount namespace (no namespacing options), mounted only while atlas-backup runs."""
     u = unit("atlas-backup-mount")
