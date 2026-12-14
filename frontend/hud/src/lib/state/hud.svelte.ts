@@ -237,7 +237,18 @@ export class HudStore {
     return this.actions.length;
   }
   get activeAlerts(): Alert[] {
-    return this.alerts.filter((a) => !this.dismissedAlerts[a.alert_id]);
+    const unlocked = this.portfolioUnlocked;
+    return this.alerts.filter(
+      (a) => !this.dismissedAlerts[a.alert_id] && !(unlocked && a.code === 'PORTFOLIO_LOCKED')
+    );
+  }
+  /**
+   * The Portfolio panel says unlocked (full or redacted shape). A PORTFOLIO_LOCKED alert from atlas-market
+   * (services.md 1.16.0) has no "cleared" event: it is hidden while this holds.
+   */
+  get portfolioUnlocked(): boolean {
+    const data = this.panels.portfolio?.data as { locked?: unknown } | undefined;
+    return data?.locked === false;
   }
   /** Pair and manage devices (events.v1 1.10.0): a device that can approve, i.e. remote. */
   get canManageDevices(): boolean {

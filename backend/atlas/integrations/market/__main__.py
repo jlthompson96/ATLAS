@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Final
 
 from atlas.integrations.market import requestset
+from atlas.integrations.market.lock_alert import LockedCloseWarner
 from atlas.integrations.market.poller import MarketPoller
 from atlas.integrations.market.portfolio.__main__ import vault_path
 from atlas.integrations.market.portfolio.service import MarketServer, PortfolioService
@@ -88,8 +89,9 @@ async def _run(args: argparse.Namespace) -> int:
                 requestset.add_extra(state_dir, tuple(sorted(missing)))
                 p.set_watchlist(p.watchlist.with_extra(tuple(sorted(missing))))
 
+    vault = Vault(vault_path(state_dir))
     portfolio = PortfolioService(
-        Vault(vault_path(state_dir)),
+        vault,
         bridge.publish_panel,
         on_holdings=on_holdings,
         publish_figures=bridge.publish_portfolio_figures,
@@ -128,9 +130,16 @@ async def _run(args: argparse.Namespace) -> int:
         with contextlib.suppress(NotImplementedError):
             loop.add_signal_handler(sig, stop.set)
 
-    poller_task = asyncio.create_task(poller.run(), name="market-poller")
+    warner = LockedCloseWarner(lambda: portfolio.unlocked, lambda: vault.exists, bridge.publish_alert)
+
+    async def background() -> None:
+        async with asyncio.TaskGroup() as group:  # one ending with an error cancels the other
+            group.create_task(poller.run(), name="market-poller")
+            group.create_task(warner.run(), name="market-lock-alert")
+
+    background_task = asyncio.create_task(background(), name="market-background")
     try:
-        return await until_stopped(stop, poller_task, service="atlas-market", logger=log)
+        return await until_stopped(stop, background_task, service="atlas-market", logger=log)
     finally:
         await server.stop()
         await bridge.stop()

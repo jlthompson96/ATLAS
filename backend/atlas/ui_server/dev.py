@@ -86,6 +86,7 @@ from atlas.executor.service import Executor
 from atlas.executor.verify import ApprovalVerifier, NonceStore
 from atlas.integrations.google.reauth import GoogleServer, ReauthFlows
 from atlas.integrations.market import requestset
+from atlas.integrations.market.lock_alert import LockedCloseWarner
 from atlas.integrations.market.poller import MarketPoller
 from atlas.integrations.market.portfolio.__main__ import vault_path
 from atlas.integrations.market.portfolio.service import MarketServer, PortfolioService
@@ -934,14 +935,22 @@ async def run(args: argparse.Namespace) -> int:
     async def publish_figures(figures: dict[str, Any] | None) -> None:  # = core.sock portfolio.figures
         core.runtime.deps.portfolio.update(figures)
 
+    market_vault = Vault(vault_path(directory))
     portfolio = PortfolioService(
-        Vault(vault_path(directory)),
+        market_vault,
         publish_market,
         on_holdings=on_holdings,
         publish_figures=publish_figures,
         request_dir=directory,  # market.json: a HUD import adds new holdings (D22)
     )
     await portfolio.start()
+
+    async def publish_lock_alert(alert: dict[str, Any]) -> None:
+        await hub.emit("alert", check_alert("atlas-market", alert))  # as alert.publish on core.sock
+
+    lock_alert_task = asyncio.ensure_future(
+        LockedCloseWarner(lambda: portfolio.unlocked, lambda: market_vault.exists, publish_lock_alert).run()
+    )
     market_server = MarketServer(portfolio, SameUserPeer())
     await market_server.start(sock_dir / "market.sock")
     portfolio_note = (
@@ -1146,6 +1155,7 @@ async def run(args: argparse.Namespace) -> int:
         audit_panel,
         host_status,
         markets,
+        lock_alert_task,
         google,
         discord,
         retention,
