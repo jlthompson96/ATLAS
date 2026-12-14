@@ -15,7 +15,15 @@ from typing import Any
 import pytest
 
 from atlas.audit.peercred import PeerCredentialError, SockLike
-from atlas.core.control import PEER_OPS, RESEARCH_OPS, UI_OPS, ControlServer, KernelPeers, SameUserPeers
+from atlas.core.control import (
+    PEER_ALERT_CODES,
+    PEER_OPS,
+    RESEARCH_OPS,
+    UI_OPS,
+    ControlServer,
+    KernelPeers,
+    SameUserPeers,
+)
 from atlas.core.control_client import ControlClient, ControlError
 from atlas.ui_server.dev import CoreStack, build_core
 from tests.ui_support import InstantExecutor
@@ -128,7 +136,9 @@ def test_peer_table_matches_services_md() -> None:
     assert PEER_OPS["atlas-ui"] == UI_OPS
     publishers = ("atlas-panels", "atlas-market", "atlas-google", "atlas-discord", "atlas-health")
     assert PEER_OPS["atlas-panels"] == {"ping", "panel.publish"}
-    assert PEER_OPS["atlas-market"] == {"ping", "panel.publish", "portfolio.figures"}  # figures: core memory only
+    # figures: core memory only; alert.publish: PORTFOLIO_LOCKED only (services.md 1.16.0)
+    assert PEER_OPS["atlas-market"] == {"ping", "panel.publish", "portfolio.figures", "alert.publish"}
+    assert PEER_ALERT_CODES["atlas-market"] == {"PORTFOLIO_LOCKED"}
     assert PEER_OPS["atlas-google"] == {"ping", "panel.publish", "items.publish", "alert.publish"}  # read grant only
     assert PEER_OPS["atlas-discord"] == {"ping", "panel.publish", "items.publish"}  # reader bot only
     assert PEER_OPS["atlas-health"] == {"ping", "health.figures", "alert.publish"}

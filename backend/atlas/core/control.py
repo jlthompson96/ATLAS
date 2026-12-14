@@ -57,6 +57,8 @@ Operations for atlas-market::
                                  per device in privacy mode; the passphrase never comes this way, see market.sock)
     portfolio.figures {figures}  per-holding figures for the ``get_portfolio`` tool, or null when locked. Kept in
                                  atlas-core's memory only, never sent to the HUD (``atlas.core.portfolio_figures``)
+    alert.publish    {payload}   events.v1 ``Alert``, code ``PORTFOLIO_LOCKED`` only (services.md 1.16.0): the portfolio
+                                 is locked in the 30 minutes before a trading day's close (``market.lock_alert``).
 
 Operations for atlas-google (read grant only; PLAN §2.10, §2.15)::
 
@@ -208,7 +210,7 @@ PEER_OPS: Final[dict[str, frozenset[str]]] = {
     "atlas-panels": frozenset({"ping", "panel.publish"}),
     "atlas-mcp": frozenset({"ping"}),
     "atlas-health": frozenset({"ping", "health.figures", "alert.publish"}),
-    "atlas-market": frozenset({"ping", "panel.publish", "portfolio.figures"}),
+    "atlas-market": frozenset({"ping", "panel.publish", "portfolio.figures", "alert.publish"}),
     "atlas-research": RESEARCH_OPS,
     "atlas-fallback": frozenset({"ping"}),
 }
@@ -228,10 +230,11 @@ PEER_ITEM_KINDS: Final[dict[str, frozenset[str]]] = {
     "atlas-google": frozenset({"email", "calendar"}),
     "atlas-discord": frozenset({"discord"}),
 }
-#: ``alert.publish``: the alert codes each peer may raise (services.md 1.8.0 / 1.9.0).
+#: ``alert.publish``: the alert codes each peer may raise (services.md 1.8.0 / 1.9.0 / 1.16.0).
 PEER_ALERT_CODES: Final[dict[str, frozenset[str]]] = {
     "atlas-google": frozenset({"GOOGLE_REAUTH_DUE"}),
     "atlas-health": frozenset({"HEALTH_REAUTH_DUE"}),
+    "atlas-market": frozenset({"PORTFOLIO_LOCKED"}),
     "atlas-research": frozenset({"WAKE_FAILED"}),
 }
 _ALERT_ID: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
