@@ -8,6 +8,8 @@ Detailed owner walkthrough for [ROADMAP.md](../ROADMAP.md) after `9debb1e` (Hevy
 - Overlay on = normal day. Overlay off = maintenance window (provision, `/etc` edits, new credentials). Deploys do **not** need overlay off (releases live on `/var/lib/atlas`).
 - Tick boxes as you go. If something fails, stop and fix before the next section.
 
+**Where things stand (2026-12-14, Pi release 28).** Done: B1 (overlay on, `pi-verify.sh` 49 PASS, 2026-12-11), B3 (firewall cleaned up, HOST reports, 2026-12-11), C0 except the callback address, C1 and C2 (2026-12-10/11), the C3 weather and Hevy checks, D3 (typed replies are spoken, 2026-12-11). Open: B2, B4, C3 search and memory checks, C4 (waits for the `https://` callback endpoint; see HANDOFF item 1), C5, Part D (D1, D2). The ticks below record only what was confirmed.
+
 ---
 
 ## Before you start
@@ -75,8 +77,8 @@ Goal: stable Pi + desktop before enabling new services.
 
 ### B1. Overlay on and healthy
 
-- [ ] If overlay was left off (voice/maintenance window), do **A2**.
-- [ ] Run:
+- [x] If overlay was left off (voice/maintenance window), do **A2**.
+- [x] Run:
 
 ```sh
 findmnt -no FSTYPE / | head -1
@@ -118,15 +120,15 @@ cd hostd\scripts
 powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop-firewall.ps1 -PiLanAddress <Pi-LAN-IP>
 ```
 
-- [ ] Note any `ATLAS-TEMP` rules; remove them if the script lists them (follow the script’s check output).
-- [ ] When the plan looks right:
+- [x] Note any `ATLAS-TEMP` rules; remove them if the script lists them (follow the script’s check output).
+- [x] When the plan looks right:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\desktop-firewall.ps1 -PiLanAddress <Pi-LAN-IP> -Apply
 ```
 
-- [ ] Confirm `atlas-hostd` and the per-user helper are running (ports **8770** / **8771**; Task Scheduler / services per [hostd/README.md](../../hostd/README.md)).
-- [ ] In the HUD, **HOST** should not stay **UNKNOWN**. If it does: helper signed in? WireGuard up? See [core-link.md](core-link.md) and [wireguard.md](wireguard.md).
+- [x] Confirm `atlas-hostd` and the per-user helper are running (ports **8770** / **8771**; Task Scheduler / services per [hostd/README.md](../../hostd/README.md)).
+- [x] In the HUD, **HOST** should not stay **UNKNOWN**. If it does: helper signed in? WireGuard up? See [core-link.md](core-link.md) and [wireguard.md](wireguard.md).
 
 ### B4. Wake spot-check
 
@@ -146,12 +148,12 @@ Goal: weather/search tools via `atlas-mcp`; Hevy/Withings/Oura via `atlas-health
 
 On your own machine (not the chat):
 
-- [ ] Hevy Pro personal API key ready (clipboard / password manager).
-- [ ] Withings developer app: `client_id` + `client_secret`.
-- [ ] Oura developer app: `client_id` + `client_secret`.
+- [x] Hevy Pro personal API key ready (clipboard / password manager).
+- [x] Withings developer app: `client_id` + `client_secret`.
+- [x] Oura developer app: `client_id` + `client_secret`.
 - [ ] In **both** OAuth apps, register one `https://` callback address on a host you control (Withings refuses `localhost` and IP callbacks). Store it as `redirect_uri` in `withings-oauth-client` and `oura-oauth-client` ([rotate-credentials.md](rotate-credentials.md#the-callback-address-redirect-uri)).
 
-- [ ] Know home lat/lon to ~1 decimal place (privacy rounding; fake example only in docs).
+- [x] Know home lat/lon to ~1 decimal place (privacy rounding; fake example only in docs).
 
 ### C1. Stage `deploy/` on the Pi and provision (overlay off)
 
@@ -244,9 +246,9 @@ sudo journalctl -u atlas-health --since -5min --no-pager | tail
 
 From the HUD (typed is fine):
 
-- [ ] Ask for home weather → should use MCP/panels path (structured reply, not a hang).
+- [x] Ask for home weather → should use MCP/panels path (structured reply, not a hang).
 - [ ] Ask something that should enqueue search/research → get a queued task id / research progress later.
-- [ ] Ask about last workout / Hevy → figures once the health refresh loop has run (~up to 30 min, or restart `atlas-health` once to force a loop):
+- [x] Ask about last workout / Hevy → figures once the health refresh loop has run (~up to 30 min, or restart `atlas-health` once to force a loop):
 
 ```sh
 sudo systemctl restart atlas-health
@@ -321,9 +323,9 @@ Maintenance window (**A1** overlay off):
 
 ### D3. Typed speak-replies (only if broken)
 
-- [ ] Settings → Speak typed replies on.
-- [ ] Click/tap the page once (AudioContext unlock).
-- [ ] Type a short question → expect spoken reply.
+- [x] Settings → Speak typed replies on.
+- [x] Click/tap the page once (AudioContext unlock).
+- [x] Type a short question → expect spoken reply.
 - [ ] If silent: [voice-dev.md](voice-dev.md); check atlas-ui armed a speaker for this device.
 
 **R3 done when:** 7 overnight nights recorded; email + Discord write once each with Approve+PIN; digest shows overnight notes.
