@@ -15,7 +15,7 @@ from typing import Final
 
 from atlas.integrations.panels.poller import WeatherPoller
 from atlas.integrations.panels.weather import Location
-from atlas.service_runtime import DEFAULT_CONFIG_DIR, DEFAULT_CORE_SOCKET, CoreBridge, ServiceError
+from atlas.service_runtime import DEFAULT_CONFIG_DIR, DEFAULT_CORE_SOCKET, CoreBridge, ServiceError, task_end_reason
 
 log = logging.getLogger("atlas.panels")
 
@@ -85,14 +85,33 @@ async def _run(args: argparse.Namespace) -> int:
                 poller = WeatherPoller(loc, bridge.publish_panel)
                 poller_task = asyncio.create_task(poller.run(), name="weather-poller")
                 log.info("weather poller started (label=%r)", loc.label)
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(stop.wait(), timeout=60.0)
+            if await _poller_ended(stop, poller_task, wait_s=60.0):
+                return 1
     finally:
         if poller_task is not None:
             poller_task.cancel()
             await asyncio.gather(poller_task, return_exceptions=True)
         await bridge.stop()
     return 0
+
+
+async def _poller_ended(stop: asyncio.Event, poller_task: asyncio.Task[None] | None, *, wait_s: float) -> bool:
+    """Wait up to ``wait_s`` seconds for a stop signal. True if the weather poller ended on its own meanwhile.
+
+    ``WeatherPoller.run`` loops forever and survives a failed refresh, so the task ending means something escaped
+    it: the caller exits 1 and systemd restarts atlas-panels instead of leaving a panel that never updates.
+    """
+    stopper = asyncio.create_task(stop.wait(), name="atlas-panels-stop")
+    try:
+        waiting = {stopper} if poller_task is None else {stopper, poller_task}
+        await asyncio.wait(waiting, timeout=wait_s, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        stopper.cancel()
+        await asyncio.gather(stopper, return_exceptions=True)
+    if stop.is_set() or poller_task is None or not poller_task.done():
+        return False
+    log.error("atlas-panels: weather poller ended (%s); exiting so systemd restarts it", task_end_reason(poller_task))
+    return True
 
 
 def main(argv: Sequence[str] | None = None) -> int:

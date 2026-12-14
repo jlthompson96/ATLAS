@@ -28,6 +28,7 @@ from typing import Any, Final
 from atlas.integrations.google import api, oauth
 from atlas.integrations.google.api import fit
 from atlas.integrations.google.keychain import CLIENT_ITEM, GRANT_ITEM, SecretStore, StoreError
+from atlas.service_runtime import log_crash
 
 log = logging.getLogger("atlas.google")
 Json = dict[str, Any]
@@ -332,7 +333,10 @@ class GoogleReader:
                     await poll()
                 except Exception as exc:  # belt and braces: the loop never ends on its own
                     log.error("google: poll failed: %s", type(exc).__name__)
-            await self.reauth_alert()
+            try:
+                await self.reauth_alert()
+            except Exception as exc:
+                log_crash(log, "google: reauth alert", exc)
             if time.monotonic() >= next_cal:
                 next_cal = time.monotonic() + CALENDAR_EVERY_S
             await asyncio.sleep(MAIL_EVERY_S)

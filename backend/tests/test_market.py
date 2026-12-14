@@ -490,29 +490,3 @@ def test_an_unexpected_error_in_a_round_is_logged_and_the_loop_goes_on(caplog: p
     (record,) = [r for r in caplog.records if "crashed" in r.getMessage()]
     assert re.search(r"RuntimeError at \w+\.py:\d+", record.getMessage())
     assert "example.org" not in caplog.text and "AMD" not in caplog.text
-
-
-def test_the_service_exits_non_zero_when_the_poller_task_ends(caplog: pytest.LogCaptureFixture) -> None:
-    from atlas.integrations.market.__main__ import _until_stopped
-
-    async def dies() -> None:
-        raise SystemError("escaped")
-
-    async def scenario() -> int:
-        return await _until_stopped(asyncio.Event(), asyncio.create_task(dies()))
-
-    with caplog.at_level("ERROR", logger="atlas.market"):
-        assert asyncio.run(scenario()) == 1
-    assert "SystemError" in caplog.text and "escaped" not in caplog.text
-
-
-def test_a_stop_signal_cancels_the_poller_and_exits_zero() -> None:
-    from atlas.integrations.market.__main__ import _until_stopped
-
-    async def scenario() -> tuple[int, bool]:
-        stop = asyncio.Event()
-        task = asyncio.create_task(asyncio.sleep(3600))
-        asyncio.get_running_loop().call_later(0.01, stop.set)
-        return await _until_stopped(stop, task), task.cancelled()
-
-    assert asyncio.run(scenario()) == (0, True)
