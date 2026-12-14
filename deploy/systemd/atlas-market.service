@@ -65,9 +65,13 @@ ProcSubset=pid
 RestrictRealtime=yes
 RemoveIPC=yes
 UMask=0077
-# Quote cache lives on tmpfs (RuntimeDirectory) so restarts don't cost microSD writes.
+# Quote cache lives on tmpfs (RuntimeDirectory) so restarts don't cost microSD writes. It holds the last quotes,
+# today's credit count and the last provider call; kept across restarts (deploys use `systemctl restart`, and so
+# does Restart=on-failure), so a restart neither spends a round nor forgets the day's credits. A stop or reboot
+# still clears it.
 RuntimeDirectory=atlas-market
 RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=restart
 # PLAN 3.1 budget 160 MB (about 100 MB peak while Argon2id derives the key with 64 MiB); the cap leaves headroom
 # so an unlock is never killed, and a leak is.
 MemoryMax=192M
