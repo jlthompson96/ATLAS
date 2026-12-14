@@ -46,7 +46,10 @@ from atlas.service_runtime import (
     ServiceError,
     SystemdCredsStore,
     credentials_dir,
+    until_stopped,
 )
+
+log = logging.getLogger("atlas.discord")
 
 MAX_TOKEN_FILE = 4096
 
@@ -233,12 +236,9 @@ async def _serve(args: argparse.Namespace) -> int:
 
     reader_task = asyncio.create_task(reader.run(), name="discord-reader")
     try:
-        await stop.wait()
+        return await until_stopped(stop, reader_task, service="atlas-discord", logger=log)
     finally:
-        reader_task.cancel()
-        await asyncio.gather(reader_task, return_exceptions=True)
         await bridge.stop()
-    return 0
 
 
 def main(argv: list[str] | None = None, store: SecretStore | None = None) -> int:

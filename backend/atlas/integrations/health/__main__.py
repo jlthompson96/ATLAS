@@ -30,8 +30,10 @@ from atlas.service_runtime import (
     CoreBridge,
     ServiceError,
     credentials_dir,
+    log_crash,
     read_secret_text,
     systemd_socket,
+    until_stopped,
 )
 from atlas.uipeer import KernelPeer
 
@@ -125,58 +127,66 @@ def _store_refresh(state_dir: Path, vendor: str, token: str) -> None:
 
 
 async def _refresh_loop(bridge: CoreBridge, creds: Path, state_dir: Path, stop: asyncio.Event) -> None:
+    """Refresh every ``REFRESH_S`` until stopped. An unexpected error in one round is logged and the loop goes on."""
     while not stop.is_set():
-        as_of = _now_ms()
-        payload: dict[str, object] = {"as_of": as_of}
-
-        w_client = _client_json(creds, "withings-oauth-client")
-        w_refresh = _refresh_token(creds, state_dir, "withings")
-        if w_client and w_refresh:
-            try:
-                tokens = await asyncio.to_thread(
-                    refresh_withings_token, w_client["client_id"], w_client["client_secret"], w_refresh
-                )
-                if tokens["refresh_token"] != w_refresh:
-                    with contextlib.suppress(OSError):
-                        _store_refresh(state_dir, "withings", tokens["refresh_token"])
-                daily = await asyncio.to_thread(fetch_withings_daily, tokens["access_token"])
-                if daily:
-                    payload["withings"] = daily
-            except Exception:
-                log.warning("withings refresh/fetch failed")
-
-        o_client = _client_json(creds, "oura-oauth-client")
-        o_refresh = _refresh_token(creds, state_dir, "oura")
-        if o_client and o_refresh:
-            try:
-                tokens = await asyncio.to_thread(
-                    refresh_oura_token, o_client["client_id"], o_client["client_secret"], o_refresh
-                )
-                if tokens["refresh_token"] != o_refresh:
-                    with contextlib.suppress(OSError):
-                        _store_refresh(state_dir, "oura", tokens["refresh_token"])
-                daily = await asyncio.to_thread(fetch_oura_daily, tokens["access_token"])
-                if daily:
-                    payload["oura"] = daily
-            except Exception:
-                log.warning("oura refresh/fetch failed")
-
-        hevy_key = _token_from_cred(creds, "hevy-api-key")
-        if hevy_key:
-            try:
-                daily = await asyncio.to_thread(fetch_hevy_last_workout, hevy_key)
-                if daily:
-                    payload["hevy"] = daily
-            except Exception:
-                log.warning("hevy fetch failed")
-
-        if any(k in payload for k in ("withings", "oura", "hevy")):
-            try:
-                await bridge.publish_health_figures(payload)
-            except Exception:
-                log.warning("health.figures publish failed")
+        try:
+            await _refresh_once(bridge, creds, state_dir)
+        except Exception as exc:
+            log_crash(log, "health refresh", exc)
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(stop.wait(), timeout=REFRESH_S)
+
+
+async def _refresh_once(bridge: CoreBridge, creds: Path, state_dir: Path) -> None:
+    as_of = _now_ms()
+    payload: dict[str, object] = {"as_of": as_of}
+
+    w_client = _client_json(creds, "withings-oauth-client")
+    w_refresh = _refresh_token(creds, state_dir, "withings")
+    if w_client and w_refresh:
+        try:
+            tokens = await asyncio.to_thread(
+                refresh_withings_token, w_client["client_id"], w_client["client_secret"], w_refresh
+            )
+            if tokens["refresh_token"] != w_refresh:
+                with contextlib.suppress(OSError):
+                    _store_refresh(state_dir, "withings", tokens["refresh_token"])
+            daily = await asyncio.to_thread(fetch_withings_daily, tokens["access_token"])
+            if daily:
+                payload["withings"] = daily
+        except Exception:
+            log.warning("withings refresh/fetch failed")
+
+    o_client = _client_json(creds, "oura-oauth-client")
+    o_refresh = _refresh_token(creds, state_dir, "oura")
+    if o_client and o_refresh:
+        try:
+            tokens = await asyncio.to_thread(
+                refresh_oura_token, o_client["client_id"], o_client["client_secret"], o_refresh
+            )
+            if tokens["refresh_token"] != o_refresh:
+                with contextlib.suppress(OSError):
+                    _store_refresh(state_dir, "oura", tokens["refresh_token"])
+            daily = await asyncio.to_thread(fetch_oura_daily, tokens["access_token"])
+            if daily:
+                payload["oura"] = daily
+        except Exception:
+            log.warning("oura refresh/fetch failed")
+
+    hevy_key = _token_from_cred(creds, "hevy-api-key")
+    if hevy_key:
+        try:
+            daily = await asyncio.to_thread(fetch_hevy_last_workout, hevy_key)
+            if daily:
+                payload["hevy"] = daily
+        except Exception:
+            log.warning("hevy fetch failed")
+
+    if any(k in payload for k in ("withings", "oura", "hevy")):
+        try:
+            await bridge.publish_health_figures(payload)
+        except Exception:
+            log.warning("health.figures publish failed")
 
 
 async def _run(args: argparse.Namespace) -> int:
@@ -219,17 +229,13 @@ async def _run(args: argparse.Namespace) -> int:
             loop.add_signal_handler(sig, stop.set)
 
     await bridge.start()
-    refresh = asyncio.create_task(_refresh_loop(bridge, creds, state_dir, stop))
+    refresh = asyncio.create_task(_refresh_loop(bridge, creds, state_dir, stop), name="health-refresh")
     try:
-        await stop.wait()
+        return await until_stopped(stop, refresh, service="atlas-health", logger=log)
     finally:
         stop.set()
-        refresh.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await refresh
         await server.close()
         await bridge.stop()
-    return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:

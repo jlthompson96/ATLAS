@@ -14,6 +14,7 @@ import logging
 import os
 import socket
 import tempfile
+import traceback
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any, Final
@@ -27,6 +28,44 @@ DEFAULT_CONFIG_DIR: Final = Path("/etc/atlas")
 SD_LISTEN_FDS_START: Final = 3
 MAX_SECRET_BYTES: Final = 32 * 1024
 Json = dict[str, Any]
+
+
+def log_crash(logger: logging.Logger, what: str, exc: BaseException) -> None:
+    """Log an unexpected error in a service loop by type and innermost source line only.
+
+    Never the message: an exception from a fetch or a reader can carry a URL, a response, an item or figures.
+    """
+    frames = traceback.extract_tb(exc.__traceback__)
+    where = f"{Path(frames[-1].filename).name}:{frames[-1].lineno}" if frames else "unknown"
+    logger.error("%s crashed: %s at %s; the loop goes on", what, type(exc).__name__, where)
+
+
+def task_end_reason(task: asyncio.Task[Any]) -> str:
+    """How a finished background task ended, for a log line: the exception type, ``cancelled`` or ``returned``."""
+    if task.cancelled():
+        return "cancelled"
+    exc = task.exception()
+    return type(exc).__name__ if exc is not None else "returned"
+
+
+async def until_stopped(stop: asyncio.Event, task: asyncio.Task[Any], *, service: str, logger: logging.Logger) -> int:
+    """Wait for a stop signal; if ``task`` ends first, return 1 so systemd (``Restart=on-failure``) restarts us.
+
+    A service's background loop is meant to run forever and to survive its own errors, so the task ending means
+    something escaped it. Carrying on would leave a live process that no longer reads or publishes anything.
+    Either way ``task`` is cancelled and awaited before this returns.
+    """
+    stopper = asyncio.create_task(stop.wait(), name=f"{service}-stop")
+    try:
+        await asyncio.wait({stopper, task}, return_when=asyncio.FIRST_COMPLETED)
+        if stop.is_set():
+            return 0
+        logger.error("%s: background task ended (%s); exiting so systemd restarts it", service, task_end_reason(task))
+        return 1
+    finally:
+        for t in (stopper, task):
+            t.cancel()
+        await asyncio.gather(stopper, task, return_exceptions=True)
 
 
 class ServiceError(Exception):

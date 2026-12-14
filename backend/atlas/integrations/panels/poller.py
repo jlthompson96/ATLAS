@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any, Final
 
 from atlas.integrations.panels.weather import Location, WeatherError, fetch_forecast, panel_update, parse_forecast
+from atlas.service_runtime import log_crash
 
 log = logging.getLogger("atlas.panels.weather")
 
@@ -68,6 +69,11 @@ class WeatherPoller:
         return True
 
     async def run(self) -> None:
+        """Loop forever. An unexpected error in one refresh is logged and retried like a failed fetch."""
         while True:
-            ok = await self.refresh()
+            try:
+                ok = await self.refresh()
+            except Exception as exc:
+                log_crash(log, "weather refresh", exc)
+                ok = False
             await asyncio.sleep(self._refresh_s if ok else self._retry_s)

@@ -32,6 +32,7 @@ from atlas.service_runtime import (
     credentials_dir,
     read_secret_text,
     systemd_socket,
+    until_stopped,
 )
 from atlas.uipeer import KernelPeer
 
@@ -129,33 +130,10 @@ async def _run(args: argparse.Namespace) -> int:
 
     poller_task = asyncio.create_task(poller.run(), name="market-poller")
     try:
-        return await _until_stopped(stop, poller_task)
+        return await until_stopped(stop, poller_task, service="atlas-market", logger=log)
     finally:
         await server.stop()
         await bridge.stop()
-
-
-async def _until_stopped(stop: asyncio.Event, poller_task: asyncio.Task[None]) -> int:
-    """Wait for a stop signal; if the poller task ends first, return 1 so systemd restarts the service.
-
-    ``MarketPoller.run`` loops forever and survives a failed round, so the task ending means something escaped it.
-    Carrying on would leave a live socket with no quotes and no recorded close.
-    """
-    stopper = asyncio.create_task(stop.wait(), name="market-stop")
-    try:
-        await asyncio.wait({stopper, poller_task}, return_when=asyncio.FIRST_COMPLETED)
-        if stop.is_set():
-            return 0
-        exc = None if poller_task.cancelled() else poller_task.exception()
-        log.error(
-            "market poller ended (%s); exiting so systemd restarts atlas-market",
-            type(exc).__name__ if exc is not None else "cancelled" if poller_task.cancelled() else "returned",
-        )
-        return 1
-    finally:
-        for task in (stopper, poller_task):
-            task.cancel()
-        await asyncio.gather(stopper, poller_task, return_exceptions=True)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

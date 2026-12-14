@@ -44,8 +44,11 @@ from atlas.service_runtime import (
     SystemdCredsStore,
     credentials_dir,
     systemd_socket,
+    until_stopped,
 )
 from atlas.uipeer import KernelPeer
+
+log = logging.getLogger("atlas.google")
 
 
 def _now() -> int:
@@ -234,13 +237,10 @@ async def _serve(args: argparse.Namespace) -> int:
 
     reader_task = asyncio.create_task(reader.run(), name="google-reader")
     try:
-        await stop.wait()
+        return await until_stopped(stop, reader_task, service="atlas-google", logger=log)
     finally:
-        reader_task.cancel()
-        await asyncio.gather(reader_task, return_exceptions=True)
         await server.stop()
         await bridge.stop()
-    return 0
 
 
 def main(argv: list[str] | None = None, store: SecretStore | None = None) -> int:
