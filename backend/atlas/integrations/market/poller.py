@@ -28,6 +28,7 @@ import os
 import re
 import tempfile
 import time
+import traceback
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -47,6 +48,18 @@ from atlas.integrations.market.twelvedata import (
 )
 
 log = logging.getLogger("atlas.market")
+
+
+def _log_crash(what: str, exc: BaseException) -> None:
+    """Log an unexpected error by type and innermost source line only.
+
+    Never the message: an exception from the fetch or the portfolio can carry the URL (which lists the symbols),
+    the response or figures.
+    """
+    frames = traceback.extract_tb(exc.__traceback__)
+    where = f"{Path(frames[-1].filename).name}:{frames[-1].lineno}" if frames else "unknown"
+    log.error("%s crashed: %s at %s; the loop goes on", what, type(exc).__name__, where)
+
 
 ROUND_EVERY_S: Final = 30 * 60
 CHECK_EVERY_S: Final = 60.0
@@ -227,11 +240,22 @@ class MarketPoller:
         return True
 
     async def run(self) -> None:
+        """Loop forever. An unexpected error in one round is logged and the loop goes on.
+
+        The task running this is never awaited until shutdown, so an exception escaping here would end it without a
+        word: the panel would stop updating and no close would be recorded while the process looked healthy.
+        """
         if self._restored:
-            await self._publish_restored()
+            try:
+                await self._publish_restored()
+            except Exception as exc:
+                _log_crash("market cache publish", exc)
         while True:
-            if self.due(self._clock()):
-                await self.round()
+            try:
+                if self.due(self._clock()):
+                    await self.round()
+            except Exception as exc:
+                _log_crash("market round", exc)
             await self._sleep(CHECK_EVERY_S)
 
     # --- the restart cache ---------------------------------------------------------------------------------------

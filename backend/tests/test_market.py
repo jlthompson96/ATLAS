@@ -460,3 +460,59 @@ def test_dev_watchlist_keeps_this_installs_extra(tmp_path: Path) -> None:
     market_watchlist(tmp_path, "nvda")  # changing the shown symbols keeps the extra ones
     doc = json.loads((tmp_path / "market.json").read_text())
     assert doc == {"symbols": ["SPY", "QQQ", "DIA", "NVDA"], "extra": list(extra)}
+
+
+def test_an_unexpected_error_in_a_round_is_logged_and_the_loop_goes_on(caplog: pytest.LogCaptureFixture) -> None:
+    """The poller task is never awaited until shutdown: an escaping error would stop quotes without a word."""
+    calls = 0
+
+    async def provider(symbols: tuple[str, ...]) -> bytes:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("https://api.example.org/quote?symbol=AMD")  # never logged
+        return body({s: quote() for s in symbols}) if len(symbols) > 1 else body(quote())
+
+    poller, clock, published = make(et(2026, 11, 30, 10), provider)  # type: ignore[arg-type]
+    real_sleep, checks = clock.sleep, 0
+
+    async def sleep(seconds: float) -> None:
+        nonlocal checks
+        checks += 1
+        if published:  # the next round got through: stop the loop like a service shutdown
+            raise asyncio.CancelledError
+        await real_sleep(seconds)
+
+    poller._sleep = sleep
+    with caplog.at_level("ERROR", logger="atlas.market"), pytest.raises(asyncio.CancelledError):
+        asyncio.run(poller.run())
+    assert published and published[-1]["data"]["quotes"]
+    (record,) = [r for r in caplog.records if "crashed" in r.getMessage()]
+    assert re.search(r"RuntimeError at \w+\.py:\d+", record.getMessage())
+    assert "example.org" not in caplog.text and "AMD" not in caplog.text
+
+
+def test_the_service_exits_non_zero_when_the_poller_task_ends(caplog: pytest.LogCaptureFixture) -> None:
+    from atlas.integrations.market.__main__ import _until_stopped
+
+    async def dies() -> None:
+        raise SystemError("escaped")
+
+    async def scenario() -> int:
+        return await _until_stopped(asyncio.Event(), asyncio.create_task(dies()))
+
+    with caplog.at_level("ERROR", logger="atlas.market"):
+        assert asyncio.run(scenario()) == 1
+    assert "SystemError" in caplog.text and "escaped" not in caplog.text
+
+
+def test_a_stop_signal_cancels_the_poller_and_exits_zero() -> None:
+    from atlas.integrations.market.__main__ import _until_stopped
+
+    async def scenario() -> tuple[int, bool]:
+        stop = asyncio.Event()
+        task = asyncio.create_task(asyncio.sleep(3600))
+        asyncio.get_running_loop().call_later(0.01, stop.set)
+        return await _until_stopped(stop, task), task.cancelled()
+
+    assert asyncio.run(scenario()) == (0, True)
