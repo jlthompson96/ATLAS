@@ -25,7 +25,7 @@ The owner merged C's branch at `68d3945` before the second fix round. The review
 
 | ID | Severity | Blocks | Where | Problem | Agreed fix |
 |---|---|---|---|---|---|
-| DR-N6 | Low | atlas-discord on the Pi | `backend/atlas/core/index.py`, `backend/atlas/integrations/discord/reader.py` | Items stay in atlas-core's index after their channel leaves the allowlist, the message is deleted in Discord, or `revoke` runs, until evicted or restart. The allowlist is the T2 control, so a channel removed for privacy stays answerable through `read_index`. Gmail has the same gap. | A core.sock op for integrations to retain/remove their own items (scoped by `PEER_ITEM_KINDS`); needs a services.md note. Until then: restart after narrowing the allowlist (runbook). |
+| DR-N6 | Low | atlas-discord on the Pi | `backend/atlas/core/index.py`, `backend/atlas/integrations/discord/reader.py` | Items stay in atlas-core's index after their channel leaves the allowlist, the message is deleted in Discord, or `revoke` runs, until evicted or restart. The allowlist is the T2 control, so a channel removed for privacy stays answerable through `read_index`. Gmail has the same gap. | A core.sock op for integrations to retain/remove their own items (scoped by `PEER_ITEM_KINDS`); needs a services.md note. Until then: restart after narrowing the allowlist (runbook). Proposal: branch `proposal/index-retain` (`items.retain`, services.md 1.17.0), awaiting the owner. |
 | DR-N10 | Low | — | `backend/atlas/core/control.py` `check_item` | atlas-core doesn't check that a Discord channel ID is allowlisted; only the reader does. Adds nothing while atlas-discord holds both the token and the list. | Check in core if the allowlist moves into core's config on the Pi. |
 
 ### From the Phase 5/6 security review (2026-12-03, fixes on `fix/phase56-hardening`)
@@ -34,7 +34,7 @@ The review found no blockers. Fixed on that branch: F1 journal payloads, file mo
 
 | ID | Severity | Blocks | Where | Problem | Agreed fix |
 |---|---|---|---|---|---|
-| PR-F11 | Low | — | `backend/atlas/ui_server/session.py` `_on_stepup_verify` | A step-up token is not bound to one action: events.v1 `StepupVerify` has no `action_id`. The token is single-use, bound to one device, lasts 60 s and the payload hash must still match. | A contract proposal adding an optional `action_id` to `stepup.verify`; the registry already supports binding. |
+| PR-F11 | Low | — | `backend/atlas/ui_server/session.py` `_on_stepup_verify` | A step-up token is not bound to one action: events.v1 `StepupVerify` has no `action_id`. The token is single-use, bound to one device, lasts 60 s and the payload hash must still match. | A contract proposal adding an optional `action_id` to `stepup.verify`; the registry already supports binding. Draft: `contracts/proposals/2026-12-08-stepup-action-id.md`. |
 | PR-F5b | Low | — | `backend/atlas/egress/gateway.py` live fetch | The dev Mac refuses its own global IPv6 /64, but not the home router's public IPv4 (a hairpin fetch to the router's WAN address). On the Pi the egress proxy takes `ATLAS_EGRESS_LAN_PREFIXES`. | Accept the WAN address in the same site-prefix list when the research gateway moves behind atlas-egress. |
 
 ### From the Phase C egress review (2026-12-07, fixes on `fix/research-egress`)

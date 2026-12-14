@@ -26,15 +26,15 @@ plan, with every decision, benchmark and acceptance test, is
 [docs/PLAN.md](docs/PLAN.md). The interfaces that hold it together are versioned in
 [contracts/](contracts/).
 
-**Status (2026-12-07, live list): ATLAS is live on the Raspberry Pi 5 + Windows Desktop for core chat, the
-HUD, weather, Gmail/Calendar, Discord, markets/portfolio, approved writes, interactive research,
-and tap-to-talk voice (`atlas-audit`, `atlas-egress`, `atlas-core`, `atlas-ui`, `atlas-voice`,
-`atlas-panels`, `atlas-google`, `atlas-discord`, `atlas-market`, `atlas-executor`, `atlas-search`,
-and `atlas-research` all `active` on the Pi that day; LM Studio `google/gemma-4-e4b` + `atlas-hostd` on the
-Windows Desktop over WireGuard). **Release 10** (`8680dbf`) includes research trail, Egress/audit
-panel status, and Pi voice (models + badge fix). Close the current maintenance window by turning
-the read-only root overlay back on. `atlas-fallback`, `atlas-kiosk`, and USB `atlas-backup` remain
-off. Since 2026-12-11 the Pi also runs `atlas-mcp` (weather and search tools) and `atlas-health` (Hevy; Withings and Oura after their HUD reconnect), plus durable memory with the Settings → Memory tab and episode notes (services.md 1.15.1, events.v1 1.17.0, audit-record.v1 1.4.0). See [HANDOFF.md](HANDOFF.md) and [docs/ROADMAP.md](docs/ROADMAP.md).**
+**Status (2026-12-14): ATLAS is live on the Raspberry Pi 5 + Windows Desktop for core chat, the
+HUD, weather, Gmail/Calendar, Discord, markets/portfolio, health (Hevy; Withings and Oura after their HUD
+reconnect), durable memory, approved writes, interactive research, and tap-to-talk voice. The Pi runs
+release 28 (`df25fb1`) with the read-only root overlay on and 14 services `active`: `atlas-audit`,
+`atlas-egress`, `atlas-core`, `atlas-ui`, `atlas-voice`, `atlas-panels`, `atlas-google`, `atlas-discord`,
+`atlas-market`, `atlas-executor`, `atlas-search`, `atlas-research`, `atlas-mcp` and `atlas-health`. LM Studio
+`google/gemma-4-e4b` and `atlas-hostd` run on the Windows Desktop over WireGuard. `atlas-fallback`,
+`atlas-kiosk` and USB `atlas-backup` remain off. Contracts: events.v1 1.17.0, services.md 1.16.0,
+audit-record.v1 1.4.0. See [HANDOFF.md](HANDOFF.md) and [docs/ROADMAP.md](docs/ROADMAP.md).**
 
 - **Built:**
   - The contracts and the HUD.
@@ -47,11 +47,11 @@ off. Since 2026-12-11 the Pi also runs `atlas-mcp` (weather and search tools) an
   - **On the Pi + Windows Desktop:** Chat with Gemma 4 E4B over WireGuard through the paired HTTPS HUD, approve proposed actions with a PIN, run `atlas-panels`, `atlas-google` (read + HUD reconnect), `atlas-discord` (read), `atlas-market` (quotes + encrypted portfolio), `atlas-executor` (`email.send`, `discord.post`), interactive research (`atlas-research` + `atlas-search` / SearXNG; KS-1 verified 2026-12-07), and tap-to-talk voice (`atlas-voice`, browser mic/speaker, ADR 0003).
   - **On the Mac dev server:** The same paths with `--voice` / `--research` / `--searx-url` for local iteration.
 - **Tested so far:**
-  - On this tree (2026-12-10): 2,668 backend tests collected (2,661 passed, 7 skipped: Mac Keychain, real Mac counters, voice models, shellcheck, bsdtar, and the HUD-not-built security test) and 288 HUD tests passed. CI on 2026-12-04 had already gone green for `pytest`, `ruff`, and `mypy`. `hostd`: 238 tests collected here; a Windows 11 run reported 236 passed and 2 skipped.
+  - On this tree (2026-12-14, Mac): 2,807 backend tests collected (2,784 passed, 23 skipped: 21 need GNU tar, one `flock` and one `shellcheck`, all run in the ARM64 VM) and 308 HUD tests passed. CI (Ubuntu, Python 3.13 and Node 22) is green on `main`. `hostd`: 238 tests collected here; a Windows 11 run reported 236 passed and 2 skipped.
   - The ARM64 VM gets the same provisioning and deploy as the Pi. Egress test PT-1 passes there, the audit log survives hard power cuts, and a release that crash-loops is rolled back automatically.
   - The nightly backup ([restic to two rotated USB drives](docs/runbooks/backup.md)) backs up, restores and refuses unknown or doubled drives in the VM. On the Pi it's installed but off: no backup drive for now, and its password has to be set at the Pi's console (no display yet).
   - The [WireGuard link](docs/runbooks/wireguard.md): live handshake established between the Pi (`wg0`, `10.77.0.1`) and Windows Desktop (`atlas`, `10.77.0.2`) on 2026-12-04; `atlas-core` reaches LM Studio (`:1234`, `401` without token / live chat with token) and `atlas-hostd` (`:8770`, `200 OK`) under the real firewalls.
-- **On the Pi so far (2026-12-07):** Pi OS hardened with read-only root overlay (currently off for the voice enable window — restore before leaving), writable `/var/lib/atlas`, key-only SSH, `pi-verify.sh` passed after the research window, PT-1 and PT-13 verified, R2 applied, B10 36.1 MB/day ([result](bench/results/B10-2026-11-24.md)). Release 10: Stage 1/2 plus `atlas-search`, `atlas-research`, and `atlas-voice` (SHA-verified ONNX models).
+- **On the Pi so far (2026-12-14):** Pi OS hardened with the read-only root overlay (on since 2026-12-11), writable `/var/lib/atlas`, key-only SSH, `pi-verify.sh` 49 PASS, PT-1 and PT-13 verified, R2 applied, B10 36.1 MB/day ([result](bench/results/B10-2026-11-24.md)). Release 28: Stage 1/2 plus `atlas-search`, `atlas-research`, `atlas-voice` (SHA-verified ONNX models), `atlas-mcp` and `atlas-health`. Every deploy restarts `atlas-market`, which locks the portfolio until it is unlocked in the HUD.
 - **On the Windows Desktop so far (2026-12-04):** WireGuard `atlas` tunnel, `ATLAS` firewall rules, LM Studio (`google/gemma-4-e4b`), and `atlas-hostd` + `atlas-hostd-helper` registered via Task Scheduler (`hostd/scripts/desktop-hostd.ps1`). Sleep/Wake-on-LAN (`POST /v1/sleep`, B6 30-trial matrix) and full `hostd` Windows checklist still to exercise end-to-end.
 - **Not yet on the Pi:** `atlas-fallback`, `atlas-kiosk`, and USB `atlas-backup`.
 - **Security review of the Phase 5/6 Mac code (2026-12-03):** no blockers. Its fixes: the journal never stores action payloads and is owner-only; the Discord approval notice is a fixed sentence; approved Discord posts are sent exactly or refused; real sends leave fsynced audit records under `.atlas-dev/audit/`; research refuses the home IPv6 prefix, has a total fetch deadline that the kill switch ends, checks the summary's own `[src-N]` citations, and drops hidden text; overnight runs stop at window end and schedules can be disabled. What is still open is in [docs/known-issues.md](docs/known-issues.md). RT-1..7 with the JARVIS persona: 24/24 clean ([RT-2026-12-03](tests/redteam/results/RT-2026-12-03.md)).
@@ -304,12 +304,14 @@ works as one coherent design.
 | Core-to-desktop link (Phase 1) | atlas-core's model flags from `/etc/atlas/core-link.conf`, checked against an allowlist and written as a systemd drop-in by `provision-pi.sh`; LM Studio token in `systemd-creds` ([core-link.md](docs/runbooks/core-link.md)) | **Live on Pi + Desktop (2026-12-04)** |
 | Pi checks | `pi-verify.sh` (the root-only checklist items) and the plan for the next window ([window-2026-11-24.md](docs/runbooks/window-2026-11-24.md)) | **Passing** on the live Pi (2026-12-04: all checks passed) |
 | Voice (Phase 3) | Tap-to-talk in the HUD with local Moonshine, Piper and Kokoro, end-of-speech detection ([voice-dev.md](docs/runbooks/voice-dev.md)) | **Live on Pi (2026-12-07, Release 10)** and Mac; B1/B3 and warm e2e ≤ 3.0 s still to measure on the Pi |
-| Market & Portfolio (Phase 4) | Encrypted holdings, CSV import, live quotes, alerts, value history, Refresh prices (`events.v1` 1.9.0) ([portfolio-dev.md](docs/runbooks/portfolio-dev.md)) | **Live on Pi (2026-12-04)** (`atlas-market` + `market.sock` + `requirements-market.lock`) and Mac |
+| Market & Portfolio (Phase 4) | Encrypted holdings, CSV import, live quotes, alerts, value history, Refresh prices (`events.v1` 1.9.0), a `PORTFOLIO_LOCKED` alert before the close while locked (services.md 1.16.0) ([portfolio-dev.md](docs/runbooks/portfolio-dev.md)) | **Live on Pi (2026-12-04)** (`atlas-market` + `market.sock` + `requirements-market.lock`) and Mac |
 | Gmail and Calendar (Phase 4) | Read-only grant (`systemd-creds` on Pi, Keychain on Mac), Email and Calendar panels, isolated reader, HUD Reconnect (`events.v1` 1.8.0) ([google-dev.md](docs/runbooks/google-dev.md)) | **Live on Pi (2026-12-04)** (`atlas-google` + `google.sock`, paste-only reauth) and Mac |
 | Discord reader (Phase 4) | Reader bot token (`systemd-creds` on Pi, Keychain on Mac), `/etc/atlas/discord-channels.json` allowlist, Discord panel, isolated reader ([discord-dev.md](docs/runbooks/discord-dev.md)) | **Live on Pi (2026-12-04)** (`atlas-discord`) and Mac |
 | RT-1..7 live on the Mac (Phase 4) | Hostile Gmail, Calendar and Discord provider responses through the real readers into Gemma 4 E4B ([tests/redteam/](tests/redteam/README.md)) | **Merged**; 24/24 clean on 2026-11-30 ([RT-2026-11-30.md](tests/redteam/results/RT-2026-11-30.md)) |
 | Interactive research (Phase 5 started) | `queue_research` → search → fetch → **trafilatura** main text → verify → **LLM cited prose**; `--research-overnight` (01:00–06:00) ([research-dev.md](docs/runbooks/research-dev.md)) | **Live on Pi (2026-12-07)** (`atlas-research` + `atlas-search` / SearXNG + `egress-research.sock`; KS-1 verified) and Mac; Pi overnight + 7-night trial still open |
 | Interaction journal | Append-only JSONL; **Settings → Activity** (`/api/journal`); Mac `.atlas-dev/journal/`, Pi `/var/lib/atlas/ui/journal/`; CLI `atlas.journal` on Mac ([journal-dev.md](docs/runbooks/journal-dev.md)) | **Live on Mac and Pi** (Pi via atlas-ui `_apply`) |
+| Durable memory | "Remember that…", "forget…", learning from your own lines (30-day TTL), markdown export, **Settings → Memory**, optional episode notes (events.v1 1.14.0–1.16.0) | **Live on Pi (2026-12-10, release 17)**; SQLite under `/var/lib/atlas/core/`. Mac dev server keeps memory in RAM |
+| MCP tools and health (R2) | `atlas-mcp` (weather, search → research) and `atlas-health` (Hevy API key; Withings and Oura OAuth with HUD reconnect) ([r2-health-enable.md](docs/runbooks/r2-health-enable.md)) | **Live on Pi (2026-12-11)**; Withings/Oura reconnect waits for an `https://` callback endpoint |
 | Write actions (Phase 6 started) | Approve + PIN → `Executor` + E3 local drafts / E4 `GmailSender` + `DiscordPoster` ([phase6-dev.md](docs/runbooks/phase6-dev.md), [portfolio-digest.md](docs/runbooks/portfolio-digest.md)) | **Live on Pi (`atlas-executor` + `executor.sock` + `systemd-creds`, 2026-12-04) and Mac**; `/etc/atlas/allowlists.json` optional on Pi for `atlas-core` proposals; 2-week supervised trial pending |
 
 Every phase ends with an ADR and recorded benchmarks.

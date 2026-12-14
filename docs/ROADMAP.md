@@ -1,6 +1,6 @@
 # ATLAS — Forward Roadmap
 
-**Status:** live forward track (2026-12-08). Historical phases stay in [PLAN.md](PLAN.md) §7. Do not reopen §0.5 decisions. Open bugs: [known-issues.md](known-issues.md). Session pointer: [HANDOFF.md](../HANDOFF.md).
+**Status:** live forward track (2026-12-08; status updated 2026-12-14). Historical phases stay in [PLAN.md](PLAN.md) §7. Do not reopen §0.5 decisions. Open bugs: [known-issues.md](known-issues.md). Session pointer: [HANDOFF.md](../HANDOFF.md).
 
 **Owner walkthrough:** [runbooks/forward-ops-guide.md](runbooks/forward-ops-guide.md) — detailed R1 → R2 → R3 steps with checkboxes. Short checklists: [r1](runbooks/r1-ops-hygiene.md) · [r2](runbooks/r2-health-enable.md) · [r3](runbooks/r3-phase56-close.md).
 
@@ -8,13 +8,11 @@ Secrets never enter chat or the repo. Store Pi credentials with `store-credentia
 
 ## Baseline
 
-**Live on Pi:** `atlas-audit`, `atlas-egress`, `atlas-core`, `atlas-ui`, `atlas-voice`, `atlas-panels`, `atlas-google`, `atlas-discord`, `atlas-market`, `atlas-executor`, `atlas-search`, `atlas-research` (interactive).
+**Live on Pi (release 28, 2026-12-14, overlay on):** `atlas-audit`, `atlas-egress`, `atlas-core`, `atlas-ui`, `atlas-voice`, `atlas-panels`, `atlas-google`, `atlas-discord`, `atlas-market`, `atlas-executor`, `atlas-search`, `atlas-research` (interactive), `atlas-mcp`, `atlas-health`. Durable memory and the Memory tab (since release 17). Contracts: events.v1 1.17.0, services.md 1.16.0.
 
-**In the tree, not in the 2026-12-07 active list:** `atlas-mcp` and `atlas-health`. [`deploy/provisioning/services.conf`](../deploy/provisioning/services.conf) already marks both `yes`, so the next provision enables them. Credentials and the R2e check are still the owner's step.
+**On main, waiting for a provisioning window:** `atlas-market.service` `RuntimeDirectoryPreserve=restart` (the quote cache survives restarts). Releases do not install unit files.
 
-**On main, not yet deployed:** durable memory (2026-12-10): commands, learning, export, Settings → Memory tab, episode notes (off by default); events.v1 1.16.0, services.md 1.15.0. Ships with the R2 deploy (C1); no new unit or credential.
-
-**Partial:** health OAuth finish + Hevy (this wave); overnight research unproven on Pi; backup / kiosk / fallback off.
+**Partial:** Withings/Oura reconnect waits for an `https://` callback endpoint (Hevy live); overnight research unproven on Pi; backup / kiosk / fallback off.
 
 ## Locked choices
 
@@ -50,6 +48,8 @@ Little new code. **Guide:** [forward-ops-guide.md](runbooks/forward-ops-guide.md
 
 **Done when:** overlay on, HUD voice+research smoke green, host status not UNKNOWN.
 
+**Status (2026-12-14):** overlay on (B1, 2026-12-11); desktop firewall and HOST fixed (B3, 2026-12-11). Open: B2 HUD smoke, B4 wake spot-check.
+
 ---
 
 ## R2 — MCP + health
@@ -78,6 +78,8 @@ Consent URLs; `reauth.finish`; StateDirectory refresh tokens; HUD Settings → R
 
 **Done when:** both units active; three health tools + weather/search work; no secrets in logs.
 
+**Status (2026-12-14):** R2a–R2c and R2e done: both units active since 2026-12-11, Hevy live, weather confirmed (in the HUD's unit, events.v1 1.17.0). Open: R2d reconnect for Withings and Oura, which waits for the owner's `https://` callback endpoint and an overlay-off window (HANDOFF item 1).
+
 ---
 
 ## R3 — Close Phase 5 / 6
@@ -86,7 +88,7 @@ Default layouts now include `digest`. **Guide:** [forward-ops-guide.md](runbooks
 
 1. Overnight research: 7-night hostd/WoL trial.
 2. Write path: allowlists + send/poster creds; supervised trial.
-3. Typed speak-replies: fix if silence still reproduces after R2.
+3. Typed speak-replies: works (owner, 2026-12-11, release 26: spoken, with the orb animating).
 4. Portfolio digest: keep opt-in as today.
 
 **Done when:** 7 clean overnight nights; writes with Approve+PIN on Pi; digest shows overnight notes.
@@ -107,12 +109,13 @@ Default layouts now include `digest`. **Guide:** [forward-ops-guide.md](runbooks
 
 ## R5 — Cleanup (interleave; never blocks R2)
 
-From [known-issues.md](known-issues.md):
+From [known-issues.md](known-issues.md). Done since 2026-12-08: PC-5, PC-7, DR-N7, PR-N8 (closed in known-issues).
 
-- Deploy/egress: D4 socket-activate proxies; PC-5 drop `atlas-search` from audit writers; PC-7 unused `RuntimeDirectory`; PC-8 open TCP 80 only if needed.
-- Core/integrations: DR-N6 index eviction; DR-N7 Discord `Retry-After`; PR-N8 `to_thread` for journal/trafilatura; PR-F11 step-up `action_id`.
+- Deploy/egress: D4 socket-activate the proxy listeners (security-critical: review); PC-8 open TCP 80 only if needed.
+- Core/integrations: DR-N6 index eviction (proposal on branch `proposal/index-retain`, now services.md 1.17.0; an alternative to the 2026-12-08 index-eviction draft, pick one); DR-N10 allowlist check in core if the allowlist moves there; PR-F11 step-up `action_id` (draft proposal 2026-12-08-stepup-action-id).
 - Audit: N6 year-scale resume marker only if Pi measure says so.
 - Accept/document: PC-3, PC-4, PR-F5b.
+- Done 2026-12-14: background loops survive their own errors and a service whose loop ends exits for a restart (market, Google, Discord, panels, health); `PORTFOLIO_LOCKED` alert before the close (services.md 1.16.0); market quote cache kept across restarts (unit change, waits for provisioning).
 
 ---
 
@@ -122,8 +125,8 @@ Health/finance sub-agents; Hevy write APIs; calendar writes; VAD / wake word; fu
 
 ## Next concrete PRs / ops
 
-1. Owner: walk [forward-ops-guide.md](runbooks/forward-ops-guide.md) from R1 (overlay + HUD + hostd)  
-2. Owner: R2 provision + store creds + enable mcp/health + HUD OAuth reconnect  
-3. Owner: R3 overnight 7-night + Pi write allowlists  
-4. Cleanup batches as bandwidth allows  
-5. Optional: security review of health egress / reauth path  
+1. Owner: `https://` callback endpoint, then one overlay-off window: re-store the Withings/Oura clients, `provision-pi.sh` (also installs the market unit), Reconnect both in the HUD (HANDOFF item 1)
+2. Owner: R1 B2 HUD smoke and B4 wake spot-check
+3. Owner: R3 overnight 7-night trial + Pi write allowlists
+4. Owner decisions: `proposal/index-retain`, step-up `action_id` draft
+5. Cleanup batches as bandwidth allows (D4 with a review); optional security review of health egress / reauth
