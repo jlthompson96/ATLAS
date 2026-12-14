@@ -3,7 +3,7 @@
 **Date:** 2026-12-14  
 **Target:** `contracts/services.md` (MINOR → 1.16.0). events.v1 unchanged: the `Alert` shape and the `PORTFOLIO_LOCKED` alert code already exist.  
 **Affected:** `atlas-market` (`atlas/integrations/market/`), `atlas-core` (`PEER_OPS`, `PEER_ALERT_CODES` in `atlas/core/control.py`), the Mac dev server's in-process market wiring (`atlas/ui_server/dev.py`), the mock (a scenario), the HUD (hide the alert once the portfolio is unlocked), `docs/runbooks/portfolio-dev.md`.  
-**Status:** Proposed. Awaits owner approval.
+**Status:** Approved by the owner as proposed (2026-12-14). Applied as services.md 1.16.0.
 
 If `proposal/index-retain` (2026-12-11, also 1.16.0, not approved yet) lands first, this one becomes 1.17.0.
 
