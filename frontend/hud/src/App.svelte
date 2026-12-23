@@ -73,6 +73,7 @@
   }
 
   onMount(() => {
+    store.resetSpokenPin();
     ticker.start();
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
     const onMq = (): void => {

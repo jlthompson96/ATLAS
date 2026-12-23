@@ -4,7 +4,7 @@
   import { humanReply, sourceChipLabel } from '../format/reply';
   import { safeText } from '../format/text';
   import Markdown from '../ui/Markdown.svelte';
-  import { calendarResourceId, emailResourceId, type HudPin } from '../pin';
+  import { calendarResourceIds, emailResourceId, type HudPin } from '../pin';
   import { typed, type CalendarPanel, type EmailPanel, type PortfolioPanel } from './data';
   import { known } from './data';
 
@@ -60,11 +60,11 @@
   async function chip(question: string): Promise<void> {
     if (sending || !live) return;
     sending = true;
-    await store.sendText(question);
+    await store.sendText(question, { pin: false });
     sending = false;
   }
 
-  function sourceFor(t: { provenance?: { sources?: { kind: string; ref: string }[] } }): HudPin | null {
+  async function sourceFor(t: { provenance?: { sources?: { kind: string; ref: string }[] } }): Promise<HudPin | null> {
     const src = t.provenance?.sources?.find((s) => s.kind === 'email' || s.kind === 'calendar');
     if (!src) return null;
     if (src.kind === 'email' && email && !email.redacted) {
@@ -74,26 +74,20 @@
         if (resource) return { kind: 'email', id: row.id, resource, label: row.subject };
       }
     }
-    return store.pin;
-  }
-
-  async function openSource(t: { provenance?: { sources?: { kind: string; ref: string }[] } }): Promise<void> {
-    const pin = sourceFor(t);
-    if (pin) {
-      store.openReader(pin);
-      return;
-    }
-    const src = t.provenance?.sources?.[0];
-    if (!src || store.privacy.on) return;
     if (src.kind === 'calendar' && calendar && !calendar.redacted) {
       for (const e of calendar.data.events) {
-        const resource = await calendarResourceId(e.id);
-        if (resource === src.ref) {
-          store.openReader({ kind: 'calendar', id: e.id, resource, label: e.title });
-          return;
+        const ids = await calendarResourceIds(e.id);
+        if (ids.includes(src.ref)) {
+          return { kind: 'calendar', id: e.id, resource: ids[0] ?? src.ref, label: e.title };
         }
       }
     }
+    return null;
+  }
+
+  async function openSource(t: { provenance?: { sources?: { kind: string; ref: string }[] } }): Promise<void> {
+    const pin = await sourceFor(t);
+    if (pin) store.openReader(pin);
   }
 </script>
 
@@ -119,8 +113,11 @@
           {/if}
           {#if t.provenance?.tainted}
             <span class="flag bad"><span aria-hidden="true">▲</span> untrusted source</span>
-            {@const chipLabel = sourceChipLabel(t.provenance.sources?.[0]?.kind ?? 'source', store.pin?.label)}
-            <button class="chip source" type="button" onclick={() => openSource(t)}>{chipLabel}</button>
+            {#await sourceFor(t) then srcPin}
+              <button class="chip source" type="button" onclick={() => openSource(t)}>
+                {sourceChipLabel(t.provenance.sources?.[0]?.kind ?? 'source', srcPin?.label)}
+              </button>
+            {/await}
           {/if}
         </div>
       {/each}

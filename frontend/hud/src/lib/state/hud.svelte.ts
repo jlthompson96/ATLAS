@@ -185,6 +185,8 @@ export class HudStore {
   unknownEnumSeen = $state(0);
   /** Mail or calendar row the next question is about. Cleared in privacy mode. */
   pin = $state<HudPin | null>(null);
+  /** In-flight /api/pin so Talk waits for the spoken pin to match About. */
+  pinSync: Promise<unknown> | null = null;
   /** Reader sheet target (meta only; never a body). */
   reader = $state<HudPin | null>(null);
   phoneTab = $state<'talk' | 'mail' | 'today' | 'portfolio'>('talk');
@@ -513,6 +515,8 @@ export class HudStore {
       this.devices = null;
       this.memories = null;
       this.trails = {};
+      this.clearPin();
+      this.reader = null;
     }
     this.actions = [...s.actions];
     const live = s.actions.map((a) => a.action_id);
@@ -582,22 +586,38 @@ export class HudStore {
     return { ok: true, message: '' };
   }
 
-  async sendText(text: string): Promise<Outcome> {
+  async sendText(text: string, opts: { pin?: boolean } = {}): Promise<Outcome> {
     // User gesture: unlock TTS so "Speak typed replies" can play when Talk was never pressed.
     this.voiceIO?.unlock();
-    const resource = this.privacy.on ? null : (this.pin?.resource ?? null);
+    const usePin = opts.pin !== false;
+    const resource = !usePin || this.privacy.on ? null : (this.pin?.resource ?? null);
     return this.ask('text.input', { text: withPin(text, resource), units: this.replyUnits() }, { silent: false });
   }
 
   async setPin(pin: HudPin): Promise<void> {
     if (this.privacy.on) return;
     this.pin = pin;
-    await applyHudPin(pin.resource);
+    const pending = applyHudPin(pin.resource);
+    this.pinSync = pending;
+    const ok = await pending;
+    if (this.pinSync === pending) this.pinSync = null;
+    if (!ok && this.pin?.resource === pin.resource) {
+      this.pin = null;
+      this.notify('error', 'Could not pin that item for Talk. Try again.');
+    }
   }
 
   clearPin(): void {
     this.pin = null;
-    void applyHudPin(null);
+    this.pinSync = applyHudPin(null).then(() => undefined);
+    void this.pinSync;
+  }
+
+  /** Drop a leftover server pin after reload so About and /api/pin stay in sync. */
+  resetSpokenPin(): void {
+    this.pin = null;
+    this.reader = null;
+    this.clearPin();
   }
 
   openReader(pin: HudPin): void {
@@ -624,6 +644,12 @@ export class HudStore {
    */
   async startTalk(mode: 'hold' | 'tap' = 'hold'): Promise<void> {
     if (this.pttActive || this.talkStarting) return;
+    if (this.pinSync) await this.pinSync;
+    if (this.pin && !(await applyHudPin(this.pin.resource))) {
+      this.pin = null;
+      this.notify('error', 'Could not pin that item for Talk. Try again.');
+      return;
+    }
     this.voiceIO?.unlock();
     this.voiceIO?.stopPlayback();
     const talk = {

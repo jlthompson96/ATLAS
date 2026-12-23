@@ -108,7 +108,7 @@ from atlas.core.health_figures import HealthFiguresRefused
 from atlas.core.hoststatus import llm_ready
 from atlas.core.orchestrator import Orchestrator, Phase
 from atlas.core.pending import PendingActionStore
-from atlas.core.pin import split_pin, valid_pin
+from atlas.core.pin import pin_for_turn
 from atlas.core.portfolio_answer import alert_notice, portfolio_answer
 from atlas.core.portfolio_figures import FiguresRefused
 from atlas.core.prompt import PromptPart, TrustedText
@@ -1227,8 +1227,7 @@ class ControlServer:
         _id(req, "device_id")
         if not isinstance(text, str) or not 1 <= len(text) <= MAX_TEXT:
             raise _Refuse("INVALID_MESSAGE")
-        text, pin = split_pin(text)
-        pin = valid_pin(req.get("pin")) or pin
+        text, pin = pin_for_turn(text, req.get("pin"), privacy=req.get("privacy") is True)
         if not 1 <= len(text) <= MAX_TEXT:
             raise _Refuse("INVALID_MESSAGE")
         if not self._busy and self._listening is None and self._hub.model.state["state"] == "speaking":
@@ -1436,8 +1435,7 @@ class ControlServer:
         text = req.get("text")
         if not isinstance(text, str) or not 1 <= len(text) <= MAX_TEXT:
             raise _Refuse("INVALID_MESSAGE")
-        text, pin = split_pin(text)
-        pin = valid_pin(req.get("pin")) or pin
+        text, pin = pin_for_turn(text, req.get("pin"), privacy=req.get("privacy") is True)
         if not 1 <= len(text) <= MAX_TEXT:
             raise _Refuse("INVALID_MESSAGE")
         if self._listening != device_id:

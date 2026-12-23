@@ -22,6 +22,7 @@ Per request::
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 import secrets
@@ -268,6 +269,16 @@ class Orchestrator:
         if resource_id is None:
             return None
         item = self._deps.index.get(resource_id)
+        if item is None and resource_id.startswith("gcal:event/h"):
+            # The HUD hashed a panel suffix that was already the index hash (non-plain provider id).
+            want = resource_id.removeprefix("gcal:event/h")
+            for rid in self._deps.index.resource_ids():
+                if not rid.startswith("gcal:event/h"):
+                    continue
+                digest = hashlib.sha256(rid.removeprefix("gcal:event/h").encode()).hexdigest()[:40]
+                if digest == want:
+                    item = self._deps.index.get(rid)
+                    break
         if item is None:
             return (t("The user pinned an item that is no longer in the index."),)
         prefix = "EMAIL" if item.source.kind is SourceKind.EMAIL else "EVENT"

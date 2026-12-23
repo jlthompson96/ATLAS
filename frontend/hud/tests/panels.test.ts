@@ -51,6 +51,7 @@ describe('profiles and layouts', () => {
     expect(resolveProfile('auto', 'remote', 1920)).toBe('remote');
     expect(resolveProfile('auto', 'remote', 390)).toBe('compact');
     expect(resolveProfile('auto', 'kiosk', 1024)).toBe('kiosk');
+    expect(resolveProfile('auto', 'kiosk', 390)).toBe('kiosk');
     expect(resolveProfile('compact', 'kiosk', 1920)).toBe('compact');
   });
 

@@ -38,6 +38,14 @@ def split_pin(text: str) -> tuple[str, str | None]:
     return body, match.group(1)
 
 
+def pin_for_turn(text: str, req_pin: object, *, privacy: bool) -> tuple[str, str | None]:
+    """Strip a pin suffix. Privacy mode drops the pin the same way ``/api/pin`` refuses it."""
+    body, pin = split_pin(text)
+    if privacy:
+        return body, None
+    return body, valid_pin(req_pin) or pin
+
+
 def attach_pin(text: str, resource_id: str, *, max_len: int = 2000) -> str:
     """Append a pin suffix if it fits. Otherwise return ``text`` unchanged."""
     pin = valid_pin(resource_id)
