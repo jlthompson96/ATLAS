@@ -172,7 +172,7 @@ sequenceDiagram
   participant L as LM Studio (desktop)
 
   U->>H: hold Talk or Space, speak
-  Note over H: Talk ends after quiet; Space ends when you let go
+  Note over H: Talk ends after quiet. Space ends when you let go
   H->>UI: microphone frames
   UI->>C: voice.start
   C->>H: state.changed(listening)
