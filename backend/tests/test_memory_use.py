@@ -129,6 +129,20 @@ def test_injection_retrieves_trusted_hits_for_the_utterance() -> None:
     long_parts = injection_parts(mem, index, query=long_question)
     assert long_parts is not None
     assert "my sister is called Dana" in "".join(part.text for part in long_parts)
+    early_subject = "my sister Dana likes tea coffee weather markets portfolio calendar email research digest notes"
+    early_hits = mem.search_trusted(early_subject)
+    assert any(ref.text == "my sister is called Dana" for ref in early_hits)
+    early_parts = injection_parts(mem, index, query=early_subject)
+    assert early_parts is not None
+    assert "my sister is called Dana" in "".join(part.text for part in early_parts)
+
+
+def test_retrieval_keeps_the_name_will() -> None:
+    mem = _store()
+    mem.remember_user_fact("Will prefers tea", utterance_id="w1", pinned=False)
+    mem.remember_user_fact("the spare key is in the blue drawer", utterance_id="w2", pinned=False)
+    hits = mem.search_trusted("what does Will prefer")
+    assert [ref.text for ref in hits] == ["Will prefers tea"]
 
 
 def test_planner_retrieves_the_matching_fact_without_search_memory() -> None:

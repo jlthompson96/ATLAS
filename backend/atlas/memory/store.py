@@ -113,7 +113,6 @@ _QUERY_STOP: Final = frozenset(
         "who",
         "whom",
         "why",
-        "will",
         "with",
         "would",
         "you",
@@ -122,12 +121,24 @@ _QUERY_STOP: Final = frozenset(
 )
 
 
-def _retrieval_query(query: str) -> str:
-    """Keep distinctive terms from a spoken question. ``search`` still caps at eight terms."""
+def _retrieval_terms(query: str) -> list[str]:
+    """Distinctive terms from the whole question. Ambiguous words such as ``will`` stay."""
     terms = _TERM_RE.findall(query.casefold())
     content = [term for term in terms if term not in _QUERY_STOP]
-    chosen = content or terms
-    return " ".join(chosen[-MAX_QUERY_TERMS:])
+    return content or terms
+
+
+def _retrieval_windows(query: str) -> list[str]:
+    """Eight-term windows that together cover every distinctive term in ``query``."""
+    terms = _retrieval_terms(query)
+    if not terms:
+        return []
+    windows: list[str] = []
+    start = 0
+    while start < len(terms):
+        windows.append(" ".join(terms[start : start + MAX_QUERY_TERMS]))
+        start += MAX_QUERY_TERMS
+    return windows
 
 
 _SCHEMA: Final = """
@@ -348,12 +359,15 @@ class MemoryStore:
         want = max(1, min(limit, 20))
         pinned_by_id = {ref.row_id: ref.pinned for ref in self.trusted_refs(limit=100)}
         refs: list[TrustedRef] = []
-        for hit in self.search(_retrieval_query(query), limit=20):
-            if hit.text is None:
-                continue
-            refs.append(TrustedRef(hit.row_id, hit.text, pinned_by_id.get(hit.row_id, False)))
-            if len(refs) >= want:
-                break
+        seen: set[int] = set()
+        for window in _retrieval_windows(query):
+            for hit in self.search(window, limit=20):
+                if hit.text is None or hit.row_id in seen:
+                    continue
+                seen.add(hit.row_id)
+                refs.append(TrustedRef(hit.row_id, hit.text, pinned_by_id.get(hit.row_id, False)))
+                if len(refs) >= want:
+                    return refs
         return refs
 
     def forget(self, row_id: int) -> bool:
