@@ -9,6 +9,10 @@ export interface MicChunk {
 
 export type MicError = 'denied' | 'unsupported' | 'failed';
 
+function stopTracks(stream: MediaStream): void {
+  stream.getTracks().forEach((t) => t.stop());
+}
+
 /**
  * Microphone capture for tap-to-talk. The stream is opened when a recording starts and closed when it stops,
  * so the browser's "microphone in use" indicator is on only while you are talking. The browser's own echo
@@ -21,6 +25,8 @@ export class Mic {
   private node: AudioWorkletNode | null = null;
   private chunker = new Chunker();
   private onChunk: ((c: MicChunk) => void) | null = null;
+  /** Bumped on every stop so a start still waiting on getUserMedia or the worklet cannot reopen the mic. */
+  private generation = 0;
 
   static get supported(): boolean {
     return typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia && typeof AudioWorkletNode !== 'undefined';
@@ -33,19 +39,34 @@ export class Mic {
   async start(onChunk: (c: MicChunk) => void): Promise<MicError | null> {
     if (!Mic.supported) return 'unsupported';
     this.stop();
+    const generation = this.generation;
+    let stream: MediaStream;
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({
+      stream = await navigator.mediaDevices.getUserMedia({
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
       });
     } catch (err) {
+      if (generation !== this.generation) return null;
       this.stream = null;
       return err instanceof DOMException && (err.name === 'NotAllowedError' || err.name === 'SecurityError') ? 'denied' : 'failed';
     }
+    if (generation !== this.generation) {
+      stopTracks(stream);
+      return null;
+    }
+    this.stream = stream;
+    let ctx: AudioContext | null = null;
     try {
-      const ctx = new AudioContext();
+      ctx = new AudioContext();
+      if (generation !== this.generation) {
+        void ctx.close().catch(() => {});
+        return null;
+      }
       this.ctx = ctx;
       if (ctx.state === 'suspended') await ctx.resume(); // Safari starts contexts suspended after an await
+      if (generation !== this.generation) return null;
       await ctx.audioWorklet.addModule(workletUrl);
+      if (generation !== this.generation || !this.stream) return null;
       const source = ctx.createMediaStreamSource(this.stream);
       const node = new AudioWorkletNode(ctx, 'atlas-capture');
       const down = new Downsampler(ctx.sampleRate, MIC_RATE);
@@ -58,6 +79,10 @@ export class Mic {
       this.node = node;
       return null;
     } catch {
+      if (generation !== this.generation) {
+        if (ctx && this.ctx !== ctx) void ctx.close().catch(() => {});
+        return null;
+      }
       this.stop();
       return 'failed';
     }
@@ -67,8 +92,9 @@ export class Mic {
     this.onChunk?.({ pcm: toBase64(floatToS16le(samples)), levels: levels(samples, MIC_RATE) });
   }
 
-  /** Stop capturing; the last partial chunk is delivered first. */
+  /** Stop capturing; the last partial chunk is delivered first. An in-flight start is cancelled. */
   stop(): void {
+    this.generation += 1;
     if (this.node) {
       this.node.port.onmessage = null;
       this.node.disconnect();
