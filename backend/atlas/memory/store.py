@@ -44,6 +44,102 @@ MAX_ROW_CHARS: Final = 2000
 MAX_EDIT_CHARS: Final = 500  # a Memory-tab edit, same as a spoken "remember that ..."
 MAX_QUERY_TERMS: Final = 8
 _TERM_RE: Final = re.compile(r"[^\W_]{2,32}", re.UNICODE)
+# Dropped from a planner-turn retrieval query so a long question still keeps the subject.
+_QUERY_STOP: Final = frozenset(
+    {
+        "am",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "been",
+        "being",
+        "but",
+        "by",
+        "can",
+        "could",
+        "did",
+        "do",
+        "does",
+        "for",
+        "from",
+        "had",
+        "has",
+        "have",
+        "he",
+        "her",
+        "him",
+        "his",
+        "how",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "just",
+        "me",
+        "of",
+        "on",
+        "or",
+        "our",
+        "please",
+        "she",
+        "should",
+        "so",
+        "than",
+        "that",
+        "the",
+        "their",
+        "them",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "those",
+        "to",
+        "too",
+        "us",
+        "was",
+        "we",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "whom",
+        "why",
+        "with",
+        "would",
+        "you",
+        "your",
+    }
+)
+
+
+def _retrieval_terms(query: str) -> list[str]:
+    """Distinctive terms from the whole question. Ambiguous words such as ``will`` stay."""
+    terms = _TERM_RE.findall(query.casefold())
+    content = [term for term in terms if term not in _QUERY_STOP]
+    return content or terms
+
+
+def _retrieval_windows(query: str) -> list[str]:
+    """Eight-term windows that together cover every distinctive term in ``query``."""
+    terms = _retrieval_terms(query)
+    if not terms:
+        return []
+    windows: list[str] = []
+    start = 0
+    while start < len(terms):
+        windows.append(" ".join(terms[start : start + MAX_QUERY_TERMS]))
+        start += MAX_QUERY_TERMS
+    return windows
+
 
 _SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS memories (
@@ -257,6 +353,22 @@ class MemoryStore:
             else:
                 hits.append(MemoryHit(int(row_id), text, None, int(created)))
         return hits
+
+    def search_trusted(self, query: str, limit: int = 8) -> list[TrustedRef]:
+        """Trusted, non-expired facts matching ``query``. Tainted rows and episode notes are left out."""
+        want = max(1, min(limit, 20))
+        pinned_by_id = {ref.row_id: ref.pinned for ref in self.trusted_refs(limit=100)}
+        refs: list[TrustedRef] = []
+        seen: set[int] = set()
+        for window in _retrieval_windows(query):
+            for hit in self.search(window, limit=20):
+                if hit.text is None or hit.row_id in seen:
+                    continue
+                seen.add(hit.row_id)
+                refs.append(TrustedRef(hit.row_id, hit.text, pinned_by_id.get(hit.row_id, False)))
+                if len(refs) >= want:
+                    return refs
+        return refs
 
     def forget(self, row_id: int) -> bool:
         if not self._delete(row_id):

@@ -4,7 +4,7 @@ import { decimalSign, formatDecimal, formatPct, safeText } from '../src/lib/form
 import Shell from '../src/lib/Shell.svelte';
 import { localeTemperatureUnit, replyUnitsFor, resolveProfile, Settings } from '../src/lib/state/settings.svelte';
 import { formatTemp, formatWind } from '../src/lib/panels/weather';
-import { sanitizeSlots } from '../src/lib/panels/registry';
+import { FALLBACK_LAYOUTS, sanitizeSlots } from '../src/lib/panels/registry';
 import { ATTRIBUTION, fullSnapshot, TASKS } from './fixtures';
 import { byText, frame, mountHud, q, settle, type Harness } from './helpers';
 
@@ -58,6 +58,11 @@ describe('profiles and layouts', () => {
   it('drops panel ids this build does not know (a newer minor revision)', () => {
     expect(sanitizeSlots({ top: 'clock', left: ['system', 'hologram' as never], right: [], bottom: 'future' as never })).toEqual({ top: 'clock', left: ['system'], right: [] });
   });
+
+  it('compact default layout includes email and calendar', () => {
+    expect(FALLBACK_LAYOUTS.compact.left).toContain('email');
+    expect(FALLBACK_LAYOUTS.compact.left).toContain('calendar');
+  });
 });
 
 describe('Shell with every panel', () => {
@@ -84,6 +89,9 @@ describe('Shell with every panel', () => {
     const snap = fullSnapshot({ transcript: [] });
     await shell(snap);
     expect(document.body.textContent).toContain('Hold Space or tap Talk');
+    expect(document.body.textContent).toContain('remember that');
+    expect(document.body.textContent).toContain('forget that');
+    expect(document.body.textContent).toContain('what do you remember');
     expect(document.body.textContent).not.toContain('Hey Atlas');
   });
 

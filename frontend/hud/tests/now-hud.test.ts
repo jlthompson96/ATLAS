@@ -175,6 +175,21 @@ describe('Now HUD: pin, mail states, portfolio empty, human replies', () => {
     expect(sent.text).not.toContain('atlas-pin');
   });
 
+  it('compact layout editor default includes email and calendar', async () => {
+    h = mountHud(Shell, { snapshot: fullSnapshot({ layouts: {} }) });
+    h.settings.viewportWidth = 390;
+    await settle();
+    byText(document.body, 'button', 'Settings')?.click();
+    await settle(4);
+    byText(document.body, 'button', 'Edit layout (compact)…')?.click();
+    await settle(4);
+    const editor = document.body.textContent ?? '';
+    expect(editor).toContain('Email');
+    expect(editor).toContain('Calendar');
+    expect(q(document.body, 'button[aria-label="Remove Email"]')).not.toBeNull();
+    expect(q(document.body, 'button[aria-label="Remove Calendar"]')).not.toBeNull();
+  });
+
   it('narrow kiosk keeps the large-orb layout', async () => {
     const snap = fullSnapshot({
       device: { device_id: 'k', role: 'kiosk', can_approve: false, can_unlock_portfolio: false }
@@ -250,6 +265,48 @@ describe('Now HUD: pin, mail states, portfolio empty, human replies', () => {
       (b) => b.textContent === 'Re-authorize'
     );
     expect(buttons).toHaveLength(1);
+  });
+
+  it('empty conversation teaches remember, forget, and what do you remember', async () => {
+    h = mountHud(Shell, { snapshot: fullSnapshot({ transcript: [] }) });
+    h.settings.viewportWidth = 1920;
+    await settle();
+    expect(document.body.textContent).toContain('remember that');
+    expect(document.body.textContent).toContain('forget that');
+    const remember = [...document.body.querySelectorAll('.suggest button')].find((b) => b.textContent === 'Remember that…') as
+      | HTMLButtonElement
+      | undefined;
+    const forget = [...document.body.querySelectorAll('.suggest button')].find((b) => b.textContent === 'Forget that…') as
+      | HTMLButtonElement
+      | undefined;
+    const listed = [...document.body.querySelectorAll('.suggest button')].find((b) => b.textContent === 'What do you remember') as
+      | HTMLButtonElement
+      | undefined;
+    expect(remember).toBeTruthy();
+    expect(forget).toBeTruthy();
+    expect(listed).toBeTruthy();
+    remember?.click();
+    await settle();
+    const input = q<HTMLInputElement>(document.body, '#text-input-dock') as HTMLInputElement;
+    expect(input.value).toBe('remember that ');
+    forget?.click();
+    await settle();
+    expect(input.value).toBe('forget that ');
+    listed?.click();
+    await settle(5);
+    const sent = h.transport.last('text.input')?.payload as { text: string };
+    expect(sent.text).toBe('what do you remember');
+    expect(sent.text).not.toContain('atlas-pin');
+  });
+
+  it('hides memory chips in privacy mode', async () => {
+    h = mountHud(Shell, {
+      snapshot: fullSnapshot({ transcript: [], privacy: { on: true, reason: 'user' }, panels: REDACTED_PANELS })
+    });
+    h.settings.viewportWidth = 1920;
+    await settle();
+    expect(document.body.textContent).not.toContain('Remember that');
+    expect(document.body.textContent).toContain('Transcript hidden in privacy mode');
   });
 
   it('does not pin in privacy mode', async () => {

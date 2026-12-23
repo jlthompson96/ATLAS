@@ -231,6 +231,7 @@ class Orchestrator:
                 self._deps.memory,
                 store.index,
                 self._deps.index.list(None, limit=self._deps.index.MAX_ITEMS, unread_only=False),
+                query=text,
             )
             if self.inject_memory
             else None
