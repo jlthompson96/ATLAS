@@ -209,8 +209,8 @@ export class HudStore {
     endpoint: Endpointer | null; // tap mode: ends the turn when you stop talking
   } | null = null;
   private talkStarting: Promise<void> | null = null;
-  /** Hold-to-talk was released, or Talk was tapped again, before the mic opened. */
-  private talkReleased = false;
+  /** Escape during start: throw the recording away instead of sending it. */
+  private talkCancel = false;
   /** Serializes /api/pin so a later clear cannot be overwritten by an earlier set. */
   private pinOp: Promise<boolean> = Promise.resolve(true);
   private clientNow: () => number;
@@ -617,6 +617,7 @@ export class HudStore {
 
   /** Queue one /api/pin write. Later writes wait, so a clear cannot lose to an earlier set. */
   private runPin(resource: string | null): Promise<boolean> {
+    if (this.privacy.on) return Promise.resolve(resource === null);
     const op = this.pinOp.then(
       () => applyHudPin(resource),
       () => applyHudPin(resource)
@@ -634,9 +635,12 @@ export class HudStore {
    * spoken pin cannot attach after unpin, reload, or privacy mode.
    */
   private async syncSpokenPin(): Promise<boolean> {
+    // Privacy mode already cleared the server pin and refuses /api/pin. Voice turns still run.
+    if (this.privacy.on) return true;
     for (let i = 0; i < 3; i++) {
       if (this.pinSync) await this.pinSync;
-      const resource = this.privacy.on ? null : (this.pin?.resource ?? null);
+      if (this.privacy.on) return true;
+      const resource = this.pin?.resource ?? null;
       const ok = await this.runPin(resource);
       if (!ok) {
         if (resource && this.pin?.resource === resource) {
@@ -648,7 +652,7 @@ export class HudStore {
         return false;
       }
       const now = this.privacy.on ? null : (this.pin?.resource ?? null);
-      if (now === resource) return true;
+      if (this.privacy.on || now === resource) return true;
     }
     return false;
   }
@@ -684,12 +688,12 @@ export class HudStore {
    */
   async startTalk(mode: 'hold' | 'tap' = 'hold'): Promise<void> {
     if (this.pttActive || this.talkStarting || this.talkBusy) return;
-    this.talkReleased = false;
+    this.talkCancel = false;
     this.talkBusy = true;
     let done!: () => void;
     this.talkStarting = new Promise<void>((resolve) => (done = resolve));
     try {
-      if (!(await this.syncSpokenPin()) || this.talkReleased) return;
+      // User gesture: unlock playback and open the mic before any await (Safari, first word).
       this.voiceIO?.unlock();
       this.voiceIO?.stopPlayback();
       const talk = {
@@ -701,9 +705,18 @@ export class HudStore {
       };
       this.talk = talk;
       const mic = this.voiceIO?.startMic((c) => this.onMicChunk(talk, c));
+      // Pin is attached when the spoken turn is planned, after transcription. Register it before ptt.start.
+      if (!(await this.syncSpokenPin())) {
+        if (this.talk === talk) this.endTalkLocally();
+        return;
+      }
+      if (this.talkCancel) {
+        if (this.talk === talk) this.endTalkLocally();
+        return;
+      }
       const r = await this.ask('ptt.start', { units: this.replyUnits() });
       const micError = mic ? await mic : null;
-      if (this.talkReleased) {
+      if (this.talkCancel) {
         if (this.talk === talk) this.endTalkLocally();
         if (r.ok) await this.ask('ptt.stop', { cancel: true }, { silent: true });
         return;
@@ -732,7 +745,7 @@ export class HudStore {
   /** Stop recording and have it transcribed, or throw it away (`cancel`). */
   async stopTalk(cancel = false): Promise<void> {
     if (this.talkStarting) {
-      this.talkReleased = true;
+      if (cancel) this.talkCancel = true;
       await this.talkStarting;
     }
     const talk = this.talk;

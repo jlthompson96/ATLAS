@@ -365,7 +365,8 @@ class UiServer:
         if self.device_privacy_on(device.device_id):
             self.clear_hud_pin(device.device_id)
             return _text(HTTPStatus.FORBIDDEN, "Privacy mode is on")
-        qs = parse_qs(urlsplit(request.path).query)
+        # keep_blank_values: GET /api/pin?set= is the clear. Default parse_qs drops that blank.
+        qs = parse_qs(urlsplit(request.path).query, keep_blank_values=True)
         raw_set = qs.get("set")
         if raw_set is not None:
             set_to = raw_set[0].strip()

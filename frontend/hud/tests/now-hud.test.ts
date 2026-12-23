@@ -11,7 +11,10 @@ describe('Now HUD: pin, mail states, portfolio empty, human replies', () => {
   beforeEach(() => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => new Response(JSON.stringify({ ok: true, pin: null }), { status: 200 }))
+      vi.fn(async (input: RequestInfo | URL) => {
+        const set = new URL(String(input), 'http://hud.test').searchParams.get('set');
+        return new Response(JSON.stringify({ ok: true, pin: set || null }), { status: 200 });
+      })
     );
   });
   afterEach(() => {

@@ -70,7 +70,14 @@ export async function applyHudPin(resource: string | null): Promise<boolean> {
     const r = await fetch(`/api/pin?${q}`, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
     // The mock HUD has no /api/pin. Typed turns still carry the suffix.
     if (r.status === 404) return true;
-    return r.ok;
+    // Privacy mode refuses /api/pin and drops the stored pin. A clear is already done.
+    if (r.status === 403) return resource === null;
+    if (!r.ok) return false;
+    const body: unknown = await r.json().catch(() => null);
+    if (!body || typeof body !== 'object' || !('pin' in body)) return false;
+    const pin = (body as { pin: unknown }).pin;
+    if (resource === null) return pin === null || pin === undefined;
+    return pin === resource;
   } catch {
     return false;
   }
