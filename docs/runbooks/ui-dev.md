@@ -14,7 +14,7 @@ cd ../../backend && .venv/bin/pip install --require-hashes -r requirements-dev.l
 
 1. Open the printed `https://localhost:8443`. The certificate comes from a throwaway CA the script just made in `backend/.atlas-dev/tls/`; either click through the warning or trust `ca.pem` (Keychain Access, "Always Trust"). Nothing in `.atlas-dev/` is committed (gitignored).
 2. You land on the pairing page. Enter the printed code (`XXXX-XXXX`, valid 10 minutes, single use). This registers the browser as a **remote** device and sets a `__Host-atlas-device` cookie (HttpOnly, Secure, SameSite=Strict).
-3. The HUD opens on live state. Try these in the text box:
+3. The HUD opens on live state. An empty conversation teaches tap-to-talk plus "remember that…", "forget that…", and "what do you remember". Chips fill the composer or send the list. Privacy mode hides the transcript and those chips. Compact **Edit layout** includes Email and Calendar by default. Try these in the text box:
    - `what time is it`, `check my email`: the real orchestrator runs the scripted model and its tools; the orb goes thinking, then idle.
    - `send an email to Dana`: a pending action appears (exact payload, SHA-256, provenance). Press Approve, enter the PIN **`0000`**, confirm. Core checks the device, step-up token, hash and expiry, signs the approval, and the in-process `Executor` verifies it and writes the email as a local draft (JSON under `backend/.atlas-dev/drafts/`; nothing leaves the Mac; [phase6-dev.md](phase6-dev.md)).
    - `research solar panels`: queues a (stand-in) research task.

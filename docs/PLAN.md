@@ -650,6 +650,7 @@ The fallback is IMAP with an app password, with separation enforced only inside 
 - SQLite + FTS5 keyword search on the Pi in the MVP, with no embedding model. That saves VRAM and moving parts.
 - Revisit embeddings once retrieval quality is measured.
 - Every memory row stores its provenance (trusted user statement or tainted source). The user controls it with commands like "forget X" and "show what you remember about X", plus a retention policy (rev 2 defaults, shortened because data at rest is unencrypted: 30 days for conversation memory, 7 days for transcripts; pinned facts are kept until deleted).
+- *As built on `main` (2026-12-23):* trusted facts are injected on each planner turn — pinned first, then trusted hits for the current question, then newest remaining facts, capped at 1,200 characters. Retrieval uses the user's words only, searches the whole question in eight-term windows, and keeps `will` as a query term. Mail, Discord, calendar, and web text are not searched.
 
 ### 2.13 Research agent
 
@@ -1092,6 +1093,7 @@ The authoritative schema is [contracts/events.v1.schema.json](../contracts/event
 - Each display profile (kiosk / remote / compact) has a layout JSON that maps slots (`left[]`, `right[]`, `top`, `bottom`) to panel IDs.
 - It is edited in the HUD's "Edit layout" mode and saved via `layout.save` (stored on the Pi and audited).
 - Panels are compiled into the bundle. There is **no third-party panel code**.
+- *As built on `main` (2026-12-23):* the compact default includes email and calendar (`DEFAULT_LAYOUTS` in `backend/atlas/ui_server/model.py`, HUD `FALLBACK_LAYOUTS`).
 
 **Privacy mode:**
 
