@@ -1,7 +1,7 @@
 // Integration: the real HudClient + HudStore against the real mock event server (backend/atlas/ui_server/mock).
 // The mock validates every frame it sends against events.v1 and the state machine, and validates every frame
 // the HUD sends, so this checks both directions of the contract.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { verifyAction, type FullAction } from '../src/lib/approvals/hash';
 import { HudClient, type ConnectionStatus } from '../src/lib/protocol/client';
 import type { ServerMessage } from '../src/lib/protocol/messages';
@@ -17,6 +17,13 @@ interface Rig {
 }
 
 const open: { mock?: RunningMock; client?: HudClient }[] = [];
+
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response('missing', { status: 404 }))
+  );
+});
 
 async function connect(mock: RunningMock): Promise<Rig> {
   const store = new HudStore();
@@ -46,6 +53,7 @@ async function connect(mock: RunningMock): Promise<Rig> {
 }
 
 afterEach(async () => {
+  vi.unstubAllGlobals();
   for (const o of open.splice(0)) {
     o.client?.close();
     await o.mock?.stop();

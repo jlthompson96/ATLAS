@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HudStore, type VoiceIO } from '../src/lib/state/hud.svelte';
 import { voiceBadge } from '../src/lib/panels/hostview';
 import { Chunker, Downsampler, floatToS16le, fromBase64, levels, s16leToFloat, toBase64 } from '../src/lib/voice/pcm';
@@ -73,6 +73,16 @@ class FakeVoice implements VoiceIO {
     this.onChunk?.({ pcm, levels: [0.4, 0.5] });
   }
 }
+
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(JSON.stringify({ ok: true, pin: null }), { status: 200 }))
+  );
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 function rig(device = snapshot().device) {
   const store = new HudStore(() => 1_000);
@@ -258,5 +268,76 @@ describe('tap mode in the store', () => {
     for (let i = 0; i < 30; i++) voice.onChunk?.({ pcm: 'QUJD', levels: quiet(100) });
     await Promise.resolve();
     expect(store.pttActive).toBe(true);
+  });
+
+  it('does not open the mic if Space is released while the pin is still syncing', async () => {
+    let release!: (value: Response) => void;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            release = resolve;
+          })
+      )
+    );
+    const { store, voice } = rig();
+    const started = store.startTalk('hold');
+    expect(store.talkBusy).toBe(true);
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    const stopped = store.stopTalk();
+    release(new Response(JSON.stringify({ ok: true, pin: null }), { status: 200 }));
+    await Promise.all([started, stopped]);
+    expect(store.pttActive).toBe(false);
+    expect(voice.log).not.toContain('mic on');
+  });
+
+  it('a second Talk tap during pin sync does not start another recording', async () => {
+    let release!: (value: Response) => void;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            release = resolve;
+          })
+      )
+    );
+    const { store, voice } = rig();
+    const first = store.startTalk('tap');
+    const second = store.startTalk('tap');
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    release(new Response(JSON.stringify({ ok: true, pin: null }), { status: 200 }));
+    await Promise.all([first, second]);
+    expect(voice.log.filter((line) => line === 'mic on')).toHaveLength(1);
+    await store.stopTalk();
+  });
+
+  it('clears the server pin before Talk when About is empty', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        calls.push(String(input));
+        return new Response(JSON.stringify({ ok: true, pin: null }), { status: 200 });
+      })
+    );
+    const { store } = rig();
+    store.clearPin();
+    await store.startTalk();
+    expect(calls.some((url) => url.includes('/api/pin?set='))).toBe(true);
+    expect(store.pttActive).toBe(true);
+    await store.stopTalk();
+  });
+
+  it('does not start Talk if the leftover server pin cannot be cleared', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('no', { status: 500 }))
+    );
+    const { store, voice } = rig();
+    await store.startTalk();
+    expect(store.pttActive).toBe(false);
+    expect(voice.log).not.toContain('mic on');
   });
 });

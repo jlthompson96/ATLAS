@@ -181,6 +181,8 @@ export class HudStore {
   /** Resolves the in-flight memory export. The markdown is not kept on the store. */
   private exportWait: ((file: MemoryExportFile | null) => void) | null = null;
   pttActive = $state(false);
+  /** True from Talk press until the mic is up or the start is aborted. */
+  talkBusy = $state(false);
   /** Frame counters for diagnostics (no content). */
   unknownEnumSeen = $state(0);
   /** Mail or calendar row the next question is about. Cleared in privacy mode. */
@@ -207,6 +209,10 @@ export class HudStore {
     endpoint: Endpointer | null; // tap mode: ends the turn when you stop talking
   } | null = null;
   private talkStarting: Promise<void> | null = null;
+  /** Hold-to-talk was released, or Talk was tapped again, before the mic opened. */
+  private talkReleased = false;
+  /** Serializes /api/pin so a later clear cannot be overwritten by an earlier set. */
+  private pinOp: Promise<boolean> = Promise.resolve(true);
   private clientNow: () => number;
 
   constructor(clientNow: () => number = () => performance.timeOrigin + performance.now()) {
@@ -597,10 +603,7 @@ export class HudStore {
   async setPin(pin: HudPin): Promise<void> {
     if (this.privacy.on) return;
     this.pin = pin;
-    const pending = applyHudPin(pin.resource);
-    this.pinSync = pending;
-    const ok = await pending;
-    if (this.pinSync === pending) this.pinSync = null;
+    const ok = await this.runPin(pin.resource);
     if (!ok && this.pin?.resource === pin.resource) {
       this.pin = null;
       this.notify('error', 'Could not pin that item for Talk. Try again.');
@@ -609,8 +612,45 @@ export class HudStore {
 
   clearPin(): void {
     this.pin = null;
-    this.pinSync = applyHudPin(null).then(() => undefined);
-    void this.pinSync;
+    void this.runPin(null);
+  }
+
+  /** Queue one /api/pin write. Later writes wait, so a clear cannot lose to an earlier set. */
+  private runPin(resource: string | null): Promise<boolean> {
+    const op = this.pinOp.then(
+      () => applyHudPin(resource),
+      () => applyHudPin(resource)
+    );
+    this.pinOp = op.then(
+      (ok) => ok,
+      () => false
+    );
+    this.pinSync = this.pinOp.then(() => undefined);
+    return op;
+  }
+
+  /**
+   * Make the server pin match About. An empty local pin still clears /api/pin, so a leftover
+   * spoken pin cannot attach after unpin, reload, or privacy mode.
+   */
+  private async syncSpokenPin(): Promise<boolean> {
+    for (let i = 0; i < 3; i++) {
+      if (this.pinSync) await this.pinSync;
+      const resource = this.privacy.on ? null : (this.pin?.resource ?? null);
+      const ok = await this.runPin(resource);
+      if (!ok) {
+        if (resource && this.pin?.resource === resource) {
+          this.pin = null;
+          this.notify('error', 'Could not pin that item for Talk. Try again.');
+        } else if (!resource) {
+          this.notify('error', 'Could not clear the spoken pin. Try Talk again.');
+        }
+        return false;
+      }
+      const now = this.privacy.on ? null : (this.pin?.resource ?? null);
+      if (now === resource) return true;
+    }
+    return false;
   }
 
   /** Drop a leftover server pin after reload so About and /api/pin stay in sync. */
@@ -634,7 +674,7 @@ export class HudStore {
 
   /** The Talk button: tap once and speak; the turn ends when you stop talking (or tap again). */
   async togglePtt(): Promise<void> {
-    if (this.pttActive || this.talkStarting) await this.stopTalk();
+    if (this.pttActive || this.talkStarting || this.talkBusy) await this.stopTalk();
     else await this.startTalk('tap');
   }
 
@@ -643,29 +683,31 @@ export class HudStore {
    * its chunks are held until the server accepts, then sent as ptt.audio, 100 ms each, with no reply expected.
    */
   async startTalk(mode: 'hold' | 'tap' = 'hold'): Promise<void> {
-    if (this.pttActive || this.talkStarting) return;
-    if (this.pinSync) await this.pinSync;
-    if (this.pin && !(await applyHudPin(this.pin.resource))) {
-      this.pin = null;
-      this.notify('error', 'Could not pin that item for Talk. Try again.');
-      return;
-    }
-    this.voiceIO?.unlock();
-    this.voiceIO?.stopPlayback();
-    const talk = {
-      chunk: 0,
-      accepted: false,
-      queued: [] as string[],
-      timer: null as ReturnType<typeof setTimeout> | null,
-      endpoint: mode === 'tap' ? new Endpointer() : null
-    };
-    this.talk = talk;
+    if (this.pttActive || this.talkStarting || this.talkBusy) return;
+    this.talkReleased = false;
+    this.talkBusy = true;
     let done!: () => void;
     this.talkStarting = new Promise<void>((resolve) => (done = resolve));
     try {
+      if (!(await this.syncSpokenPin()) || this.talkReleased) return;
+      this.voiceIO?.unlock();
+      this.voiceIO?.stopPlayback();
+      const talk = {
+        chunk: 0,
+        accepted: false,
+        queued: [] as string[],
+        timer: null as ReturnType<typeof setTimeout> | null,
+        endpoint: mode === 'tap' ? new Endpointer() : null
+      };
+      this.talk = talk;
       const mic = this.voiceIO?.startMic((c) => this.onMicChunk(talk, c));
       const r = await this.ask('ptt.start', { units: this.replyUnits() });
       const micError = mic ? await mic : null;
+      if (this.talkReleased) {
+        if (this.talk === talk) this.endTalkLocally();
+        if (r.ok) await this.ask('ptt.stop', { cancel: true }, { silent: true });
+        return;
+      }
       if (!r.ok || this.talk !== talk) {
         if (this.talk === talk) this.endTalkLocally();
         return;
@@ -682,13 +724,17 @@ export class HudStore {
       this.pttActive = true;
     } finally {
       this.talkStarting = null;
+      this.talkBusy = false;
       done();
     }
   }
 
   /** Stop recording and have it transcribed, or throw it away (`cancel`). */
   async stopTalk(cancel = false): Promise<void> {
-    if (this.talkStarting) await this.talkStarting;
+    if (this.talkStarting) {
+      this.talkReleased = true;
+      await this.talkStarting;
+    }
     const talk = this.talk;
     if (!talk || !this.pttActive) return;
     this.endTalkLocally(); // flushes the last partial chunk while talk.accepted is still true
