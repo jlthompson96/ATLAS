@@ -61,18 +61,19 @@
     if (e.code === 'Space' && !e.repeat && !typing(e.target) && store.canTalk && store.connection === 'open') {
       e.preventDefault();
       void store.startTalk('hold');
-    } else if (e.key === 'Escape' && store.pttActive) {
+    } else if (e.key === 'Escape' && (store.pttActive || store.talkBusy)) {
       void store.stopTalk(true);
     }
   }
   function onKeyUp(e: KeyboardEvent): void {
-    if (e.code === 'Space' && store.pttActive && !typing(e.target)) {
+    if (e.code === 'Space' && (store.pttActive || store.talkBusy) && !typing(e.target)) {
       e.preventDefault();
       void store.stopTalk();
     }
   }
 
   onMount(() => {
+    store.resetSpokenPin();
     ticker.start();
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
     const onMq = (): void => {

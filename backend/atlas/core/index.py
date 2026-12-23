@@ -56,6 +56,9 @@ class ItemIndex:
         items.sort(key=lambda i: (i.source.observed_at_ms, i.source.resource_id), reverse=True)
         return items[:limit]
 
+    def get(self, resource_id: str) -> UntrustedContent | None:
+        return self._items.get(resource_id)
+
     def remove(self, resource_id: str) -> None:
         self._items.pop(resource_id, None)
 

@@ -9,7 +9,7 @@
   const status = $derived(known(auth.status, ['ok', 'expiring', 'expired', 'missing'] as const, 'missing'));
   const left = $derived(auth.expires_at ? auth.expires_at - store.toServer(ticker.now) : null);
   // Weekly re-authorization (PLAN §2.10, events.v1 1.8.0): only devices that may approve (not the kiosk).
-  const canReconnect = $derived(store.canApprove && (status === 'expiring' || status === 'expired'));
+  const canReconnect = $derived(store.canApprove && status === 'expiring');
   let starting = $state(false);
 
   async function reconnect(): Promise<void> {

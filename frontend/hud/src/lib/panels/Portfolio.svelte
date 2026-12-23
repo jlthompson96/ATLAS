@@ -93,24 +93,16 @@
   title="Portfolio"
   sensitivity="secret"
   exposed={!!p && !p.redacted && !p.data.locked}
-  status={p ? (p.data.locked ? '✗ LOCKED' : '● UNLOCKED') : ''}
+  status={!p || p.data.locked ? '✗ LOCKED' : '● UNLOCKED'}
   statusTone={p && !p.data.locked ? 'ok' : 'muted'}
   staleSince={p?.update.stale_since}
   {collapsible}
   collapsed={collapsible}
 >
-  {#if !p}
-    <p class="empty">No portfolio yet.</p>
-    {#if store.canUnlock}
-      <p class="sub">
-        Create it once in your terminal (that's where you choose its passphrase):
-        <code>python -m atlas.integrations.market.portfolio init</code>. Then unlock it here and drop in your Fidelity
-        positions CSV.
-      </p>
-    {/if}
-  {:else if p.data.locked}
-    <p class="empty">Locked until you enter the passphrase. Market data keeps updating. Unlock to import a CSV.</p>
-    {#if store.canUnlock && !p.redacted}
+  {#if !p || p.data.locked}
+    <p class="empty">Locked</p>
+    <p class="sub">Enter the passphrase from when you created it. After unlock, Import is the first action. The file is read once and not kept.</p>
+    {#if store.canUnlock && (!p || !p.redacted)}
       <form onsubmit={unlock} class="unlock">
         <label class="sub" for="pf-pass">Portfolio passphrase</label>
         <div class="row">
@@ -121,6 +113,9 @@
       </form>
     {:else if !store.canUnlock}
       <p class="sub">This device can't unlock the portfolio. Use a remote device.</p>
+    {/if}
+    {#if !p && store.canUnlock}
+      <p class="sub">Creating the vault stays a one-time terminal step, where the passphrase is chosen.</p>
     {/if}
   {:else if p.redacted}
     {@const pct = (p.data as { day_change_pct: number }).day_change_pct}

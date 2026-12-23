@@ -106,6 +106,8 @@ class VoiceDesk:
         self._apply_task: asyncio.Task[None] | None = None
         #: When this says the device is in privacy mode, the utterance is not learned from.
         self.privacy_on: Callable[[str], bool] | None = None
+        #: Resource id the next spoken turn is about, or None (proposal 2026-12-23-hud-pin).
+        self.pin_for: Callable[[str], str | None] | None = None
 
     def voice_catalog(self) -> list[dict[str, str]]:
         return [{"id": v.id, "label": v.label} for v in TTS_VOICES.values()]
@@ -195,7 +197,13 @@ class VoiceDesk:
             return Outcome(False, "NOT_HEARD", "I didn't catch that")
         self.speaker = device_id
         private = self.privacy_on is not None and self.privacy_on(device_id)
-        fields: dict[str, Any] = {"device_id": device_id, "text": text[:2000]}
+        spoken = text[:2000]
+        pin = self.pin_for(device_id) if self.pin_for is not None and not private else None
+        if pin:
+            from atlas.core.pin import attach_pin
+
+            spoken = attach_pin(spoken, pin)
+        fields: dict[str, Any] = {"device_id": device_id, "text": spoken}
         if private:
             fields["privacy"] = True
         if rec.units is not None:

@@ -182,8 +182,9 @@ function safeStorage(): Storage | null {
 /** Which layout profile applies: device role first, then viewport width (§4.2). */
 export function resolveProfile(setting: ProfileSetting, role: 'kiosk' | 'remote' | undefined, width: number): LayoutProfile {
   if (setting !== 'auto') return setting;
+  if (role === 'kiosk') return 'kiosk';
   if (width < 768) return 'compact';
-  return role === 'kiosk' ? 'kiosk' : 'remote';
+  return 'remote';
 }
 
 /** Layout breakpoints (§4.2): wide >= 1280, medium 768..1279, compact < 768. */

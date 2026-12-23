@@ -108,6 +108,7 @@ from atlas.core.health_figures import HealthFiguresRefused
 from atlas.core.hoststatus import llm_ready
 from atlas.core.orchestrator import Orchestrator, Phase
 from atlas.core.pending import PendingActionStore
+from atlas.core.pin import pin_for_turn
 from atlas.core.portfolio_answer import alert_notice, portfolio_answer
 from atlas.core.portfolio_figures import FiguresRefused
 from atlas.core.prompt import PromptPart, TrustedText
@@ -1226,13 +1227,22 @@ class ControlServer:
         _id(req, "device_id")
         if not isinstance(text, str) or not 1 <= len(text) <= MAX_TEXT:
             raise _Refuse("INVALID_MESSAGE")
+        text, pin = pin_for_turn(text, req.get("pin"), privacy=req.get("privacy") is True)
+        if not 1 <= len(text) <= MAX_TEXT:
+            raise _Refuse("INVALID_MESSAGE")
         if not self._busy and self._listening is None and self._hub.model.state["state"] == "speaking":
             await self._stop_speaking()  # typing while ATLAS talks moves on, like barge-in
         if self._busy or self._hub.model.state["state"] not in ("idle", "llm_unreachable"):
             raise _Refuse("BUSY")
         self._busy = True
         self._spawn(
-            self._run_text(text, privacy=req.get("privacy") is True, units=_units(req), speak=req.get("speak") is True)
+            self._run_text(
+                text,
+                privacy=req.get("privacy") is True,
+                units=_units(req),
+                speak=req.get("speak") is True,
+                pin=pin,
+            )
         )
         return {"ok": True}
 
@@ -1245,6 +1255,7 @@ class ControlServer:
         privacy: bool = False,
         units: str = "metric",
         speak: bool = False,
+        pin: str | None = None,
     ) -> None:
         """One request. Typed: from a resting state. Spoken: from ``listening``, which ``rest`` was before.
 
@@ -1302,7 +1313,7 @@ class ControlServer:
             for i, saved in enumerate(_unanswered(ready.saved, text)):  # requests queued while the host was down
                 spoken += await self._say(f"a{self._utterance}q{i}", await self._ask(saved, units), source)
             routed = await self._route_writing(text)
-            spoken += await self._say(f"a{self._utterance}", routed or await self._ask(text, units), source)
+            spoken += await self._say(f"a{self._utterance}", routed or await self._ask(text, units, pin), source)
         except Exception as exc:
             log.error("text request failed: %s", type(exc).__name__)
             spoken = 0
@@ -1342,8 +1353,10 @@ class ControlServer:
         self._remember(text, (TrustedText(line),))
         return line
 
-    async def _ask(self, text: str, units: str = "metric") -> Reply:
-        outcome = await self._orchestrator.handle(text, store=self._store, history=tuple(self._chat), units=units)
+    async def _ask(self, text: str, units: str = "metric", pin: str | None = None) -> Reply:
+        outcome = await self._orchestrator.handle(
+            text, store=self._store, history=tuple(self._chat), units=units, pin=pin
+        )
         if outcome.reply:
             reply = reply_text(outcome.reply, self._store)
             parts = outcome.reply
@@ -1422,6 +1435,9 @@ class ControlServer:
         text = req.get("text")
         if not isinstance(text, str) or not 1 <= len(text) <= MAX_TEXT:
             raise _Refuse("INVALID_MESSAGE")
+        text, pin = pin_for_turn(text, req.get("pin"), privacy=req.get("privacy") is True)
+        if not 1 <= len(text) <= MAX_TEXT:
+            raise _Refuse("INVALID_MESSAGE")
         if self._listening != device_id:
             raise _Refuse("NOT_LISTENING")
         self._listening = None
@@ -1433,6 +1449,7 @@ class ControlServer:
                 self._voice_rest or {"state": "idle"},
                 privacy=req.get("privacy") is True,
                 units=_units(req),
+                pin=pin,
             )
         )
         return {"ok": True}

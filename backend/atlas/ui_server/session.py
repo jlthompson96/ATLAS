@@ -287,6 +287,9 @@ class Session:
         """Turn privacy mode on if this device has been idle for its window. Returns True if it did."""
         if self.privacy["on"] or self._mono() - self._last_activity < self._inactivity_s:
             return False
+        clear = getattr(self._backend, "clear_hud_pin", None)
+        if callable(clear):
+            clear(self.device.device_id)
         await self.emit("privacy.mode", {"on": True, "reason": "inactivity"})
         return True
 
@@ -408,6 +411,10 @@ class Session:
         if not p["on"] and p.get("step_up_token"):
             await self._spend(str(p["step_up_token"]))
         await self._result(seq, True)
+        if p["on"]:
+            clear = getattr(self._backend, "clear_hud_pin", None)
+            if callable(clear):
+                clear(self.device.device_id)
         await self.emit("privacy.mode", {"on": p["on"], "reason": "user"})
 
     async def _on_portfolio_unlock(self, seq: int, p: Json) -> None:

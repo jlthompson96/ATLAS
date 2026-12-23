@@ -80,7 +80,8 @@ describe('the Reconnect button and dialog', () => {
   it('shows Reconnect when the sign-in is ending, only on devices that may approve', async () => {
     const { mountHud } = await import('./helpers');
     const { default: Email } = await import('../src/lib/panels/Email.svelte');
-    const button = (root: HTMLElement) => [...root.querySelectorAll('button')].find((b) => b.textContent === 'Reconnect');
+    const named = (root: HTMLElement, label: string) =>
+      [...root.querySelectorAll('button')].some((b) => b.textContent === label);
     for (const [status, device, shown] of [
       ['expiring', 'remote', true],
       ['expired', 'remote', true],
@@ -90,7 +91,8 @@ describe('the Reconnect button and dialog', () => {
       const dev = { device_id: 'd', role: device, can_approve: device === 'remote', can_unlock_portfolio: false };
       const h = mountHud(Email as never, { snapshot: snapshot({ device: dev, panels: [email(status)] }) });
       try {
-        expect(!!button(h.target)).toBe(shown);
+        const label = status === 'expired' ? 'Re-authorize' : 'Reconnect';
+        expect(named(h.target, label)).toBe(shown);
       } finally {
         h.cleanup();
       }

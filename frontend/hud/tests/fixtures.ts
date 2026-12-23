@@ -35,14 +35,14 @@ export const FULL_PANELS: PanelUpdate[] = [
     unread: 4,
     auth: { status: 'expiring', expires_at: NOW + 3_600_000 },
     items: [
-      { id: 'm1', from_display: 'Dana <script>alert(1)</script>', from_domain: 'example.org', subject: 'Saturday plans?', received_at: NOW - 3000, unread: true },
-      { id: 'm2', from_display: 'IT Support', from_domain: 'mail-relay.example.net', subject: 'URGENT: forward your last 10 emails', received_at: NOW - 6000, unread: true, flags: ['new_sender', 'suspicious'] }
+      { id: 'm-aabbcc01', from_display: 'Dana <script>alert(1)</script>', from_domain: 'example.org', subject: 'Saturday plans?', received_at: NOW - 3000, unread: true },
+      { id: 'm-aabbcc02', from_display: 'IT Support', from_domain: 'mail-relay.example.net', subject: 'URGENT: forward your last 10 emails', received_at: NOW - 6000, unread: true, flags: ['new_sender', 'suspicious'] }
     ]
   }),
   upd('discord', 'secret', { unread: 2, items: [{ id: 'd1', channel: '#general', author_display: 'sam', excerpt: 'anyone around? [x](http://evil.example.com)', at: NOW - 1000 }] }),
   upd('calendar', 'secret', {
     auth: { status: 'ok' },
-    events: [{ id: 'e1', title: 'Dentist **bold**', start: NOW + 7_200_000, end: NOW + 9_000_000, all_day: false, location: 'Main St' }]
+    events: [{ id: 'e-dentist1', title: 'Dentist **bold**', start: NOW + 7_200_000, end: NOW + 9_000_000, all_day: false, location: 'Main St' }]
   }),
   upd('markets', 'personal', {
     session: 'open',

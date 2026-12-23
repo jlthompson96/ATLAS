@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HudStore, type VoiceIO } from '../src/lib/state/hud.svelte';
 import { voiceBadge } from '../src/lib/panels/hostview';
 import { Chunker, Downsampler, floatToS16le, fromBase64, levels, s16leToFloat, toBase64 } from '../src/lib/voice/pcm';
@@ -73,6 +73,19 @@ class FakeVoice implements VoiceIO {
     this.onChunk?.({ pcm, levels: [0.4, 0.5] });
   }
 }
+
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const set = new URL(String(input), 'http://hud.test').searchParams.get('set');
+      return new Response(JSON.stringify({ ok: true, pin: set || null }), { status: 200 });
+    })
+  );
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 function rig(device = snapshot().device) {
   const store = new HudStore(() => 1_000);
@@ -258,5 +271,170 @@ describe('tap mode in the store', () => {
     for (let i = 0; i < 30; i++) voice.onChunk?.({ pcm: 'QUJD', levels: quiet(100) });
     await Promise.resolve();
     expect(store.pttActive).toBe(true);
+  });
+
+  it('unlocks and opens the mic before the pin round trip', async () => {
+    let release!: (value: Response) => void;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            release = resolve;
+          })
+      )
+    );
+    const { store, voice } = rig();
+    const started = store.startTalk('hold');
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    expect(voice.log.slice(0, 3)).toEqual(['unlock', 'silence', 'mic on']);
+    release(new Response(JSON.stringify({ ok: true, pin: null }), { status: 200 }));
+    await started;
+    expect(store.pttActive).toBe(true);
+    await store.stopTalk();
+  });
+
+  it('sends a short utterance released while the pin is still syncing', async () => {
+    let release!: (value: Response) => void;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            release = resolve;
+          })
+      )
+    );
+    const { store, t, voice } = rig();
+    const started = store.startTalk('hold');
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    voice.speak('RUFSTFk=');
+    const stopped = store.stopTalk();
+    release(new Response(JSON.stringify({ ok: true, pin: null }), { status: 200 }));
+    await Promise.all([started, stopped]);
+    expect(store.pttActive).toBe(false);
+    expect(t.sent.some((s) => s.type === 'ptt.audio')).toBe(true);
+    expect(t.last('ptt.stop')?.payload).toEqual({});
+  });
+
+  it('sends a short utterance released while ptt.start is still in flight', async () => {
+    const { store, t, voice } = rig();
+    let release!: () => void;
+    const orig = t.request.bind(t);
+    t.request = async (type, payload, opts) => {
+      if (type === 'ptt.start') await new Promise<void>((resolve) => (release = resolve));
+      return orig(type, payload, opts);
+    };
+    const started = store.startTalk('hold');
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    voice.speak('RUFSTFk=');
+    const stopped = store.stopTalk();
+    release();
+    await Promise.all([started, stopped]);
+    expect(store.pttActive).toBe(false);
+    expect(t.sent.some((s) => s.type === 'ptt.audio')).toBe(true);
+    expect(t.last('ptt.stop')?.payload).toEqual({});
+  });
+
+  it('Escape during pin sync cancels instead of sending', async () => {
+    let release!: (value: Response) => void;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            release = resolve;
+          })
+      )
+    );
+    const { store, t } = rig();
+    const started = store.startTalk('hold');
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    const stopped = store.stopTalk(true);
+    release(new Response(JSON.stringify({ ok: true, pin: null }), { status: 200 }));
+    await Promise.all([started, stopped]);
+    expect(store.pttActive).toBe(false);
+    expect(t.sent.some((s) => s.type === 'ptt.start')).toBe(false);
+  });
+
+  it('a second Talk tap during pin sync does not start another recording', async () => {
+    let release!: (value: Response) => void;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            release = resolve;
+          })
+      )
+    );
+    const { store, voice } = rig();
+    const first = store.startTalk('tap');
+    const second = store.startTalk('tap');
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    release(new Response(JSON.stringify({ ok: true, pin: null }), { status: 200 }));
+    await Promise.all([first, second]);
+    expect(voice.log.filter((line) => line === 'mic on')).toHaveLength(1);
+    await store.stopTalk();
+  });
+
+  it('clears the server pin before Talk when About is empty', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        calls.push(String(input));
+        return new Response(JSON.stringify({ ok: true, pin: null }), { status: 200 });
+      })
+    );
+    const { store } = rig();
+    store.clearPin();
+    await store.startTalk();
+    expect(calls.some((url) => url.includes('/api/pin?set='))).toBe(true);
+    expect(store.pttActive).toBe(true);
+    await store.stopTalk();
+  });
+
+  it('does not start Talk if the leftover server pin cannot be cleared', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('no', { status: 500 }))
+    );
+    const { store, t, voice } = rig();
+    await store.startTalk();
+    expect(store.pttActive).toBe(false);
+    expect(voice.log).toContain('mic on');
+    expect(voice.log).toContain('mic off');
+    expect(t.sent.some((s) => s.type === 'ptt.start')).toBe(false);
+  });
+
+  it('does not treat a leftover pin in a 200 clear response as success', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ ok: true, pin: 'gmail:msg/aabbcc01' }), { status: 200 }))
+    );
+    const { store, t } = rig();
+    await store.startTalk();
+    expect(store.pttActive).toBe(false);
+    expect(t.sent.some((s) => s.type === 'ptt.start')).toBe(false);
+    expect(store.notices.at(-1)?.text).toMatch(/clear the spoken pin/);
+  });
+
+  it('starts Talk in privacy mode without calling /api/pin', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        calls.push(String(input));
+        return new Response('Privacy mode is on', { status: 403 });
+      })
+    );
+    const { store, voice } = rig();
+    store.apply(frame('privacy.mode', { on: true, reason: 'user' }));
+    await store.startTalk();
+    expect(store.pttActive).toBe(true);
+    expect(voice.log).toContain('mic on');
+    expect(calls.some((url) => url.includes('/api/pin'))).toBe(false);
+    await store.stopTalk();
   });
 });
