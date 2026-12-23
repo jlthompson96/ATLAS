@@ -16,6 +16,9 @@ Security model (PLAN.md sections 4.5, 5.1, threat T7):
 * ``/api/tts-voice`` lists / switches TTS voices for the Settings dropdown (``?set=jarvis-prime``).
 * ``/api/speak-replies`` toggles speaking typed chat replies (``?set=on|off``).
   Same device-token cookie; remote (can_approve) only; not part of events.v1.
+* ``/api/pin`` stores the mail or calendar resource the next spoken turn is about
+  (``?set=gmail:msg/…`` or ``gcal:event/h…``; empty ``set`` clears). Same cookie; refused in privacy mode;
+  not part of events.v1 (proposal 2026-12-23-hud-pin).
 
 atlas-ui holds no secrets about the world: it relays to atlas-core over the control socket.
 """
@@ -84,6 +87,7 @@ VOICE_PROBE_EVERY_S: Final = 5.0  # atlas-ui owns voice.sock; core's host.status
 JOURNAL_PATH: Final = "/api/journal"
 SPEAK_REPLIES_PATH: Final = "/api/speak-replies"
 TTS_VOICE_PATH: Final = "/api/tts-voice"
+PIN_PATH: Final = "/api/pin"
 PAIR_HEADER: Final = "x-atlas-pairing-code"
 WEB_DIR: Final = Path(__file__).resolve().parent / "web"
 PUBLIC_FILES: Final = {"/pair": "pair.html", "/pair.js": "pair.js", "/pair.css": "pair.css"}
@@ -149,6 +153,7 @@ class UiServer:
     def __post_init__(self) -> None:
         self._slots: dict[int, _SessionSlot] = {}
         self._pair_creates: dict[str, list[float]] = {}  # device id -> monotonic times of its pairing.create
+        self.hud_pins: dict[str, str] = {}  # device id -> pinned mail/calendar resource id
         self._core: ControlClient | None = None
         self._core_task: asyncio.Task[None] | None = None
         self._voice_probe_task: asyncio.Task[None] | None = None
@@ -175,6 +180,7 @@ class UiServer:
                 broadcast=self._broadcast_direct,
             )
             self.voice.privacy_on = self.device_privacy_on
+            self.voice.pin_for = self.hud_pin_for
 
     # --- lifecycle ---------------------------------------------------------------------------------
 
@@ -255,6 +261,8 @@ class UiServer:
             return self._tts_voice(request, device)
         if path == SPEAK_REPLIES_PATH:
             return self._speak_replies(request, device)
+        if path == PIN_PATH:
+            return self._hud_pin(request, device)
         return self._static(path)
 
     def _journal(self, request: Request, device: Device) -> Response:
@@ -337,6 +345,39 @@ class UiServer:
             self.voice.speak_text_replies = set_to in ("on", "true", "1")
         body = json.dumps(
             {"ok": True, "speak_text_replies": self.voice.speak_text_replies},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        return _response(HTTPStatus.OK, body, "application/json; charset=utf-8")
+
+    def hud_pin_for(self, device_id: str) -> str | None:
+        if self.device_privacy_on(device_id):
+            return None
+        return self.hud_pins.get(device_id)
+
+    def clear_hud_pin(self, device_id: str) -> None:
+        self.hud_pins.pop(device_id, None)
+
+    def _hud_pin(self, request: Request, device: Device) -> Response:
+        """Remember the mail/calendar resource the next spoken turn is about (not in events.v1)."""
+        from atlas.core.pin import valid_pin
+
+        if self.device_privacy_on(device.device_id):
+            self.clear_hud_pin(device.device_id)
+            return _text(HTTPStatus.FORBIDDEN, "Privacy mode is on")
+        qs = parse_qs(urlsplit(request.path).query)
+        raw_set = qs.get("set")
+        if raw_set is not None:
+            set_to = raw_set[0].strip()
+            if set_to == "":
+                self.clear_hud_pin(device.device_id)
+            else:
+                pin = valid_pin(set_to)
+                if pin is None:
+                    return _text(HTTPStatus.BAD_REQUEST, "Unknown pin")
+                self.hud_pins[device.device_id] = pin
+        body = json.dumps(
+            {"ok": True, "pin": self.hud_pins.get(device.device_id)},
             ensure_ascii=False,
             separators=(",", ":"),
         ).encode("utf-8")

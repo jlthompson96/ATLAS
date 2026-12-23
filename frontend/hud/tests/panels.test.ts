@@ -73,9 +73,17 @@ describe('Shell with every panel', () => {
 
   it('renders each default remote-layout panel', async () => {
     await shell();
-    for (const id of ['system', 'weather', 'email', 'discord', 'calendar', 'pending', 'research', 'markets', 'portfolio', 'egress_audit', 'transcript']) {
+    for (const id of ['email', 'calendar', 'portfolio', 'pending', 'transcript']) {
       expect(panel(id), id).not.toBeNull();
     }
+    expect(document.body.textContent).not.toContain('Hey Atlas');
+  });
+
+  it('empty conversation copy is tap-to-talk, not a wake word', async () => {
+    const snap = fullSnapshot({ transcript: [] });
+    await shell(snap);
+    expect(document.body.textContent).toContain('Hold Space or tap Talk');
+    expect(document.body.textContent).not.toContain('Hey Atlas');
   });
 
   it('shows the required Open-Meteo attribution on the weather panel', async () => {
@@ -207,14 +215,15 @@ describe('Shell with every panel', () => {
     }
   });
 
-  it('compact profile uses collapsible cards that toggle with the keyboard', async () => {
+  it('phone compact layout uses Talk / Mail / Today / Portfolio destinations', async () => {
     await shell(fullSnapshot(), 390);
-    const fold = byText(document.body, 'button[aria-expanded]', 'Weather') ?? byText(document.body, 'button[aria-expanded]', 'System');
-    expect(fold).toBeDefined();
-    const before = fold?.getAttribute('aria-expanded');
-    fold?.click();
+    expect(q(document.body, '.shell')?.getAttribute('data-layout')).toBe('phone');
+    expect(document.body.textContent).toContain('Talk');
+    expect(document.body.textContent).toContain('Mail');
+    byText(document.body, 'button', 'Mail')?.click();
     await settle();
-    expect(fold?.getAttribute('aria-expanded')).not.toBe(before);
+    expect(panel('email')).not.toBeNull();
+    expect(panel('email').textContent).toContain('Saturday plans?');
   });
 });
 

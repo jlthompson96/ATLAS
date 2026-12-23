@@ -9,6 +9,7 @@
   import StaticOrb from './StaticOrb.svelte';
   import { WebglOrb } from './webgl';
 
+  let { mark = false }: { mark?: boolean } = $props();
   const { store, settings, ticker } = useHud();
   /** Loaded LLM id from host.status (LM Studio / desktop); empty while offline or unknown. */
   const modelLoaded = $derived(store.host?.llm.model_loaded ? safeText(store.host.llm.model_loaded, 80) : '');
@@ -140,9 +141,16 @@
   });
 
   const stageText: Record<string, string> = { packet: 'Packet', link: 'Link', api: 'API', model: 'Model' };
+  function statusWord(state: string, fallback: string): string {
+    if (state === 'listening') return 'Listening';
+    if (state === 'thinking') return 'Thinking';
+    if (state === 'speaking') return 'Speaking';
+    if (state === 'idle') return 'Ready';
+    return fallback;
+  }
 </script>
 
-<div class="orb-wrap">
+<div class="orb-wrap" class:mark>
   <div class="orb" role="img" aria-label={`ATLAS state: ${spec.label}`} data-state={spec.state} data-tier={tier}>
     {#if tier === 'static'}
       <StaticOrb {spec} level={bar} />
@@ -153,8 +161,8 @@
     {/if}
   </div>
 
-  <p class="label mono" data-testid="orb-label" data-state={spec.state}>{spec.label}</p>
-  {#if modelLoaded}
+  <p class="label mono" data-testid="orb-label" data-state={spec.state}>{mark ? statusWord(spec.state, spec.label) : spec.label}</p>
+  {#if modelLoaded && !mark}
     <p class="model mono" data-testid="orb-model" title={modelLoaded}>
       <span class="model-k">MODEL</span>
       <span class="model-v">{modelLoaded}</span>
@@ -199,6 +207,22 @@
     width: min(100%, var(--orb-size, 460px));
     aspect-ratio: 1;
     position: relative;
+  }
+  .orb-wrap.mark {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+  }
+  .orb-wrap.mark .orb {
+    width: 18px;
+    height: 18px;
+    --orb-size: 18px;
+  }
+  .orb-wrap.mark .label {
+    font-size: 0.78rem;
+    letter-spacing: 0.14em;
+    text-align: left;
   }
   canvas {
     width: 100%;

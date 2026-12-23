@@ -30,6 +30,7 @@ import type {
 } from '../generated/events';
 import { REQUEST_RESULT_MESSAGES, resultMessage } from '../format/codes';
 import { safeText } from '../format/text';
+import { applyHudPin, withPin, type HudPin } from '../pin';
 import { EnvelopeBuffer } from '../orb/envelope';
 import { Endpointer } from '../voice/endpoint';
 import { announceText } from '../orb/spec';
@@ -182,6 +183,11 @@ export class HudStore {
   pttActive = $state(false);
   /** Frame counters for diagnostics (no content). */
   unknownEnumSeen = $state(0);
+  /** Mail or calendar row the next question is about. Cleared in privacy mode. */
+  pin = $state<HudPin | null>(null);
+  /** Reader sheet target (meta only; never a body). */
+  reader = $state<HudPin | null>(null);
+  phoneTab = $state<'talk' | 'mail' | 'today' | 'portfolio'>('talk');
 
   readonly audio = { tts: new EnvelopeBuffer(), mic: new EnvelopeBuffer(60, 160) };
 
@@ -340,6 +346,8 @@ export class HudStore {
           this.trails = {};
           this.exportWait?.(null);
           this.exportWait = null;
+          this.clearPin();
+          this.reader = null;
           void this.cancelPairing(); // someone else may be looking: the code goes, and stops working
         }
         this.announce(msg.payload.on ? 'Privacy mode on' : 'Privacy mode off');
@@ -577,7 +585,29 @@ export class HudStore {
   async sendText(text: string): Promise<Outcome> {
     // User gesture: unlock TTS so "Speak typed replies" can play when Talk was never pressed.
     this.voiceIO?.unlock();
-    return this.ask('text.input', { text: text.slice(0, 2000), units: this.replyUnits() }, { silent: false });
+    const resource = this.privacy.on ? null : (this.pin?.resource ?? null);
+    return this.ask('text.input', { text: withPin(text, resource), units: this.replyUnits() }, { silent: false });
+  }
+
+  async setPin(pin: HudPin): Promise<void> {
+    if (this.privacy.on) return;
+    this.pin = pin;
+    await applyHudPin(pin.resource);
+  }
+
+  clearPin(): void {
+    this.pin = null;
+    void applyHudPin(null);
+  }
+
+  openReader(pin: HudPin): void {
+    if (this.privacy.on) return;
+    this.reader = pin;
+    void this.setPin(pin);
+  }
+
+  closeReader(): void {
+    this.reader = null;
   }
 
   // --- tap-to-talk (ADR 0003) -------------------------------------------------------------------------

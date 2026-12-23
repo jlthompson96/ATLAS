@@ -47,5 +47,5 @@
   </span>
 {/if}
 {#if canReconnect}
-  <button class="btn small" type="button" disabled={starting} onclick={reconnect}>{starting ? 'Starting…' : 'Reconnect'}</button>
+  <button class="btn small" type="button" disabled={starting} onclick={reconnect}>{starting ? 'Starting…' : status === 'expired' ? 'Re-authorize' : 'Reconnect'}</button>
 {/if}

@@ -36,10 +36,11 @@ from atlas.core.auditing import AuditSink, tool_call_record
 from atlas.core.claims import NO_ACTION_REPLY, NO_WRITING_REPLY, claims_unmade_action, claims_unstarted_writing
 from atlas.core.pending import MAX_REFUSAL_DETAIL, ProposalFailed
 from atlas.core.persona import DEFAULT_PERSONA, compose_system_prompt
-from atlas.core.prompt import PlannerContext, PromptPart, TrustedText, authored_texts, gen
+from atlas.core.pin import valid_pin
+from atlas.core.prompt import PlannerContext, PromptPart, TrustedText, authored_texts, gen, t
 from atlas.core.registry import REGISTRY_BUILDERS, ToolRegistry
 from atlas.core.schema import SchemaError, collect_refs, strict_json_loads
-from atlas.core.taint import EMBEDDED_VAR_RE, Provenance, TaintLeak, VariableStore
+from atlas.core.taint import EMBEDDED_VAR_RE, Provenance, SourceKind, TaintLeak, VariableStore
 from atlas.core.tools import RequestCtx, ToolDeps, ToolError, ToolOutput, text_output
 from atlas.llm.interface import (
     AuthenticationFailed,
@@ -203,6 +204,7 @@ class Orchestrator:
         correlation_id: str | None = None,
         history: Sequence[tuple[str, tuple[PromptPart, ...]]] = (),
         units: str = "metric",
+        pin: str | None = None,
     ) -> Outcome:
         if context not in (Context.INTERACTIVE, Context.UNATTENDED):
             raise ValueError("the planner runs only in the interactive or unattended context")
@@ -237,6 +239,9 @@ class Orchestrator:
         for earlier, reply in tuple(history)[-MAX_HISTORY_TURNS:]:
             if isinstance(earlier, str) and earlier:
                 planner.add_exchange(earlier, reply)
+        pinned = self._pin_parts(store, pin)
+        if pinned is not None:
+            planner.add_user_parts(pinned)
         planner.add_user(TrustedText(text))
         outcome.go(Phase.PLANNING)
         try:
@@ -256,6 +261,25 @@ class Orchestrator:
             outcome.steps, outcome.tokens = rc.steps, rc.tokens
             outcome.pending_actions = list(rc.pending_actions)
         return outcome
+
+    def _pin_parts(self, store: VariableStore, pin: str | None) -> tuple[PromptPart, ...] | None:
+        """Bind the pinned index item and name it to the planner. The body stays behind the reader."""
+        resource_id = valid_pin(pin)
+        if resource_id is None:
+            return None
+        item = self._deps.index.get(resource_id)
+        if item is None:
+            return (t("The user pinned an item that is no longer in the index."),)
+        prefix = "EMAIL" if item.source.kind is SourceKind.EMAIL else "EVENT"
+        ref = store.bind_item(prefix, item, f"{item.source.kind.value} item")
+        return (
+            t("The user pinned "),
+            ref,
+            t(
+                ". The user pinned this item for the current question. Words like this, that, and it refer to it. "
+                "Call ask_reader with that reference to learn about it. You never see the body."
+            ),
+        )
 
     async def _loop(
         self,

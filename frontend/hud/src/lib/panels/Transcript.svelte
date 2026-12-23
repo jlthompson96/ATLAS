@@ -1,31 +1,41 @@
 <script lang="ts">
   import Panel from '../ui/Panel.svelte';
   import { useHud } from '../ctx';
+  import { humanReply, sourceChipLabel } from '../format/reply';
   import { safeText } from '../format/text';
   import Markdown from '../ui/Markdown.svelte';
+  import { calendarResourceId, emailResourceId, type HudPin } from '../pin';
+  import { typed, type CalendarPanel, type EmailPanel, type PortfolioPanel } from './data';
   import { known } from './data';
 
-  let { dock = false, collapsible = false }: { dock?: boolean; collapsible?: boolean } = $props();
+  let { dock = false, page = false, collapsible = false }: { dock?: boolean; page?: boolean; collapsible?: boolean } =
+    $props();
   const { store } = useHud();
 
   let text = $state('');
   let sending = $state(false);
   let log: HTMLElement | undefined = $state();
 
-  // The whole kept history (the store keeps the last 50), scrollable; the dock just starts out shorter.
   const entries = $derived(store.transcript);
   const hidden = $derived(store.privacy.on);
   const hasChat = $derived(entries.length > 0 || store.streaming !== null || store.partial !== null);
   const live = $derived(store.connection === 'open');
   const listening = $derived(store.pttActive);
-  // atlas-ui says per device whether it may talk (and whether voice runs at all); host status is the fallback.
   const voiceDown = $derived(
     store.device?.can_talk !== undefined
       ? !store.device.can_talk
       : known(store.host?.voice.status, ['ok', 'unavailable'] as const, 'ok') === 'unavailable'
   );
 
-  /** Follow new lines only while you're at the bottom: scrolling up to read history isn't yanked back. */
+  const email = $derived(typed(store.panels.email) as EmailPanel | undefined);
+  const calendar = $derived(typed(store.panels.calendar) as CalendarPanel | undefined);
+  const portfolio = $derived(typed(store.panels.portfolio) as PortfolioPanel | undefined);
+  const showUnread = $derived(!!email && !email.redacted && email.data.unread > 0);
+  const showToday = $derived(!!calendar && !calendar.redacted && calendar.data.events.length > 0);
+  const showMovers = $derived(
+    !!portfolio && !portfolio.redacted && portfolio.data.locked === false && (portfolio.data.top_movers?.length ?? 0) > 0
+  );
+
   let pinned = true;
   function onScroll(): void {
     if (log) pinned = log.scrollHeight - log.scrollTop - log.clientHeight < 24;
@@ -46,6 +56,45 @@
     sending = false;
     if (r.ok) text = '';
   }
+
+  async function chip(question: string): Promise<void> {
+    if (sending || !live) return;
+    sending = true;
+    await store.sendText(question);
+    sending = false;
+  }
+
+  function sourceFor(t: { provenance?: { sources?: { kind: string; ref: string }[] } }): HudPin | null {
+    const src = t.provenance?.sources?.find((s) => s.kind === 'email' || s.kind === 'calendar');
+    if (!src) return null;
+    if (src.kind === 'email' && email && !email.redacted) {
+      const row = email.data.items.find((m) => emailResourceId(m.id) === src.ref || `gmail:msg/${m.id}` === src.ref);
+      if (row) {
+        const resource = emailResourceId(row.id);
+        if (resource) return { kind: 'email', id: row.id, resource, label: row.subject };
+      }
+    }
+    return store.pin;
+  }
+
+  async function openSource(t: { provenance?: { sources?: { kind: string; ref: string }[] } }): Promise<void> {
+    const pin = sourceFor(t);
+    if (pin) {
+      store.openReader(pin);
+      return;
+    }
+    const src = t.provenance?.sources?.[0];
+    if (!src || store.privacy.on) return;
+    if (src.kind === 'calendar' && calendar && !calendar.redacted) {
+      for (const e of calendar.data.events) {
+        const resource = await calendarResourceId(e.id);
+        if (resource === src.ref) {
+          store.openReader({ kind: 'calendar', id: e.id, resource, label: e.title });
+          return;
+        }
+      }
+    }
+  }
 </script>
 
 {#snippet body()}
@@ -53,38 +102,54 @@
     <p class="empty">Transcript hidden in privacy mode. You can still type.</p>
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <!-- A scrollable region must be keyboard-focusable (WCAG 2.1.1). -->
-    <div class="log" bind:this={log} onscroll={onScroll} tabindex="0" role="log" aria-label="Conversation transcript" aria-live="polite" aria-relevant="additions">
+    <div class="log" class:page bind:this={log} onscroll={onScroll} tabindex="0" role="log" aria-label="Conversation transcript" aria-live="polite" aria-relevant="additions">
       {#if entries.length === 0 && !store.streaming && !store.partial}
-        <p class="empty">No conversation yet. Say "Hey Atlas" or type below.</p>
+        <p class="empty">No conversation yet. Hold Space or tap Talk, or type below.</p>
       {/if}
       {#each entries as t (`${t.utterance_id}:${t.role}`)}
         <div class="line {t.role}">
           <span class="who mono">{t.role === 'user' ? 'you' : 'atlas'} ▸</span>
           {#if t.role === 'assistant' && !t.provenance?.tainted}
-            <!-- ATLAS's own reply: a small Markdown subset, as text nodes only (format/markdown.ts). -->
             <div class="txt"><Markdown text={safeText(t.text, 4000)} /></div>
+          {:else if t.role === 'assistant'}
+            {@const view = humanReply(safeText(t.text, 4000))}
+            <span class="txt untrusted plain">{view.text}</span>
           {:else}
-            <!-- What you typed or said, and any reply with untrusted provenance: plain text, never formatted. -->
             <span class="txt untrusted plain">{safeText(t.text, 4000)}</span>
           {/if}
-          {#if t.provenance?.tainted}<span class="flag bad"><span aria-hidden="true">▲</span> untrusted source</span>{/if}
+          {#if t.provenance?.tainted}
+            <span class="flag bad"><span aria-hidden="true">▲</span> untrusted source</span>
+            {@const chipLabel = sourceChipLabel(t.provenance.sources?.[0]?.kind ?? 'source', store.pin?.label)}
+            <button class="chip source" type="button" onclick={() => openSource(t)}>{chipLabel}</button>
+          {/if}
         </div>
       {/each}
       {#if store.partial && store.partial.role === 'user'}
         <div class="line user live" aria-hidden="true"><span class="who mono">you ▸</span> <span class="txt untrusted plain">{safeText(store.partial.text, 4000)}<span class="cursor">…</span></span></div>
       {/if}
       {#if store.streaming}
-        <!-- Plain while it streams: its provenance is known only when the final transcript arrives. -->
         <div class="line assistant live" aria-hidden="true"><span class="who mono">atlas ▸</span> <span class="txt untrusted plain">{safeText(store.streaming.text, 4000)}<span class="cursor">▌</span></span></div>
       {/if}
     </div>
   {/if}
+  {#if store.pin && !hidden}
+    <p class="about">
+      <span class="chip" data-tone="ok">About: <span class="untrusted">{safeText(store.pin.label, 80)}</span></span>
+      <button class="btn small" type="button" onclick={() => store.clearPin()}>Unpin</button>
+    </p>
+  {/if}
+  {#if !hidden && (showUnread || showToday || showMovers)}
+    <div class="suggest">
+      {#if showUnread}<button class="btn small" type="button" disabled={!live} onclick={() => chip("What's unread in my inbox?")}>Unread</button>{/if}
+      {#if showToday}<button class="btn small" type="button" disabled={!live} onclick={() => chip("What's on today?")}>Today</button>{/if}
+      {#if showMovers}<button class="btn small" type="button" disabled={!live} onclick={() => chip('What moved in my portfolio today?')}>Movers</button>{/if}
+    </div>
+  {/if}
   <form class="input-row" onsubmit={send}>
-    <label class="sr-only" for={dock ? 'text-input-dock' : 'text-input'}>Type a message to ATLAS</label>
-    <input id={dock ? 'text-input-dock' : 'text-input'} class="input grow" type="text" maxlength="2000" autocomplete="off" placeholder="type…" bind:value={text} disabled={!live} />
+    <label class="sr-only" for={dock || page ? 'text-input-dock' : 'text-input'}>Type a message to ATLAS</label>
+    <input id={dock || page ? 'text-input-dock' : 'text-input'} class="input grow" type="text" maxlength="2000" autocomplete="off" placeholder="type…" bind:value={text} disabled={!live} />
     <button class="btn" type="submit" disabled={!live || sending || !text.trim()}>Send ⏎</button>
-    <button class="btn" type="button" aria-pressed={listening} disabled={!live || voiceDown} onclick={() => store.togglePtt()} title={voiceDown ? 'Voice is unavailable; type instead' : 'Talk: tap and speak; it sends when you stop (or hold Space; Esc cancels)'}>
+    <button class="btn" class:primary={page} type="button" aria-pressed={listening} disabled={!live || voiceDown} onclick={() => store.togglePtt()} title={voiceDown ? 'Voice is unavailable; type instead' : 'Talk: tap and speak; it sends when you stop (or hold Space; Esc cancels)'}>
       <span aria-hidden="true">{listening ? '◉' : '🎙'}</span>
       {listening ? 'Stop' : 'Talk'}
     </button>
@@ -94,7 +159,11 @@
   </form>
 {/snippet}
 
-{#if dock}
+{#if page}
+  <section class="page-chat" aria-label="Conversation" data-panel="transcript">
+    {@render body()}
+  </section>
+{:else if dock}
   <section class="dock" aria-label="Transcript and input" data-panel="transcript">
     {@render body()}
   </section>
@@ -110,6 +179,13 @@
     background: rgba(5, 8, 13, 0.85);
     border-top: 1px solid var(--line);
   }
+  .page-chat {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    flex: 1 1 auto;
+    width: 100%;
+  }
   .log {
     max-height: 9.5rem;
     overflow-y: auto;
@@ -118,6 +194,12 @@
     gap: 2px;
     margin-bottom: 6px;
     font-size: 0.9rem;
+  }
+  .log.page {
+    max-height: none;
+    flex: 1 1 auto;
+    min-height: 8rem;
+    align-content: start;
   }
   :global(.panel) .log {
     max-height: 18rem;
@@ -129,7 +211,8 @@
     column-gap: 4px;
     align-items: baseline;
   }
-  .line .flag {
+  .line .flag,
+  .line .source {
     grid-column: 2;
     justify-self: start;
   }
@@ -158,5 +241,17 @@
   .grow {
     flex: 1 1 auto;
     min-width: 0;
+  }
+  .about,
+  .suggest {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    margin: 0 0 6px;
+  }
+  .chip.source {
+    cursor: pointer;
+    background: transparent;
   }
 </style>
