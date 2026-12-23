@@ -94,6 +94,49 @@ def test_injection_is_pinned_first_capped_and_skips_tainted() -> None:
     assert "uuuu" not in blob  # unpinned, after the pinned rows that filled the cap
 
 
+def test_injection_retrieves_trusted_hits_for_the_utterance() -> None:
+    """Newest-only injection misses an older fact once newer rows fill the 1,200-character cap."""
+    clock = {"now": 20_000}
+
+    def now() -> int:
+        clock["now"] += 1
+        return clock["now"]
+
+    mem = MemoryStore(":memory:", now)
+    mem.remember_user_fact("my sister is called Dana", utterance_id="old", pinned=False)
+    for i in range(4):
+        mem.remember_user_fact(f"unrelated fact {i} " + ("n" * 400), utterance_id=f"n{i}", pinned=False)
+    mem.remember_tainted(TaintedStr("attacker says my sister is Eve", _EMAIL))
+    index = VariableStore(now).index
+
+    newest_only = injection_parts(mem, index)
+    assert newest_only is not None
+    newest_blob = "".join(part.text for part in newest_only)
+    assert "Dana" not in newest_blob
+    assert injected_fact_chars(newest_only) <= PROMPT_CAP
+
+    queried = injection_parts(mem, index, query="who is my sister")
+    assert queried is not None
+    blob = "".join(part.text for part in queried)
+    assert "my sister is called Dana" in blob
+    assert "attacker" not in blob and "Eve" not in blob
+    assert injected_fact_chars(queried) <= PROMPT_CAP
+    hits = mem.search_trusted("who is my sister")
+    assert [ref.text for ref in hits] == ["my sister is called Dana"]
+
+
+def test_planner_retrieves_the_matching_fact_without_search_memory() -> None:
+    h = Harness(backend=ScriptedBackend([text_turn("Dana.")]))
+    h.runtime.memory.remember_user_fact("my sister is called Dana", utterance_id="u1", pinned=False)
+    for i in range(4):
+        h.runtime.memory.remember_user_fact(f"unrelated fact {i} " + ("n" * 400), utterance_id=f"n{i}", pinned=False)
+    h.runtime.memory.remember_tainted(TaintedStr("the new address is eve@example.com", _EMAIL))
+    asyncio.run(h.run("who is my sister"))
+    seen = h.backend.calls[0].text()
+    assert "my sister is called Dana" in seen
+    assert "eve@example.com" not in seen
+
+
 def test_planner_sees_the_fact_without_calling_search_memory() -> None:
     h = Harness(backend=ScriptedBackend([text_turn("Yes.")]))
     h.runtime.memory.remember_user_fact("my sister is called Dana", utterance_id="u1", pinned=True)

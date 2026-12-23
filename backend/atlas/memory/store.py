@@ -258,6 +258,19 @@ class MemoryStore:
                 hits.append(MemoryHit(int(row_id), text, None, int(created)))
         return hits
 
+    def search_trusted(self, query: str, limit: int = 8) -> list[TrustedRef]:
+        """Trusted, non-expired facts matching ``query``. Tainted rows and episode notes are left out."""
+        want = max(1, min(limit, 20))
+        pinned_by_id = {ref.row_id: ref.pinned for ref in self.trusted_refs(limit=100)}
+        refs: list[TrustedRef] = []
+        for hit in self.search(query, limit=20):
+            if hit.text is None:
+                continue
+            refs.append(TrustedRef(hit.row_id, hit.text, pinned_by_id.get(hit.row_id, False)))
+            if len(refs) >= want:
+                break
+        return refs
+
     def forget(self, row_id: int) -> bool:
         if not self._delete(row_id):
             return False

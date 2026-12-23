@@ -12,7 +12,8 @@ import pytest
 from atlas.ui_server import privacy
 from atlas.ui_server.devices import Device
 from atlas.ui_server.devtls import make_dev_tls
-from atlas.ui_server.model import Model
+from atlas.ui_server.mock.session import DEFAULT_LAYOUTS as MOCK_LAYOUTS
+from atlas.ui_server.model import DEFAULT_LAYOUTS, Model
 from atlas.ui_server.pin import PinVerifier, hash_pin
 from atlas.ui_server.security import FailureLimiter
 from atlas.ui_server.session import Session
@@ -93,6 +94,13 @@ class Rig:
 
     def types(self) -> list[str]:
         return [f["type"] for f in self.frames]
+
+
+def test_compact_default_layout_includes_email_and_calendar() -> None:
+    for layouts in (DEFAULT_LAYOUTS, MOCK_LAYOUTS):
+        left = layouts["compact"]["left"]
+        assert "email" in left
+        assert "calendar" in left
 
 
 def test_inactivity_turns_privacy_on_per_role_window() -> None:

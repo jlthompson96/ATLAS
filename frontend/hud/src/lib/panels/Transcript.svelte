@@ -64,6 +64,13 @@
     sending = false;
   }
 
+  function fill(prefix: string): void {
+    if (!live) return;
+    text = prefix;
+    const id = dock || page ? 'text-input-dock' : 'text-input';
+    queueMicrotask(() => document.getElementById(id)?.focus());
+  }
+
   async function sourceFor(t: { provenance?: { sources?: { kind: string; ref: string }[] } }): Promise<HudPin | null> {
     const src = t.provenance?.sources?.find((s) => s.kind === 'email' || s.kind === 'calendar');
     if (!src) return null;
@@ -98,7 +105,9 @@
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div class="log" class:page bind:this={log} onscroll={onScroll} tabindex="0" role="log" aria-label="Conversation transcript" aria-live="polite" aria-relevant="additions">
       {#if entries.length === 0 && !store.streaming && !store.partial}
-        <p class="empty">No conversation yet. Hold Space or tap Talk, or type below.</p>
+        <p class="empty">
+          No conversation yet. Hold Space or tap Talk, or type below. Say “remember that …”, “forget …”, or “what do you remember”.
+        </p>
       {/if}
       {#each entries as t (`${t.utterance_id}:${t.role}`)}
         <div class="line {t.role}">
@@ -135,8 +144,13 @@
       <button class="btn small" type="button" onclick={() => store.clearPin()}>Unpin</button>
     </p>
   {/if}
-  {#if !hidden && (showUnread || showToday || showMovers)}
-    <div class="suggest">
+  {#if !hidden && (!hasChat || showUnread || showToday || showMovers)}
+    <div class="suggest" aria-label="Conversation suggestions">
+      {#if !hasChat}
+        <button class="btn small" type="button" disabled={!live} onclick={() => fill('remember that ')}>Remember that…</button>
+        <button class="btn small" type="button" disabled={!live} onclick={() => fill('forget ')}>Forget…</button>
+        <button class="btn small" type="button" disabled={!live} onclick={() => chip('what do you remember')}>What do you remember</button>
+      {/if}
       {#if showUnread}<button class="btn small" type="button" disabled={!live} onclick={() => chip("What's unread in my inbox?")}>Unread</button>{/if}
       {#if showToday}<button class="btn small" type="button" disabled={!live} onclick={() => chip("What's on today?")}>Today</button>{/if}
       {#if showMovers}<button class="btn small" type="button" disabled={!live} onclick={() => chip('What moved in my portfolio today?')}>Movers</button>{/if}

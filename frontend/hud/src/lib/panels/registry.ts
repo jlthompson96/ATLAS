@@ -52,7 +52,11 @@ export const FALLBACK_LAYOUTS: Record<LayoutProfile, LayoutSlots> = {
     right: ['pending', 'research', 'digest', 'markets', 'portfolio', 'egress_audit'],
     bottom: 'transcript'
   },
-  compact: { left: ['pending', 'research', 'digest', 'system', 'portfolio'], right: [], bottom: 'transcript' }
+  compact: {
+    left: ['pending', 'email', 'calendar', 'research', 'digest', 'system', 'portfolio'],
+    right: [],
+    bottom: 'transcript'
+  }
 };
 
 export function isPanelId(id: string): id is LayoutPanelId {

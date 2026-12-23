@@ -91,7 +91,11 @@ DEFAULT_LAYOUTS: Final[Json] = {
         "right": ["pending", "research", "digest", "markets", "portfolio", "egress_audit"],
         "bottom": "transcript",
     },
-    "compact": {"left": ["pending", "research", "digest", "system", "portfolio"], "right": [], "bottom": "transcript"},
+    "compact": {
+        "left": ["pending", "email", "calendar", "research", "digest", "system", "portfolio"],
+        "right": [],
+        "bottom": "transcript",
+    },
 }
 
 
