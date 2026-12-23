@@ -272,11 +272,11 @@ describe('Now HUD: pin, mail states, portfolio empty, human replies', () => {
     h.settings.viewportWidth = 1920;
     await settle();
     expect(document.body.textContent).toContain('remember that');
-    expect(document.body.textContent).toContain('forget');
+    expect(document.body.textContent).toContain('forget that');
     const remember = [...document.body.querySelectorAll('.suggest button')].find((b) => b.textContent === 'Remember that…') as
       | HTMLButtonElement
       | undefined;
-    const forget = [...document.body.querySelectorAll('.suggest button')].find((b) => b.textContent === 'Forget…') as
+    const forget = [...document.body.querySelectorAll('.suggest button')].find((b) => b.textContent === 'Forget that…') as
       | HTMLButtonElement
       | undefined;
     const listed = [...document.body.querySelectorAll('.suggest button')].find((b) => b.textContent === 'What do you remember') as
@@ -289,6 +289,9 @@ describe('Now HUD: pin, mail states, portfolio empty, human replies', () => {
     await settle();
     const input = q<HTMLInputElement>(document.body, '#text-input-dock') as HTMLInputElement;
     expect(input.value).toBe('remember that ');
+    forget?.click();
+    await settle();
+    expect(input.value).toBe('forget that ');
     listed?.click();
     await settle(5);
     const sent = h.transport.last('text.input')?.payload as { text: string };

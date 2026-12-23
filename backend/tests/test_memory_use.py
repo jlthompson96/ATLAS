@@ -123,6 +123,12 @@ def test_injection_retrieves_trusted_hits_for_the_utterance() -> None:
     assert injected_fact_chars(queried) <= PROMPT_CAP
     hits = mem.search_trusted("who is my sister")
     assert [ref.text for ref in hits] == ["my sister is called Dana"]
+    long_question = "could you please tell me after everything we talked about earlier today who my sister is"
+    long_hits = mem.search_trusted(long_question)
+    assert [ref.text for ref in long_hits] == ["my sister is called Dana"]
+    long_parts = injection_parts(mem, index, query=long_question)
+    assert long_parts is not None
+    assert "my sister is called Dana" in "".join(part.text for part in long_parts)
 
 
 def test_planner_retrieves_the_matching_fact_without_search_memory() -> None:

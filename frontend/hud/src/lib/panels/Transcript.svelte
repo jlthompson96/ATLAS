@@ -106,7 +106,7 @@
     <div class="log" class:page bind:this={log} onscroll={onScroll} tabindex="0" role="log" aria-label="Conversation transcript" aria-live="polite" aria-relevant="additions">
       {#if entries.length === 0 && !store.streaming && !store.partial}
         <p class="empty">
-          No conversation yet. Hold Space or tap Talk, or type below. Say “remember that …”, “forget …”, or “what do you remember”.
+          No conversation yet. Hold Space or tap Talk, or type below. Say “remember that …”, “forget that …”, or “what do you remember”.
         </p>
       {/if}
       {#each entries as t (`${t.utterance_id}:${t.role}`)}
@@ -148,7 +148,7 @@
     <div class="suggest" aria-label="Conversation suggestions">
       {#if !hasChat}
         <button class="btn small" type="button" disabled={!live} onclick={() => fill('remember that ')}>Remember that…</button>
-        <button class="btn small" type="button" disabled={!live} onclick={() => fill('forget ')}>Forget…</button>
+        <button class="btn small" type="button" disabled={!live} onclick={() => fill('forget that ')}>Forget that…</button>
         <button class="btn small" type="button" disabled={!live} onclick={() => chip('what do you remember')}>What do you remember</button>
       {/if}
       {#if showUnread}<button class="btn small" type="button" disabled={!live} onclick={() => chip("What's unread in my inbox?")}>Unread</button>{/if}

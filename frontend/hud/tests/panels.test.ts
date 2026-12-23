@@ -90,6 +90,7 @@ describe('Shell with every panel', () => {
     await shell(snap);
     expect(document.body.textContent).toContain('Hold Space or tap Talk');
     expect(document.body.textContent).toContain('remember that');
+    expect(document.body.textContent).toContain('forget that');
     expect(document.body.textContent).toContain('what do you remember');
     expect(document.body.textContent).not.toContain('Hey Atlas');
   });

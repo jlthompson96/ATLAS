@@ -44,6 +44,91 @@ MAX_ROW_CHARS: Final = 2000
 MAX_EDIT_CHARS: Final = 500  # a Memory-tab edit, same as a spoken "remember that ..."
 MAX_QUERY_TERMS: Final = 8
 _TERM_RE: Final = re.compile(r"[^\W_]{2,32}", re.UNICODE)
+# Dropped from a planner-turn retrieval query so a long question still keeps the subject.
+_QUERY_STOP: Final = frozenset(
+    {
+        "am",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "been",
+        "being",
+        "but",
+        "by",
+        "can",
+        "could",
+        "did",
+        "do",
+        "does",
+        "for",
+        "from",
+        "had",
+        "has",
+        "have",
+        "he",
+        "her",
+        "him",
+        "his",
+        "how",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "just",
+        "me",
+        "of",
+        "on",
+        "or",
+        "our",
+        "please",
+        "she",
+        "should",
+        "so",
+        "than",
+        "that",
+        "the",
+        "their",
+        "them",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "those",
+        "to",
+        "too",
+        "us",
+        "was",
+        "we",
+        "were",
+        "what",
+        "when",
+        "where",
+        "which",
+        "who",
+        "whom",
+        "why",
+        "will",
+        "with",
+        "would",
+        "you",
+        "your",
+    }
+)
+
+
+def _retrieval_query(query: str) -> str:
+    """Keep distinctive terms from a spoken question. ``search`` still caps at eight terms."""
+    terms = _TERM_RE.findall(query.casefold())
+    content = [term for term in terms if term not in _QUERY_STOP]
+    chosen = content or terms
+    return " ".join(chosen[-MAX_QUERY_TERMS:])
+
 
 _SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS memories (
@@ -263,7 +348,7 @@ class MemoryStore:
         want = max(1, min(limit, 20))
         pinned_by_id = {ref.row_id: ref.pinned for ref in self.trusted_refs(limit=100)}
         refs: list[TrustedRef] = []
-        for hit in self.search(query, limit=20):
+        for hit in self.search(_retrieval_query(query), limit=20):
             if hit.text is None:
                 continue
             refs.append(TrustedRef(hit.row_id, hit.text, pinned_by_id.get(hit.row_id, False)))
