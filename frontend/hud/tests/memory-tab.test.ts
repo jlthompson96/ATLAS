@@ -59,7 +59,7 @@ function listed(): MemoryListed {
         category: 'episode'
       }
     ],
-    settings: { inject: true, auto_extract: true, extracted_retention_days: 30, episodes: false, episode_retention_days: 30, history_retention_days: 90 },
+    settings: { inject: true, auto_extract: true, extracted_retention_days: 30, episodes: false, episode_retention_days: 30, history_retention_days: 90, auto_extract_mode: 'review', review_enabled: true, review_quiet_hours: 2, pending_retention_days: 30 },
     truncated: false
   };
 }
@@ -74,9 +74,27 @@ function rig(role: 'remote' | 'kiosk' = 'remote') {
     if (type === 'stepup.verify') return [frame('stepup.granted', { token: TOKEN, expires_at: NOW + 60_000 })];
     if (type === 'memory.list') return [ok, frame('memory.listed', listed())];
     if (type === 'history.search') return [ok, frame('history.found', found())];
+    if (type === 'memory.review.list') return [ok, frame('memory.review.listed', pending())];
     return [ok];
   };
   return { store, transport };
+}
+
+function pending() {
+  return {
+    items: [
+      {
+        id: 'memory:pending/1',
+        kind: 'add' as const,
+        text: 'I like jasmine tea',
+        origin: 'extract' as const,
+        created_at: NOW,
+        expires_at: NOW + 30 * 86_400_000
+      }
+    ],
+    pending_count: 1,
+    truncated: false
+  };
 }
 
 describe('the memory store methods', () => {
@@ -161,6 +179,7 @@ describe('Settings → Memory', () => {
       const ok = frame('request.result', { ref_seq: seq, ok: true });
       if (type === 'memory.list') return [ok, frame('memory.listed', listed())];
       if (type === 'history.search') return [ok, frame('history.found', found())];
+      if (type === 'memory.review.list') return [ok, frame('memory.review.listed', pending())];
       return [ok];
     };
     try {
@@ -208,6 +227,26 @@ describe('Settings → Memory', () => {
     store.apply(frame('privacy.mode', { on: true, reason: 'user' }));
     expect(store.history).toBeNull();
     expect((await store.searchHistory()).code).toBe('PRIVACY_MODE');
+  });
+
+  it('lists pending memories, keeps ids in privacy mode, and approve needs the PIN', async () => {
+    const { store, transport } = rig();
+    expect((await store.listPendingMemories()).ok).toBe(true);
+    expect(store.pendingMemories?.items).toHaveLength(1);
+    expect((await store.approvePendingMemory('memory:pending/1')).code).toBe('STEP_UP_REQUIRED');
+    await store.verifyPin('0000');
+    expect((await store.approvePendingMemory('memory:pending/1', 'I like green tea')).ok).toBe(true);
+    expect(transport.last('memory.review.approve')?.payload).toEqual({
+      id: 'memory:pending/1',
+      step_up_token: TOKEN,
+      text: 'I like green tea'
+    });
+    await store.listPendingMemories();
+    store.apply(frame('privacy.mode', { on: true, reason: 'user' }));
+    expect(store.pendingMemories).toBeNull();
+    expect(store.pendingCleanup?.[0]?.id).toBe('memory:pending/1');
+    expect((await store.listPendingMemories()).code).toBe('PRIVACY_MODE');
+    expect((await store.rejectPendingMemory('memory:pending/1')).ok).toBe(true);
   });
 
   it('does not list in privacy mode', async () => {

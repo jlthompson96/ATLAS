@@ -32,9 +32,10 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final, Literal, cast
 
 from atlas.core.taint import Provenance, Source, SourceKind, TaintedStr
+from atlas.memory.pending import KINDS, MAX_PENDING, ORIGINS, Kind, Origin, PendingItem, clean_pending_text
 
 log = logging.getLogger("atlas.memory")
 
@@ -151,6 +152,16 @@ CREATE TABLE IF NOT EXISTS memories (
     expires_at INTEGER,
     pinned INTEGER NOT NULL DEFAULT 0,
     category TEXT NOT NULL DEFAULT 'fact'
+);
+CREATE TABLE IF NOT EXISTS pending (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('add', 'edit', 'merge', 'expire')),
+    text TEXT NOT NULL,
+    origin TEXT NOT NULL CHECK (origin IN ('extract', 'review')),
+    target_id INTEGER,
+    merge_id INTEGER,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
 );
 """
 FACT: Final = "fact"
@@ -406,9 +417,10 @@ class MemoryStore:
         ]
         for row_id in ids:
             self._delete(int(row_id))
+        pending = self.purge_pending()
         if ids:
             self._scrub()
-        return len(ids)
+        return len(ids) + pending
 
     def count(self) -> int:
         return int(self._db.execute("SELECT count(*) FROM memories").fetchone()[0])
@@ -445,6 +457,200 @@ class MemoryStore:
                 )
             )
         return now, rows
+
+    def get_row(self, row_id: int) -> MemoryRow | None:
+        """One non-expired row, or None."""
+        now = self._clock()
+        row = self._db.execute(
+            "SELECT id, text, tainted, pinned, created_at, expires_at, sources, category FROM memories "
+            "WHERE id = ? AND (expires_at IS NULL OR expires_at > ?)",
+            (row_id, now),
+        ).fetchone()
+        if row is None:
+            return None
+        row_id, text, tainted, pinned, created, expires, sources, category = row
+        try:
+            parsed = tuple(sorted(_sources_from(str(sources)).sources))
+        except (ValueError, TypeError, json.JSONDecodeError):
+            parsed = ()
+        return MemoryRow(
+            row_id=int(row_id),
+            text=str(text),
+            tainted=bool(tainted),
+            pinned=bool(pinned),
+            created_at_ms=int(created),
+            expires_at_ms=None if expires is None else int(expires),
+            sources=parsed,
+            category=str(category),
+        )
+
+    def get_trusted(self, row_id: int) -> str | None:
+        row = self.get_row(row_id)
+        if row is None or row.tainted or row.category != FACT:
+            return None
+        return row.text
+
+    def pending_count(self) -> int:
+        now = self._clock()
+        return int(self._db.execute("SELECT count(*) FROM pending WHERE expires_at > ?", (now,)).fetchone()[0])
+
+    def list_pending(self, *, limit: int = 50) -> tuple[list[PendingItem], bool]:
+        now = self._clock()
+        rows = self._db.execute(
+            "SELECT id, kind, text, origin, target_id, merge_id, created_at, expires_at FROM pending "
+            "WHERE expires_at > ? ORDER BY created_at DESC, id DESC LIMIT ?",
+            (now, limit + 1),
+        ).fetchall()
+        items = [
+            PendingItem(
+                pending_id=int(r[0]),
+                kind=cast(Kind, r[1]),
+                text=str(r[2]),
+                origin=cast(Origin, r[3]),
+                target_id=int(r[4]) if r[4] is not None else None,
+                merge_id=int(r[5]) if r[5] is not None else None,
+                created_at_ms=int(r[6]),
+                expires_at_ms=int(r[7]),
+            )
+            for r in rows[:limit]
+        ]
+        return items, len(rows) > limit
+
+    def get_pending(self, pending_id: int) -> PendingItem | None:
+        now = self._clock()
+        row = self._db.execute(
+            "SELECT id, kind, text, origin, target_id, merge_id, created_at, expires_at FROM pending "
+            "WHERE id = ? AND expires_at > ?",
+            (pending_id, now),
+        ).fetchone()
+        if row is None:
+            return None
+        return PendingItem(
+            pending_id=int(row[0]),
+            kind=cast(Kind, row[1]),
+            text=str(row[2]),
+            origin=cast(Origin, row[3]),
+            target_id=int(row[4]) if row[4] is not None else None,
+            merge_id=int(row[5]) if row[5] is not None else None,
+            created_at_ms=int(row[6]),
+            expires_at_ms=int(row[7]),
+        )
+
+    def insert_pending(
+        self,
+        *,
+        kind: str,
+        text: str,
+        origin: str,
+        ttl_ms: int,
+        target_id: int | None = None,
+        merge_id: int | None = None,
+    ) -> PendingItem | None:
+        if kind not in KINDS or origin not in ORIGINS:
+            return None
+        cleaned = clean_pending_text(text, allow_empty=(kind == "expire"))
+        if cleaned is None:
+            return None
+        if kind == "expire" and not cleaned:
+            cleaned = "expire this fact"
+        if self.pending_count() >= MAX_PENDING:
+            return None
+        now = self._clock()
+        expires = now + max(ttl_ms, DAY_MS)
+        with self._db:
+            cur = self._db.execute(
+                "INSERT INTO pending (kind, text, origin, target_id, merge_id, created_at, expires_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (kind, cleaned, origin, target_id, merge_id, now, expires),
+            )
+            pending_id = cur.lastrowid
+            assert pending_id is not None  # noqa: S101
+        return PendingItem(
+            pending_id=int(pending_id),
+            kind=cast(Kind, kind),
+            text=cleaned,
+            origin=cast(Origin, origin),
+            created_at_ms=now,
+            expires_at_ms=expires,
+            target_id=target_id,
+            merge_id=merge_id,
+        )
+
+    def reject_pending(self, pending_id: int) -> bool:
+        with self._db:
+            cur = self._db.execute("DELETE FROM pending WHERE id = ?", (pending_id,))
+        if cur.rowcount:
+            self._scrub()
+            return True
+        return False
+
+    def approve_pending(
+        self,
+        pending_id: int,
+        *,
+        text: str | None,
+        utterance_id: str,
+        ttl_ms: int,
+    ) -> str:
+        """Apply one pending proposal. ``ok``, ``unknown``, or ``invalid``."""
+        item = self.get_pending(pending_id)
+        if item is None:
+            return "unknown"
+        applied = item.text if text is None else text
+        if item.kind != "expire":
+            cleaned = clean_pending_text(applied)
+            if cleaned is None:
+                return "invalid"
+            applied = cleaned
+        if item.kind == "add":
+            self.remember_user_fact(applied, utterance_id=utterance_id, pinned=False, ttl_ms=ttl_ms)
+        elif item.kind == "edit":
+            target = None if item.target_id is None else self.get_row(item.target_id)
+            if target is None or target.tainted or target.category != FACT:
+                return "invalid"
+            if not self.update_trusted(
+                target.row_id,
+                applied,
+                utterance_id=utterance_id,
+                pinned=target.pinned,
+                ttl_ms=None if target.pinned else ttl_ms,
+            ):
+                return "invalid"
+        elif item.kind == "merge":
+            target = None if item.target_id is None else self.get_row(item.target_id)
+            other = None if item.merge_id is None else self.get_row(item.merge_id)
+            if (
+                target is None
+                or other is None
+                or target.tainted
+                or other.tainted
+                or target.category != FACT
+                or other.category != FACT
+            ):
+                return "invalid"
+            pinned = target.pinned or other.pinned
+            if not self.update_trusted(
+                target.row_id,
+                applied,
+                utterance_id=utterance_id,
+                pinned=pinned,
+                ttl_ms=None if pinned else ttl_ms,
+            ):
+                return "invalid"
+            self.forget(other.row_id)
+        elif item.kind == "expire":
+            if item.target_id is None or self.get_trusted(item.target_id) is None:
+                return "invalid"
+            self.forget(item.target_id)
+        self.reject_pending(pending_id)
+        return "ok"
+
+    def purge_pending(self) -> int:
+        now = self._clock()
+        ids = [int(r[0]) for r in self._db.execute("SELECT id FROM pending WHERE expires_at <= ?", (now,))]
+        for pending_id in ids:
+            self.reject_pending(pending_id)
+        return len(ids)
 
     def trusted_refs(self, *, limit: int = 80) -> list[TrustedRef]:
         """Non-expired trusted facts: pinned first, then most recently written. Never an episode note."""
@@ -583,6 +789,7 @@ class MemoryStore:
             if self.fts:
                 self._db.execute("INSERT INTO memories_fts (memories_fts) VALUES ('delete-all')")
             self._db.execute("DELETE FROM memories")
+            self._db.execute("DELETE FROM pending")
         if self.fts:
             with self._db:
                 self._db.execute("INSERT INTO memories_fts (memories_fts) VALUES ('optimize')")

@@ -16,6 +16,7 @@ import type {
   SkillListed,
   SkillEdit,
   MemoryListed,
+  MemoryReviewListed,
   MemorySettingsSet,
   PairingCode,
   PanelUpdate,
@@ -196,6 +197,14 @@ export class HudStore {
    * Descriptions, triggers and steps are dropped with `skills`.
    */
   skillCleanup = $state<{ id: string; status: 'draft' | 'active' | 'disabled' }[] | null>(null);
+  /**
+   * Pending memory proposals (events.v1 1.20.0). Dropped in privacy mode. Text is sensitive.
+   */
+  pendingMemories = $state<MemoryReviewListed | null>(null);
+  /**
+   * Pending ids and kinds kept in privacy mode so reject can still run. Text is dropped.
+   */
+  pendingCleanup = $state<{ id: string; kind: 'add' | 'edit' | 'merge' | 'expire' }[] | null>(null);
   /** Resolves the in-flight memory export. The markdown is not kept on the store. */
   private exportWait: ((file: MemoryExportFile | null) => void) | null = null;
   pttActive = $state(false);
@@ -372,6 +381,8 @@ export class HudStore {
           this.history = null;
           this.rememberSkillCleanup();
           this.skills = null;
+          this.rememberPendingCleanup();
+          this.pendingMemories = null;
           this.trails = {};
           this.exportWait?.(null);
           this.exportWait = null;
@@ -436,6 +447,14 @@ export class HudStore {
         } else {
           this.skills = msg.payload;
           this.rememberSkillCleanup();
+        }
+        break;
+      case 'memory.review.listed':
+        if (this.privacy.on) {
+          this.pendingCleanup = msg.payload.items.map((item) => ({ id: item.id, kind: item.kind }));
+        } else {
+          this.pendingMemories = msg.payload;
+          this.rememberPendingCleanup();
         }
         break;
       case 'memory.exported':
@@ -555,6 +574,8 @@ export class HudStore {
       this.history = null;
       this.rememberSkillCleanup();
       this.skills = null;
+      this.rememberPendingCleanup();
+      this.pendingMemories = null;
       this.trails = {};
       this.clearPin();
       this.reader = null;
@@ -1174,6 +1195,48 @@ export class HudStore {
     if (r.ok || r.code === 'UNKNOWN_SKILL') {
       if (this.skills) this.skills = { ...this.skills, skills: this.skills.skills.filter((skill) => skill.id !== id) };
       if (this.skillCleanup) this.skillCleanup = this.skillCleanup.filter((skill) => skill.id !== id);
+    }
+    return r;
+  }
+
+  async listPendingMemories(): Promise<Outcome> {
+    if (this.privacy.on) return fail('PRIVACY_MODE', 'Privacy mode is on. Leave it to see pending memories.');
+    return this.ask('memory.review.list', {}, { silent: true });
+  }
+
+  private rememberPendingCleanup(): void {
+    if (!this.pendingMemories) return;
+    this.pendingCleanup = this.pendingMemories.items.map((item) => ({ id: item.id, kind: item.kind }));
+  }
+
+  async approvePendingMemory(id: string, text?: string): Promise<Outcome> {
+    if (!this.stepUp || !this.stepUpValid) return fail('STEP_UP_REQUIRED', REQUEST_RESULT_MESSAGES.STEP_UP_REQUIRED ?? 'Enter your PIN.');
+    const token = this.stepUp.token;
+    this.stepUp = null;
+    const payload = text ? { id, step_up_token: token, text } : { id, step_up_token: token };
+    const r = await this.ask('memory.review.approve', payload, { silent: true });
+    if (r.ok && this.pendingMemories) {
+      this.pendingMemories = {
+        ...this.pendingMemories,
+        items: this.pendingMemories.items.filter((item) => item.id !== id),
+        pending_count: Math.max(0, this.pendingMemories.pending_count - 1)
+      };
+      this.rememberPendingCleanup();
+    }
+    return r;
+  }
+
+  async rejectPendingMemory(id: string): Promise<Outcome> {
+    const r = await this.ask('memory.review.reject', { id }, { silent: true });
+    if (r.ok || r.code === 'UNKNOWN_PENDING') {
+      if (this.pendingMemories) {
+        this.pendingMemories = {
+          ...this.pendingMemories,
+          items: this.pendingMemories.items.filter((item) => item.id !== id),
+          pending_count: Math.max(0, this.pendingMemories.pending_count - 1)
+        };
+      }
+      if (this.pendingCleanup) this.pendingCleanup = this.pendingCleanup.filter((item) => item.id !== id);
     }
     return r;
   }

@@ -138,10 +138,14 @@ def learn_from_utterance(
     enabled: bool,
     privacy: bool,
     ttl_ms: int = DEFAULT_TTL_MS,
+    mode: str = "save",
+    pending_ttl_ms: int = DEFAULT_TTL_MS,
 ) -> int:
-    """Store new or updated facts. Returns how many rows were written. Zero when learning is off.
+    """Store or queue new or updated facts. Returns how many rows or pending items were written.
 
-    ``ttl_ms`` is the learned-row lifetime (``extracted_retention_days`` in ``memory-settings.json``)."""
+    ``ttl_ms`` is the learned-row lifetime (``extracted_retention_days`` in ``memory-settings.json``).
+    ``mode`` ``review`` queues a pending proposal instead of writing a memory row (the default path
+    since proposal 2026-12-29-learning-review). ``save`` writes at once, as before."""
     if not enabled or privacy:
         return 0
     # A remember/forget/list command is stored by the grammar, not learned again from its tail.
@@ -149,29 +153,56 @@ def learn_from_utterance(
 
     if match_memory(utterance) is not None:
         return 0
+    review = mode == "review"
     written = 0
     for fact in extract_facts(utterance):
         exact = store.find_trusted_exact(fact.text)
         if exact is not None:
             if not exact.pinned:
-                store.update_trusted(exact.row_id, fact.text, utterance_id=utterance_id, pinned=False, ttl_ms=ttl_ms)
-                written += 1
+                if review:
+                    if store.insert_pending(
+                        kind="edit",
+                        text=fact.text,
+                        origin="extract",
+                        ttl_ms=pending_ttl_ms,
+                        target_id=exact.row_id,
+                    ):
+                        written += 1
+                else:
+                    store.update_trusted(
+                        exact.row_id, fact.text, utterance_id=utterance_id, pinned=False, ttl_ms=ttl_ms
+                    )
+                    written += 1
             continue
         if fact.slot is not None:
             previous = store.find_trusted_prefix(_prefixes(fact.slot))
             if previous is not None:
                 if not previous.pinned:
-                    store.update_trusted(
-                        previous.row_id,
-                        fact.text,
-                        utterance_id=utterance_id,
-                        pinned=False,
-                        ttl_ms=ttl_ms,
-                    )
-                    written += 1
+                    if review:
+                        if store.insert_pending(
+                            kind="edit",
+                            text=fact.text,
+                            origin="extract",
+                            ttl_ms=pending_ttl_ms,
+                            target_id=previous.row_id,
+                        ):
+                            written += 1
+                    else:
+                        store.update_trusted(
+                            previous.row_id,
+                            fact.text,
+                            utterance_id=utterance_id,
+                            pinned=False,
+                            ttl_ms=ttl_ms,
+                        )
+                        written += 1
                 continue
         if store.recent_unpinned_count() >= _MAX_NEW_PER_DAY:
             continue
-        store.remember_user_fact(fact.text, utterance_id=utterance_id, pinned=False, ttl_ms=ttl_ms)
-        written += 1
+        if review:
+            if store.insert_pending(kind="add", text=fact.text, origin="extract", ttl_ms=pending_ttl_ms):
+                written += 1
+        else:
+            store.remember_user_fact(fact.text, utterance_id=utterance_id, pinned=False, ttl_ms=ttl_ms)
+            written += 1
     return written

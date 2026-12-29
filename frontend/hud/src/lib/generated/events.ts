@@ -2,11 +2,11 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.19.0" as const;
+export const SCHEMA_REVISION = "1.20.0" as const;
 
-export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail","memory.exported","memory.listed","history.found","skill.listed"] as const;
+export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail","memory.exported","memory.listed","history.found","skill.listed","memory.review.listed"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
-export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","health.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke","task.trail.get","memory.export","memory.list","memory.forget","memory.pin","memory.edit","memory.settings","memory.wipe","history.search","history.forget","history.wipe","skill.list","skill.approve","skill.edit","skill.reject","skill.disable","skill.delete"] as const;
+export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","health.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke","task.trail.get","memory.export","memory.list","memory.forget","memory.pin","memory.edit","memory.settings","memory.wipe","history.search","history.forget","history.wipe","skill.list","skill.approve","skill.edit","skill.reject","skill.disable","skill.delete","memory.review.list","memory.review.approve","memory.review.reject"] as const;
 export type ClientType = (typeof CLIENT_TYPES)[number];
 
 /** Fields that must never be logged (x-atlas-sensitive). */
@@ -886,9 +886,17 @@ export type MemorySettingsSet = {
   episode_retention_days?: 7 | 30 | 90;
   /** Since 1.18.0. How long a conversation turn lives. Applies to turns recorded from now on. */
   history_retention_days?: 7 | 30 | 90 | 365;
+  /** Since 1.20.0. review: extracted facts wait for approval. save: write them at once. */
+  auto_extract_mode?: "review" | "save";
+  /** Since 1.20.0. After a quiet stretch, propose memory changes from the owner's own history lines. */
+  review_enabled?: boolean;
+  /** Since 1.20.0. Hours with no turn before a review may run. */
+  review_quiet_hours?: 1 | 2 | 4 | 8;
+  /** Since 1.20.0. How long a pending proposal lives. */
+  pending_retention_days?: 7 | 30 | 90;
 };
 
-/** Since 1.15.0. The memory settings as atlas-core holds them. episodes and episode_retention_days since 1.16.0. history_retention_days since 1.18.0. */
+/** Since 1.15.0. The memory settings as atlas-core holds them. episodes and episode_retention_days since 1.16.0. history_retention_days since 1.18.0. auto_extract_mode, review_enabled, review_quiet_hours and pending_retention_days since 1.20.0. */
 export type MemorySettings = {
   inject: boolean;
   auto_extract: boolean;
@@ -896,6 +904,10 @@ export type MemorySettings = {
   episodes: boolean;
   episode_retention_days: 7 | 30 | 90;
   history_retention_days: 7 | 30 | 90 | 365;
+  auto_extract_mode: "review" | "save";
+  review_enabled: boolean;
+  review_quiet_hours: 1 | 2 | 4 | 8;
+  pending_retention_days: 7 | 30 | 90;
 };
 
 /** Since 1.15.0. Delete every row. Remote device only; allowed in privacy mode; a step-up token spent once (STEP_UP_REQUIRED). atlas-core logs the count only. Backups keep deleted rows for their retention window (PLAN §2.7). */
@@ -1032,6 +1044,40 @@ export type SkillListed = {
   truncated: boolean;
 };
 
+/** Since 1.20.0. One pending memory proposal. */
+export type MemoryPendingId = string;
+
+/** Since 1.20.0. Approve a pending memory proposal. Optional text replaces the proposed text (edit-then-approve). Remote device only; refused in privacy mode; PIN spent once. text is sensitive. */
+export type MemoryReviewApprove = {
+  id: MemoryPendingId;
+  step_up_token: string;
+  text?: string;
+};
+
+/** Since 1.20.0. Reject and delete a pending proposal. Remote device only. Allowed in privacy mode. No PIN. */
+export type MemoryReviewReject = {
+  id: MemoryPendingId;
+};
+
+/** Since 1.20.0. One pending memory proposal. Text is plain text, never Markdown or links. Not a stored fact: the planner never sees it. */
+export type MemoryPending = {
+  id: MemoryPendingId;
+  kind: "add" | "edit" | "merge" | "expire";
+  text: string;
+  origin: "extract" | "review";
+  target_id?: MemoryId;
+  merge_id?: MemoryId;
+  created_at: number;
+  expires_at: number;
+};
+
+/** Since 1.20.0. Answers memory.review.list. Newest first, at most 50. To the asking device only; never in sync.snapshot; withheld in privacy mode. */
+export type MemoryReviewListed = {
+  items: MemoryPending[];
+  pending_count: number;
+  truncated: boolean;
+};
+
 /** Payload type of each server -> client event. */
 export interface ServerPayloads {
   "state.changed": StateChanged;
@@ -1062,6 +1108,7 @@ export interface ServerPayloads {
   "memory.listed": MemoryListed;
   "history.found": HistoryFound;
   "skill.listed": SkillListed;
+  "memory.review.listed": MemoryReviewListed;
 }
 
 /** Payload type of each client -> server message. */
@@ -1107,4 +1154,7 @@ export interface ClientPayloads {
   "skill.reject": SkillReject;
   "skill.disable": SkillDisable;
   "skill.delete": SkillDelete;
+  "memory.review.list": Empty;
+  "memory.review.approve": MemoryReviewApprove;
+  "memory.review.reject": MemoryReviewReject;
 }

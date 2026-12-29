@@ -8,7 +8,13 @@ and reads ``memory-settings.json`` beside it. A missing file means the defaults:
 * ``extracted_retention_days`` 30: how long a learned (unpinned) row lives. 7, 30, 90 or 365;
 * ``episodes`` off: after a quiet stretch, write a short note of what the user said (``atlas.memory.episodes``);
 * ``episode_retention_days`` 30: how long a note lives. 7, 30 or 90;
-* ``history_retention_days`` 90: how long a conversation turn lives. 7, 30, 90 or 365.
+* ``history_retention_days`` 90: how long a conversation turn lives. 7, 30, 90 or 365;
+* ``auto_extract_mode`` ``review``: extracted facts wait for approval. ``save`` writes them at once;
+* ``review_enabled`` on: after a quiet stretch, propose memory changes from recent history;
+* ``review_quiet_hours`` 2: hours with no turn before a review may run. 1, 2, 4 or 8;
+* ``pending_retention_days`` 30: how long a pending proposal lives. 7, 30 or 90.
+
+A settings file written before ``auto_extract_mode`` existed loads as ``review``.
 
 Set ``{"auto_extract": false}`` to turn learning off. Since events.v1 1.15.0 the HUD's Settings → Memory
 tab changes these through ``core.sock`` ``memory.settings``, and atlas-core rewrites the file (0600, atomic).
@@ -40,6 +46,9 @@ MAC_DEV_MEMORY: Final = ":memory:"
 RETENTION_DAYS: Final = (7, 30, 90, 365)
 EPISODE_RETENTION_DAYS: Final = (7, 30, 90)
 HISTORY_RETENTION_DAYS: Final = (7, 30, 90, 365)
+PENDING_RETENTION_DAYS: Final = (7, 30, 90)
+REVIEW_QUIET_HOURS: Final = (1, 2, 4, 8)
+EXTRACT_MODES: Final = ("review", "save")
 _FIELDS: Final = (
     "inject",
     "auto_extract",
@@ -47,6 +56,10 @@ _FIELDS: Final = (
     "episodes",
     "episode_retention_days",
     "history_retention_days",
+    "auto_extract_mode",
+    "review_enabled",
+    "review_quiet_hours",
+    "pending_retention_days",
 )
 
 
@@ -58,6 +71,10 @@ class MemorySettings:
     episodes: bool = False
     episode_retention_days: int = 30
     history_retention_days: int = 90
+    auto_extract_mode: str = "review"
+    review_enabled: bool = True
+    review_quiet_hours: int = 2
+    pending_retention_days: int = 30
 
     @property
     def extracted_ttl_ms(self) -> int:
@@ -71,6 +88,14 @@ class MemorySettings:
     def history_ttl_ms(self) -> int:
         return self.history_retention_days * DAY_MS
 
+    @property
+    def pending_ttl_ms(self) -> int:
+        return self.pending_retention_days * DAY_MS
+
+    @property
+    def review_quiet_ms(self) -> int:
+        return self.review_quiet_hours * 3600 * 1000
+
     def as_json(self) -> dict[str, Any]:
         return {
             "inject": self.inject,
@@ -79,16 +104,27 @@ class MemorySettings:
             "episodes": self.episodes,
             "episode_retention_days": self.episode_retention_days,
             "history_retention_days": self.history_retention_days,
+            "auto_extract_mode": self.auto_extract_mode,
+            "review_enabled": self.review_enabled,
+            "review_quiet_hours": self.review_quiet_hours,
+            "pending_retention_days": self.pending_retention_days,
         }
 
     def changed(self, fields: dict[str, Any]) -> MemorySettings:
         """These settings with ``fields`` applied. ValueError for an unknown field or a bad value."""
         out = self
         for key, value in fields.items():
-            if key in ("inject", "auto_extract", "episodes"):
+            if key in ("inject", "auto_extract", "episodes", "review_enabled"):
                 if not isinstance(value, bool):
                     raise ValueError(key)
-                out = replace(out, **{key: value})
+                if key == "inject":
+                    out = replace(out, inject=value)
+                elif key == "auto_extract":
+                    out = replace(out, auto_extract=value)
+                elif key == "episodes":
+                    out = replace(out, episodes=value)
+                else:
+                    out = replace(out, review_enabled=value)
             elif key == "extracted_retention_days":
                 if isinstance(value, bool) or value not in RETENTION_DAYS:
                     raise ValueError(key)
@@ -101,6 +137,22 @@ class MemorySettings:
                 if isinstance(value, bool) or value not in HISTORY_RETENTION_DAYS:
                     raise ValueError(key)
                 out = replace(out, history_retention_days=int(value))
+            elif key == "auto_extract_mode":
+                if value not in EXTRACT_MODES:
+                    raise ValueError(key)
+                out = replace(out, auto_extract_mode=str(value))
+            elif key == "review_enabled":
+                if not isinstance(value, bool):
+                    raise ValueError(key)
+                out = replace(out, review_enabled=value)
+            elif key == "review_quiet_hours":
+                if isinstance(value, bool) or value not in REVIEW_QUIET_HOURS:
+                    raise ValueError(key)
+                out = replace(out, review_quiet_hours=int(value))
+            elif key == "pending_retention_days":
+                if isinstance(value, bool) or value not in PENDING_RETENTION_DAYS:
+                    raise ValueError(key)
+                out = replace(out, pending_retention_days=int(value))
             else:
                 raise ValueError(key)
         return out

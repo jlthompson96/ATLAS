@@ -37,6 +37,10 @@ _SETTINGS: Json = {
     "episodes": False,
     "episode_retention_days": 30,
     "history_retention_days": 90,
+    "auto_extract_mode": "review",
+    "review_enabled": True,
+    "review_quiet_hours": 2,
+    "pending_retention_days": 30,
 }
 
 

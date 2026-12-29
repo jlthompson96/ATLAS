@@ -51,7 +51,7 @@ from atlas.core.taint import Source, SourceKind, TaintedStr, UntrustedContent, V
 from atlas.memory.commands import apply_memory_command
 from atlas.memory.export import render_markdown
 from atlas.memory.extract import learn_from_utterance
-from atlas.memory.settings import load_auto_extract, mac_dev_memory_path
+from atlas.memory.settings import load_settings, mac_dev_memory_path
 from atlas.memory.store import MemoryStore
 from atlas.power.controller import HostPowerController
 from atlas.power.flow import emit_state
@@ -171,10 +171,17 @@ async def run(args: argparse.Namespace, stdin: TextIO, stdout: TextIO) -> int:
     )
     runtime.memory.purge_expired()
     runtime.history.purge_expired()
+    extract_mode = "review"
+    pending_ttl_ms = 30 * 24 * 3600 * 1000
+    extracted_ttl_ms = 30 * 24 * 3600 * 1000
     if args.no_memory_extract or args.memory == mac_dev_memory_path():
         auto_extract = not args.no_memory_extract
     else:
-        auto_extract = load_auto_extract(Path(args.memory).parent)
+        settings = load_settings(Path(args.memory).parent)
+        auto_extract = settings.auto_extract
+        extract_mode = settings.auto_extract_mode
+        pending_ttl_ms = settings.pending_ttl_ms
+        extracted_ttl_ms = settings.extracted_ttl_ms
     print(banner, file=stdout)
     loop = asyncio.get_running_loop()
     try:
@@ -222,7 +229,16 @@ async def run(args: argparse.Namespace, stdin: TextIO, stdout: TextIO) -> int:
                 runtime.history.record(text, command, tainted=False, ttl_ms=90 * 24 * 3600 * 1000)
                 continue
             if auto_extract:
-                learn_from_utterance(runtime.memory, text, utterance_id=f"cli-{now_ms()}", enabled=True, privacy=False)
+                learn_from_utterance(
+                    runtime.memory,
+                    text,
+                    utterance_id=f"cli-{now_ms()}",
+                    enabled=True,
+                    privacy=False,
+                    ttl_ms=extracted_ttl_ms,
+                    mode=extract_mode,
+                    pending_ttl_ms=pending_ttl_ms,
+                )
             if responder is not None and (intent := parse_intent(text)) is not None:
                 line_out = await responder.respond(intent)
                 print(line_out, file=stdout)

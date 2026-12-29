@@ -7,9 +7,10 @@
   import PinDialog from './PinDialog.svelte';
 
   /**
-   * Settings → Memory (events.v1 1.18.0): what ATLAS has stored, with forget, pin, and edit; the settings; wipe.
+   * Settings → Memory (events.v1 1.20.0): what ATLAS has stored, with forget, pin, and edit; the settings; wipe.
    * Episode notes (category "episode") are ATLAS's own notes of a quiet stretch: forget only.
    * Conversation history: search, forget one turn, wipe with the PIN.
+   * Pending learned changes wait here until Approve (PIN), Edit-then-approve (PIN), or Reject.
    * Remote devices only. List, pin, edit and history search are refused in privacy mode; forget, the toggles and wipe are not.
    * Row and turn text is plain text (never Markdown or links) and is not logged or kept beyond this store.
    */
@@ -24,11 +25,15 @@
   let historyQuery = $state('');
   let historyWipeConfirm = $state(false);
   let historyWipePin = $state(false);
+  let pendingEdit = $state<string | null>(null);
+  let pendingDraft = $state('');
+  let pendingPin = $state<{ id: string; text?: string } | null>(null);
 
   const listed = $derived(store.memories);
   const rows = $derived(listed?.rows ?? []);
   const settings = $derived(listed?.settings ?? null);
   const turns = $derived(store.history?.turns ?? []);
+  const pending = $derived(store.pendingMemories?.items ?? []);
 
   onMount(() => {
     if (!store.privacy.on) void refresh();
@@ -40,6 +45,8 @@
     if (!r.ok) note = r.message;
     const h = await store.searchHistory(historyQuery);
     if (!h.ok && !note) note = h.message;
+    const p = await store.listPendingMemories();
+    if (!p.ok && !note) note = p.message;
   }
 
   async function run(work: () => Promise<{ ok: boolean; message: string }>): Promise<void> {
@@ -78,6 +85,17 @@
     if (!note) note = 'Every memory was deleted.';
   }
 
+  async function finishPendingApprove(): Promise<void> {
+    const action = pendingPin;
+    pendingPin = null;
+    if (!action) return;
+    await run(() => store.approvePendingMemory(action.id, action.text));
+    if (!note) {
+      pendingEdit = null;
+      await refresh();
+    }
+  }
+
   async function finishHistoryWipe(): Promise<void> {
     historyWipePin = false;
     historyWipeConfirm = false;
@@ -88,7 +106,24 @@
 
 {#if store.privacy.on}
   <p class="lead">Privacy mode is on. Leave it to see what ATLAS remembers.</p>
-  <p class="hint">“Forget that …” still works by voice while privacy mode is on.</p>
+  <p class="hint">“Forget that …” still works by voice while privacy mode is on. Rejecting a pending change still works.</p>
+  {#if store.pendingCleanup && store.pendingCleanup.length > 0}
+    <ul class="rows" aria-label="Pending memories to clean up">
+      {#each store.pendingCleanup as item (item.id)}
+        <li class="row">
+          <div class="meta">
+            <span class="badge">{item.kind}</span>
+            <span>{item.id}</span>
+          </div>
+          <div class="row-actions">
+            <button class="btn" type="button" disabled={busy} onclick={() => void run(() => store.rejectPendingMemory(item.id))}>Reject</button>
+          </div>
+        </li>
+      {/each}
+    </ul>
+  {:else}
+    <p class="hint">Open this tab before privacy mode to reject pending memories by id.</p>
+  {/if}
 {:else}
   <p class="lead">
     What ATLAS remembers about you. Kept rows stay until you delete them; learned rows expire. Untrusted rows came from
@@ -117,6 +152,62 @@
         />
         Learn from what I say
       </label>
+      <label for="mem-extract-mode">Learned facts</label>
+      <select
+        id="mem-extract-mode"
+        class="input"
+        value={settings.auto_extract_mode}
+        disabled={busy}
+        onchange={(e) =>
+          void run(() =>
+            store.setMemorySettings({ auto_extract_mode: e.currentTarget.value as 'review' | 'save' })
+          )}
+      >
+        <option value="review">Wait for my approval</option>
+        <option value="save">Save immediately</option>
+      </select>
+      <label class="check" for="mem-review">
+        <input
+          id="mem-review"
+          type="checkbox"
+          checked={settings.review_enabled}
+          disabled={busy}
+          onchange={(e) => void run(() => store.setMemorySettings({ review_enabled: e.currentTarget.checked }))}
+        />
+        Review recent conversations after a quiet stretch
+      </label>
+      <p class="hint">Only from your own lines, and only while the desktop is already awake. Nothing is used until you approve it.</p>
+      <label for="mem-review-quiet">Review after</label>
+      <select
+        id="mem-review-quiet"
+        class="input"
+        value={String(settings.review_quiet_hours)}
+        disabled={busy}
+        onchange={(e) =>
+          void run(() =>
+            store.setMemorySettings({ review_quiet_hours: Number(e.currentTarget.value) as 1 | 2 | 4 | 8 })
+          )}
+      >
+        <option value="1">1 hour</option>
+        <option value="2">2 hours</option>
+        <option value="4">4 hours</option>
+        <option value="8">8 hours</option>
+      </select>
+      <label for="mem-pending-retention">Keep pending changes for</label>
+      <select
+        id="mem-pending-retention"
+        class="input"
+        value={String(settings.pending_retention_days)}
+        disabled={busy}
+        onchange={(e) =>
+          void run(() =>
+            store.setMemorySettings({ pending_retention_days: Number(e.currentTarget.value) as 7 | 30 | 90 })
+          )}
+      >
+        <option value="7">7 days</option>
+        <option value="30">30 days</option>
+        <option value="90">90 days</option>
+      </select>
       <label for="mem-retention">Keep learned memories for</label>
       <select
         id="mem-retention"
@@ -183,6 +274,39 @@
       </select>
     </div>
   {/if}
+
+  <h3 class="lead">Waiting for approval</h3>
+  <p class="hint">Learned changes stay here until you approve them. Nothing in this list is used when answering.</p>
+  {#if store.pendingMemories && pending.length === 0}
+    <p class="hint empty">Nothing is waiting.</p>
+  {/if}
+  <ul class="rows" aria-label="Pending memories">
+    {#each pending as item (item.id)}
+      <li class="row">
+        <div class="meta">
+          <span class="badge">{item.kind}</span>
+          <span>{item.origin}</span>
+          <span>· expires {day(item.expires_at)}</span>
+        </div>
+        {#if pendingEdit === item.id}
+          <textarea class="input" rows="2" maxlength="200" bind:value={pendingDraft} aria-label="Pending memory text"></textarea>
+          <div class="row-actions">
+            <button class="btn primary" type="button" disabled={busy} onclick={() => (pendingPin = { id: item.id, text: pendingDraft })}>Approve edited…</button>
+            <button class="btn" type="button" disabled={busy} onclick={() => (pendingEdit = null)}>Cancel</button>
+          </div>
+        {:else}
+          <p class="text">{safeText(item.text, 200)}</p>
+          <div class="row-actions">
+            <button class="btn primary" type="button" disabled={busy} onclick={() => (pendingPin = { id: item.id })}>Approve…</button>
+            {#if item.kind !== 'expire'}
+              <button class="btn" type="button" disabled={busy} onclick={() => { pendingEdit = item.id; pendingDraft = item.text; }}>Edit</button>
+            {/if}
+            <button class="btn" type="button" disabled={busy} onclick={() => void run(() => store.rejectPendingMemory(item.id))}>Reject</button>
+          </div>
+        {/if}
+      </li>
+    {/each}
+  </ul>
 
   {#if listed && rows.length === 0}
     <p class="hint empty">Nothing is stored yet. Say “remember that …” to add something.</p>
@@ -287,6 +411,15 @@
     hint="Every stored memory is deleted from the Pi. This can't be undone here."
     ongranted={() => void finishWipe()}
     oncancel={() => (wipePin = false)}
+  />
+{/if}
+
+{#if pendingPin}
+  <PinDialog
+    title="PIN to approve a memory"
+    hint="This writes the fact into memory. Nothing is used until you approve it."
+    ongranted={() => void finishPendingApprove()}
+    oncancel={() => (pendingPin = null)}
   />
 {/if}
 

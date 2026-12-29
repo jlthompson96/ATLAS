@@ -177,6 +177,10 @@ def test_core_handlers() -> None:
         "episodes": False,
         "episode_retention_days": 30,
         "history_retention_days": 90,
+        "auto_extract_mode": "review",
+        "review_enabled": True,
+        "review_quiet_hours": 2,
+        "pending_retention_days": 30,
     }
 
     assert _refused(control._op_memory_forget({"row": "memory:row/999"})) == "UNKNOWN_MEMORY"
