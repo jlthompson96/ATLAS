@@ -251,7 +251,8 @@ def test_cli_default_remembers_in_ram_and_writes_no_dev_files(tmp_path: Path, mo
     assert main([], io.StringIO(lines), out) == 0
     text = out.getvalue()
     assert "I'll remember that, sir." in text
-    assert "my sister is called Dana" in text and "my name is Sam" in text
+    assert "my sister is called Dana" in text
+    assert "my name is Sam" not in text  # extracted facts wait for approval
     assert list(tmp_path.iterdir()) == []
     assert _stamp(disk / DB_NAME) == sqlite_stamp
     assert _stamp(disk / SETTINGS_NAME) == settings_stamp
@@ -327,7 +328,8 @@ def test_dev_server_memory_works_in_process_and_leaves_no_files(
     asyncio.run(go())
     refs = core.runtime.memory.trusted_refs()
     assert any(ref.pinned and ref.text == "my sister is called Dana" for ref in refs)
-    assert any(not ref.pinned and "Sam" in ref.text for ref in refs)
+    assert all("Sam" not in ref.text for ref in refs)
+    assert core.runtime.memory.pending_count() >= 1
     core.runtime.memory.close()
     assert list(tmp_path.rglob("*")) == []
 
@@ -357,6 +359,7 @@ def test_control_remember_skips_the_model_and_privacy_skips_learning() -> None:
         await core.control._run_text("my name is Sam", privacy=True)
         assert all("Sam" not in ref.text for ref in core.runtime.memory.trusted_refs())
         await core.control._run_text("my name is Sam", privacy=False)
-        assert any("Sam" in ref.text and not ref.pinned for ref in core.runtime.memory.trusted_refs())
+        assert all("Sam" not in ref.text for ref in core.runtime.memory.trusted_refs())
+        assert core.runtime.memory.pending_count() >= 1
 
     asyncio.run(go())

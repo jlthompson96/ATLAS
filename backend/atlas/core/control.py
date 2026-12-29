@@ -57,6 +57,12 @@ Operations for atlas-ui::
     skill.disable    {row, disabled}       take an active skill offline, or put a disabled one back
     skill.delete     {row}                 delete any skill
 
+    Learning review (proposal 2026-12-29). atlas-ui has checked the device, privacy mode, and for approve the PIN:
+
+    memory.review.list     {}              pending memory proposals -> {items, pending_count, truncated}
+    memory.review.approve  {row, text?}    apply one proposal (UNKNOWN_PENDING if there is none)
+    memory.review.reject   {row}           delete one pending proposal
+
 A voice turn runs listening -> thinking -> speaking -> idle. Core never sees audio: atlas-ui records, has
 atlas-voice transcribe, and speaks every assistant ``transcript.final`` with ``source: "voice"`` to the device that
 asked. ``voice.start`` during ``speaking`` is barge-in. If ``voice.spoken`` never comes, core leaves ``speaking`` on
@@ -136,6 +142,8 @@ from atlas.memory.episodes import CHECK_EVERY_S, EpisodeBuffer, write_episode
 from atlas.memory.export import FILENAME, FORMAT, render_markdown
 from atlas.memory.extract import learn_from_utterance
 from atlas.memory.history import turn_payload
+from atlas.memory.pending import pending_payload
+from atlas.memory.review import ReviewGate, run_review
 from atlas.memory.settings import MemorySettings, save_settings
 from atlas.memory.skill_draft import TurnTrace, draft_skill, match_remember_how
 from atlas.memory.skills import skill_payload
@@ -206,6 +214,9 @@ UI_OPS: Final = frozenset(
         "skill.reject",
         "skill.disable",
         "skill.delete",
+        "memory.review.list",
+        "memory.review.approve",
+        "memory.review.reject",
         "killswitch.all",
         "voice.start",
         "voice.input",
@@ -584,6 +595,8 @@ class ControlServer:
         self._memory_settings_dir = memory_settings_dir
         self._episodes = EpisodeBuffer()  # what the user said since the last episode note (RAM only)
         self._episode_task: asyncio.Task[None] | None = None
+        self._review = ReviewGate()  # quiet-stretch learning review (RAM only)
+        self._review_task: asyncio.Task[None] | None = None
         self._orchestrator.inject_memory = self._memory_settings.inject
         self._chat: list[tuple[str, tuple[PromptPart, ...]]] = []  # recent turns, parts only (not revealed text)
         self._turn_privacy = False  # the turn now running: privacy mode skips history
@@ -707,6 +720,7 @@ class ControlServer:
                 os.umask(old)
         self._sweeper = asyncio.ensure_future(self._sweep_expired())
         self._episode_task = asyncio.ensure_future(self._episode_loop())
+        self._review_task = asyncio.ensure_future(self._review_loop())
         log.info("control socket listening on %s", path if path is not None else "the socket from systemd")
 
     async def stop(self) -> None:
@@ -715,6 +729,9 @@ class ControlServer:
         if self._episode_task is not None:
             self._episode_task.cancel()
             await asyncio.gather(self._episode_task, return_exceptions=True)
+        if self._review_task is not None:
+            self._review_task.cancel()
+            await asyncio.gather(self._review_task, return_exceptions=True)
         if self._server is not None:
             self._server.close()
             for writer in list(self._writers):  # wait_closed() waits for open connections: drop them first
@@ -763,6 +780,42 @@ class ControlServer:
         return await write_episode(
             self._llm, self._orchestrator.deps.memory, buffer, now_ms=now, ttl_ms=settings.episode_ttl_ms
         )
+
+    async def _review_loop(self) -> None:
+        while True:
+            await asyncio.sleep(CHECK_EVERY_S)
+            try:
+                await self.maybe_run_review()
+            except Exception as exc:  # the loop must outlive one bad pass; never the text
+                log.error("memory: review check failed: %s", type(exc).__name__)
+
+    async def maybe_run_review(self) -> int:
+        """Propose memory changes after a quiet stretch, only if the model is already up (no wake)."""
+        settings, gate, now = self._memory_settings, self._review, self._clock()
+        if not settings.review_enabled:
+            return 0
+        if gate.stale(now):
+            log.info("memory: dropped a review stretch the model was never up for")
+            gate.last_turn_ms = None
+            return 0
+        if not gate.due(now, settings.review_quiet_ms) or self._busy or self._llm is None or not self._llm_up():
+            return 0
+        if not gate.allow_today(now):
+            log.info("memory: review rate-limited for today")
+            return 0
+        gate.note_attempt(now)
+        stored = await run_review(
+            self._llm,
+            self._orchestrator.deps.memory,
+            self._orchestrator.deps.history,
+            self._orchestrator.deps.skills,
+            ttl_ms=settings.pending_ttl_ms,
+        )
+        if stored is None:
+            gate.note_failure(now)
+            return 0
+        gate.mark(now)
+        return stored
 
     def _spawn(self, coro: Awaitable[None]) -> None:
         task = asyncio.ensure_future(coro)
@@ -1194,6 +1247,49 @@ class ControlServer:
         log.info("skills: deleted skill:row/%d from the HUD", skill_id)
         return {"ok": True}
 
+    def _pending_id(self, req: Json) -> int:
+        value = req.get("row")
+        if not isinstance(value, str) or not value.startswith("memory:pending/"):
+            raise _Refuse("INVALID_MESSAGE")
+        digits = value.removeprefix("memory:pending/")
+        if not digits.isascii() or not digits.isdigit() or len(digits) > 12:
+            raise _Refuse("INVALID_MESSAGE")
+        return int(digits)
+
+    async def _op_memory_review_list(self, req: Json) -> Json:
+        items, truncated = self._orchestrator.deps.memory.list_pending()
+        return {
+            "ok": True,
+            "items": [pending_payload(item) for item in items],
+            "pending_count": self._orchestrator.deps.memory.pending_count(),
+            "truncated": truncated,
+        }
+
+    async def _op_memory_review_approve(self, req: Json) -> Json:
+        pending_id = self._pending_id(req)
+        text = req.get("text")
+        if text is not None and not isinstance(text, str):
+            raise _Refuse("INVALID_MESSAGE")
+        change = self._orchestrator.deps.memory.approve_pending(
+            pending_id,
+            text=text,
+            utterance_id=f"hud-review-{self._clock()}",
+            ttl_ms=self._memory_settings.extracted_ttl_ms,
+        )
+        if change == "unknown":
+            raise _Refuse("UNKNOWN_PENDING")
+        if change != "ok":
+            raise _Refuse("INVALID_MESSAGE")
+        log.info("memory: approved memory:pending/%d from the HUD", pending_id)
+        return {"ok": True}
+
+    async def _op_memory_review_reject(self, req: Json) -> Json:
+        pending_id = self._pending_id(req)
+        if not self._orchestrator.deps.memory.reject_pending(pending_id):
+            raise _Refuse("UNKNOWN_PENDING")
+        log.info("memory: rejected memory:pending/%d from the HUD", pending_id)
+        return {"ok": True}
+
     async def _op_task_trail_get(self, req: Json) -> Json:
         """events.v1 1.12.0: the trail of a research task, for the device atlas-ui checked (remote, not private)."""
         task_id = _id(req, "task_id")
@@ -1413,6 +1509,7 @@ class ControlServer:
             memory = self._orchestrator.deps.memory
             command = apply_memory_command(memory, text, persona=self._orchestrator.persona, utterance_id=uid)
             self._episodes.last_turn_ms = self._clock()  # any turn keeps the stretch open
+            self._review.note_turn(self._clock())  # privacy turns postpone review; they are not reviewed
             if self._memory_settings.episodes and not privacy and command is None:
                 self._episodes.add(text, self._clock())  # the user's own line only; never in privacy mode
             if command is not None:
@@ -1430,7 +1527,14 @@ class ControlServer:
             settings = self._memory_settings
             if settings.auto_extract and not privacy:
                 learned = learn_from_utterance(
-                    memory, text, utterance_id=uid, enabled=True, privacy=False, ttl_ms=settings.extracted_ttl_ms
+                    memory,
+                    text,
+                    utterance_id=uid,
+                    enabled=True,
+                    privacy=False,
+                    ttl_ms=settings.extracted_ttl_ms,
+                    mode=settings.auto_extract_mode,
+                    pending_ttl_ms=settings.pending_ttl_ms,
                 )
                 if learned:
                     log.info("memory: learned %d row(s) from the user", learned)

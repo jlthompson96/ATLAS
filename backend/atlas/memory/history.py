@@ -245,6 +245,22 @@ class HistoryStore:
             tainted_reply = TaintedStr(turn.assistant_text, Provenance.of(source))
         return HistoryHit(turn, tainted_reply)
 
+    def review_user_lines(self, *, limit: int = 40) -> list[str]:
+        """Joey's own lines from recent untainted turns, oldest first. Replies are never returned."""
+        now = self._clock()
+        rows = self._db.execute(
+            "SELECT user_text FROM turns WHERE expires_at > ? AND tainted = 0 "
+            "ORDER BY created_at DESC, id DESC LIMIT ?",
+            (now, max(1, limit)),
+        ).fetchall()
+        lines: list[str] = []
+        for (text,) in reversed(rows):
+            line = " ".join(str(text).split())
+            if not line or "$" in line:
+                continue
+            lines.append(line[:500])
+        return lines
+
     def forget(self, turn_id: int) -> bool:
         if not self._delete(turn_id):
             return False

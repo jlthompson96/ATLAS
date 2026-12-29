@@ -31,6 +31,7 @@ export const REQUEST_RESULT_MESSAGES: Readonly<Record<string, string>> = {
   UNKNOWN_MEMORY: 'That memory is already gone.',
   UNKNOWN_HISTORY: 'That conversation is already gone.',
   UNKNOWN_SKILL: 'That skill is already gone.',
+  UNKNOWN_PENDING: 'That pending memory is already gone.',
   MOCK_SCENARIO_PLAYING: 'A mock scenario is playing. Run the mock with --scenario interactive to try this.'
 };
 

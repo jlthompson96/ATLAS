@@ -2,6 +2,8 @@
 
 | Date | Contract | Revision | Change |
 |---|---|---|---|
+| 2026-12-29 | events.v1 | 1.20.0 | Proposal 2026-12-29-learning-review: client `memory.review.list`, `memory.review.approve`, `memory.review.reject`; server `memory.review.listed`. Remote devices only; list and approve refused in privacy mode; reject allowed; approve needs a step-up token. `MemorySettings` gains `auto_extract_mode` (`review`/`save`, default `review`), `review_enabled`, `review_quiet_hours` (1/2/4/8) and `pending_retention_days` (7/30/90). New code `UNKNOWN_PENDING`. Pending text is sensitive. |
+| 2026-12-29 | services.md | 1.19.0 | Same proposal: `core.sock` gains the three review operations for `atlas-ui` only. Pending rows live in `memory.sqlite3`. |
 | 2026-12-29 | events.v1 | 1.19.0 | Proposal 2026-12-29-skills: client `skill.list`, `skill.approve`, `skill.edit`, `skill.reject`, `skill.disable`, `skill.delete`; server `skill.listed`. Remote devices only; list, approve and edit refused in privacy mode; reject, disable and delete allowed; approve, edit and delete need a step-up token. New code `UNKNOWN_SKILL`. Skill text is sensitive. |
 | 2026-12-29 | services.md | 1.18.0 | Same proposal: `core.sock` gains the six skill operations for `atlas-ui` only. atlas-core keeps `skills.sqlite3` in its `StateDirectory`. |
 | 2026-12-29 | events.v1 | 1.18.0 | Proposal 2026-12-29-history: client `history.search`, `history.forget`, `history.wipe`; server `history.found`; `MemorySettings.history_retention_days` (7/30/90/365, default 90). Remote devices only; search refused in privacy mode; forget and wipe allowed; wipe needs a step-up token. New code `UNKNOWN_HISTORY`. Turn text and the search query are sensitive. |

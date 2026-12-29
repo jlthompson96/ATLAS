@@ -56,7 +56,8 @@ const SHAPES: Record<ServerType, Shape> = {
   'memory.exported': { format: 'string', markdown: 'string', filename: 'string', count: 'number', truncated: 'boolean' },
   'memory.listed': { rows: 'array', settings: 'object', truncated: 'boolean' },
   'history.found': { turns: 'array', truncated: 'boolean' },
-  'skill.listed': { skills: 'array', pending_count: 'number', truncated: 'boolean' }
+  'skill.listed': { skills: 'array', pending_count: 'number', truncated: 'boolean' },
+  'memory.review.listed': { items: 'array', pending_count: 'number', truncated: 'boolean' }
 };
 
 function isRecord(v: unknown): v is Record<string, unknown> {

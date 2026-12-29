@@ -3,7 +3,7 @@
   "$id": "urn:atlas:contracts:events:v1",
   "title": "ATLAS backend <-> HUD event stream, v1",
   "description": "Every WebSocket text frame on /ws/events is one JSON envelope. Validate server->client frames against #/$defs/ServerMessage and client->server frames against #/$defs/ClientMessage. Source: PLAN.md §4.5. Versioning rules: contracts/README.md.",
-  "x-atlas-schema-revision": "1.19.0",
+  "x-atlas-schema-revision": "1.20.0",
   "oneOf": [
     { "$ref": "#/$defs/ServerMessage" },
     { "$ref": "#/$defs/ClientMessage" }
@@ -40,7 +40,7 @@
                 "clock.pong", "sync.snapshot", "stepup.granted", "request.result",
                 "tts.audio", "portfolio.preview", "google.reauth.state", "health.reauth.state",
                 "pairing.code", "pairing.redeemed", "devices.listed", "task.trail",
-                "memory.exported", "memory.listed", "history.found", "skill.listed"
+                "memory.exported", "memory.listed", "history.found", "skill.listed", "memory.review.listed"
               ]
             }
           }
@@ -72,7 +72,8 @@
         { "if": { "properties": { "type": { "const": "memory.exported" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryExported" } } } },
         { "if": { "properties": { "type": { "const": "memory.listed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryListed" } } } },
         { "if": { "properties": { "type": { "const": "history.found" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/HistoryFound" } } } },
-        { "if": { "properties": { "type": { "const": "skill.listed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/SkillListed" } } } }
+        { "if": { "properties": { "type": { "const": "skill.listed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/SkillListed" } } } },
+        { "if": { "properties": { "type": { "const": "memory.review.listed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryReviewListed" } } } }
       ]
     },
 
@@ -92,7 +93,8 @@
                 "task.trail.get", "memory.export",
                 "memory.list", "memory.forget", "memory.pin", "memory.edit", "memory.settings", "memory.wipe",
                 "history.search", "history.forget", "history.wipe",
-                "skill.list", "skill.approve", "skill.edit", "skill.reject", "skill.disable", "skill.delete"
+                "skill.list", "skill.approve", "skill.edit", "skill.reject", "skill.disable", "skill.delete",
+                "memory.review.list", "memory.review.approve", "memory.review.reject"
               ]
             }
           }
@@ -137,7 +139,10 @@
         { "if": { "properties": { "type": { "const": "skill.edit" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/SkillEdit" } } } },
         { "if": { "properties": { "type": { "const": "skill.reject" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/SkillReject" } } } },
         { "if": { "properties": { "type": { "const": "skill.disable" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/SkillDisable" } } } },
-        { "if": { "properties": { "type": { "const": "skill.delete" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/SkillDelete" } } } }
+        { "if": { "properties": { "type": { "const": "skill.delete" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/SkillDelete" } } } },
+        { "if": { "properties": { "type": { "const": "memory.review.list" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/Empty" } } } },
+        { "if": { "properties": { "type": { "const": "memory.review.approve" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryReviewApprove" } } } },
+        { "if": { "properties": { "type": { "const": "memory.review.reject" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryReviewReject" } } } }
       ]
     },
 
@@ -1302,19 +1307,27 @@
         "extracted_retention_days": { "enum": [7, 30, 90, 365], "description": "How long a learned (unpinned) row lives. Applies to rows learned or unpinned from now on." },
         "episodes": { "type": "boolean", "description": "Since 1.16.0. After a quiet stretch, write a short note of what the owner said (his own lines only; never while the desktop is asleep). Off by default." },
         "episode_retention_days": { "enum": [7, 30, 90], "description": "Since 1.16.0. How long an episode note lives. Applies to notes written from now on." },
-        "history_retention_days": { "enum": [7, 30, 90, 365], "description": "Since 1.18.0. How long a conversation turn lives. Applies to turns recorded from now on." }
+        "history_retention_days": { "enum": [7, 30, 90, 365], "description": "Since 1.18.0. How long a conversation turn lives. Applies to turns recorded from now on." },
+        "auto_extract_mode": { "enum": ["review", "save"], "description": "Since 1.20.0. review: extracted facts wait for approval. save: write them at once." },
+        "review_enabled": { "type": "boolean", "description": "Since 1.20.0. After a quiet stretch, propose memory changes from the owner's own history lines." },
+        "review_quiet_hours": { "enum": [1, 2, 4, 8], "description": "Since 1.20.0. Hours with no turn before a review may run." },
+        "pending_retention_days": { "enum": [7, 30, 90], "description": "Since 1.20.0. How long a pending proposal lives." }
       }
     },
     "MemorySettings": {
-      "type": "object", "additionalProperties": false, "required": ["inject", "auto_extract", "extracted_retention_days", "episodes", "episode_retention_days", "history_retention_days"],
-      "description": "Since 1.15.0. The memory settings as atlas-core holds them. episodes and episode_retention_days since 1.16.0. history_retention_days since 1.18.0.",
+      "type": "object", "additionalProperties": false, "required": ["inject", "auto_extract", "extracted_retention_days", "episodes", "episode_retention_days", "history_retention_days", "auto_extract_mode", "review_enabled", "review_quiet_hours", "pending_retention_days"],
+      "description": "Since 1.15.0. The memory settings as atlas-core holds them. episodes and episode_retention_days since 1.16.0. history_retention_days since 1.18.0. auto_extract_mode, review_enabled, review_quiet_hours and pending_retention_days since 1.20.0.",
       "properties": {
         "inject": { "type": "boolean" },
         "auto_extract": { "type": "boolean" },
         "extracted_retention_days": { "enum": [7, 30, 90, 365] },
         "episodes": { "type": "boolean" },
         "episode_retention_days": { "enum": [7, 30, 90] },
-        "history_retention_days": { "enum": [7, 30, 90, 365] }
+        "history_retention_days": { "enum": [7, 30, 90, 365] },
+        "auto_extract_mode": { "enum": ["review", "save"] },
+        "review_enabled": { "type": "boolean" },
+        "review_quiet_hours": { "enum": [1, 2, 4, 8] },
+        "pending_retention_days": { "enum": [7, 30, 90] }
       }
     },
     "MemoryWipe": {
@@ -1475,6 +1488,48 @@
       "description": "Since 1.19.0. Answers skill.list. Drafts first, then active, then disabled, at most 50. To the asking device only; never in sync.snapshot; withheld in privacy mode.",
       "properties": {
         "skills": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/Skill" } },
+        "pending_count": { "type": "integer", "minimum": 0 },
+        "truncated": { "type": "boolean" }
+      }
+    },
+    "MemoryPendingId": {
+      "type": "string", "pattern": "^memory:pending/[0-9]{1,12}$",
+      "description": "Since 1.20.0. One pending memory proposal."
+    },
+    "MemoryReviewApprove": {
+      "type": "object", "additionalProperties": false, "required": ["id", "step_up_token"],
+      "description": "Since 1.20.0. Approve a pending memory proposal. Optional text replaces the proposed text (edit-then-approve). Remote device only; refused in privacy mode; PIN spent once. text is sensitive.",
+      "properties": {
+        "id": { "$ref": "#/$defs/MemoryPendingId" },
+        "step_up_token": { "type": "string", "pattern": "^[A-Za-z0-9_-]{16,128}$", "x-atlas-sensitive": true },
+        "text": { "type": "string", "minLength": 1, "maxLength": 200, "x-atlas-sensitive": true }
+      }
+    },
+    "MemoryReviewReject": {
+      "type": "object", "additionalProperties": false, "required": ["id"],
+      "description": "Since 1.20.0. Reject and delete a pending proposal. Remote device only. Allowed in privacy mode. No PIN.",
+      "properties": { "id": { "$ref": "#/$defs/MemoryPendingId" } }
+    },
+    "MemoryPending": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "kind", "text", "origin", "created_at", "expires_at"],
+      "description": "Since 1.20.0. One pending memory proposal. Text is plain text, never Markdown or links. Not a stored fact: the planner never sees it.",
+      "properties": {
+        "id": { "$ref": "#/$defs/MemoryPendingId" },
+        "kind": { "enum": ["add", "edit", "merge", "expire"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 200, "x-atlas-sensitive": true },
+        "origin": { "enum": ["extract", "review"] },
+        "target_id": { "$ref": "#/$defs/MemoryId" },
+        "merge_id": { "$ref": "#/$defs/MemoryId" },
+        "created_at": { "type": "integer", "minimum": 0 },
+        "expires_at": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "MemoryReviewListed": {
+      "type": "object", "additionalProperties": false, "required": ["items", "pending_count", "truncated"],
+      "description": "Since 1.20.0. Answers memory.review.list. Newest first, at most 50. To the asking device only; never in sync.snapshot; withheld in privacy mode.",
+      "properties": {
+        "items": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/MemoryPending" } },
         "pending_count": { "type": "integer", "minimum": 0 },
         "truncated": { "type": "boolean" }
       }

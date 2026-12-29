@@ -29,9 +29,11 @@
   let devicesOpen = $state(false);
   let tab = $state<'display' | 'activity' | 'memory' | 'skills'>('display');
   const pendingSkills = $derived(store.skills?.pending_count ?? 0);
+  const pendingMemories = $derived(store.pendingMemories?.pending_count ?? 0);
 
   onMount(() => {
     if (store.canManageSkills && !store.privacy.on) void store.listSkills();
+    if (store.canManageMemories && !store.privacy.on) void store.listPendingMemories();
   });
   let voiceNote = $state<string | null>(null);
   let exportPin = $state(false);
@@ -123,7 +125,7 @@
           aria-selected={tab === 'memory'}
           onclick={() => (tab = 'memory')}
         >
-          Memory
+          Memory{#if pendingMemories}<span class="badge">{pendingMemories}</span>{/if}
         </button>
       {/if}
       {#if store.canManageSkills}

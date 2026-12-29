@@ -39,6 +39,7 @@ MEMORY_LISTS: Final = 30  # per device per minute (events.v1 1.15.0 memory.list)
 MEMORY_WINDOW_S: Final = 60.0
 HISTORY_SEARCHES: Final = 30  # per device per minute (events.v1 1.18.0 history.search)
 SKILL_LISTS: Final = 30  # per device per minute (events.v1 1.19.0 skill.list)
+REVIEW_LISTS: Final = 30  # per device per minute (events.v1 1.20.0 memory.review.list)
 REAUTH_POLL_S: Final = 2.0  # a flow that can finish on its own (same machine): check its state this often
 INACTIVITY_S: Final = {"remote": 300.0, "kiosk": 600.0}  # PLAN.md section 4.6
 NO_ACTIVITY: Final = frozenset({"clock.ping", "sync.request"})
@@ -194,6 +195,7 @@ class Session:
         self._memory_lists: list[float] = []
         self._history_searches: list[float] = []
         self._skill_lists: list[float] = []
+        self._review_lists: list[float] = []
         self._reauth_watch: asyncio.Task[None] | None = None
 
     # --- outgoing -------------------------------------------------------------------------------
@@ -917,6 +919,56 @@ class Session:
         if await self._skill_step_up(seq, p, "Enter your PIN to delete a skill") is None:
             return
         await self._forward(seq, "skill.delete", row=p["id"])
+
+    # --- learning review (events.v1 1.20.0) ---------------------------------------------------------
+
+    async def _review_device_ok(self, seq: int, *, private_ok: bool) -> bool:
+        if self.device.role != "remote":
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "Memory review isn't managed on this device")
+            return False
+        if not private_ok and self.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_REVIEW)
+            return False
+        return True
+
+    async def _on_memory_review_list(self, seq: int, p: Json) -> None:
+        if not await self._review_device_ok(seq, private_ok=False):
+            return
+        now = self._mono()
+        self._review_lists = [t for t in self._review_lists if now - t < MEMORY_WINDOW_S]
+        if len(self._review_lists) >= REVIEW_LISTS:
+            await self._result(seq, False, "RATE_LIMITED", "Too many review requests; try again in a minute")
+            return
+        self._review_lists.append(now)
+        reply = await self._forward(seq, "memory.review.list")
+        if reply is None:
+            return
+        items = reply.get("items")
+        if not isinstance(items, list):
+            log.error("memory review list reply was malformed")
+            return
+        await self.emit(
+            "memory.review.listed",
+            {
+                "items": items[:50],
+                "pending_count": int(reply.get("pending_count") or 0),
+                "truncated": reply.get("truncated") is True,
+            },
+        )
+
+    async def _on_memory_review_approve(self, seq: int, p: Json) -> None:
+        if not await self._review_device_ok(seq, private_ok=False):
+            return
+        if await self._skill_step_up(seq, p, "Enter your PIN to approve a memory change") is None:
+            return
+        fields: Json = {"row": p["id"]}
+        if "text" in p:
+            fields["text"] = p["text"]
+        await self._forward(seq, "memory.review.approve", **fields)
+
+    async def _on_memory_review_reject(self, seq: int, p: Json) -> None:
+        if await self._review_device_ok(seq, private_ok=True):
+            await self._forward(seq, "memory.review.reject", row=p["id"])
 
     async def _on_task_trail_get(self, seq: int, p: Json) -> None:
         """events.v1 1.12.0 (contracts/README.md "Research trail"): a remote device, not in privacy mode."""

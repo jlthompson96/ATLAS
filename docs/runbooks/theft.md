@@ -87,6 +87,7 @@ The stolen copy also holds data, and that stays exposed. Note it in the incident
 - **Memory DB and transcripts:** at most 30 days of memory and 7 days of transcripts (§2.12 retention).
 - **Conversation history:** up to 90 days of the owner's lines and ATLAS's replies in `/var/lib/atlas/core/history.sqlite3` (plain text on the unencrypted card).
 - **Skills:** approved and draft procedures in `/var/lib/atlas/core/skills.sqlite3` (plain text on the unencrypted card).
+- **Pending memory proposals:** unapproved learned changes in the `pending` table of `/var/lib/atlas/core/memory.sqlite3` (plain text on the unencrypted card).
 - **Portfolio (Phase 4):** ciphertext only. The key is derived from your passphrase and never stored (D21), so its protection is the passphrase's strength. If the passphrase is weak, assume the holdings are known.
 - **Journal:** up to 30 days of logs. They should hold IDs, sizes and timings only, never content or secrets (PT-6 checks that).
 - **Audit log:** resource IDs and hashes, not content (D7).
