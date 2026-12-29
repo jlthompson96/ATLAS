@@ -1228,7 +1228,7 @@ class ControlServer:
         self._discord_resume_task = asyncio.ensure_future(self._resume_discord_later())
 
     async def _resume_discord_later(self) -> None:
-        await asyncio.sleep(0.2)
+        await asyncio.sleep(2)
         self._resume_discord_pending()
 
     def _resume_discord_pending(self) -> None:
@@ -1404,7 +1404,7 @@ class ControlServer:
             attempts = self._discord_attempts.get(message_id, 0) + 1
             self._discord_attempts[message_id] = attempts
             retry = attempts < 3 and not self._discord_pending.started(message_id) and not self._discord_stopping
-            if not retry and not self._discord_pending.started(message_id):
+            if not retry and not self._discord_stopping and not self._discord_pending.started(message_id):
                 await self._send_owner_dm(CHECK_HUD, notice=True)
                 finished = True
         finally:

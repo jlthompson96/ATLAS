@@ -506,7 +506,7 @@ def test_resumed_dm_respects_privacy_mode(tmp_path: Path) -> None:
         core.control._resume_discord_pending()
         assert core.control._background == set()
         await core.control._op_privacy_announce({"on": True, "device_id": "phone"})
-        await asyncio.sleep(0.3)
+        await asyncio.sleep(2.2)
         await core.control.drain()
         assert _assistant_replies(core) == []
         assert sent == [PRIVACY_NOTICE]
@@ -523,7 +523,7 @@ def test_started_pending_dm_is_not_replayed(tmp_path: Path) -> None:
 
     async def go() -> None:
         await core.control._op_privacy_announce({"on": False, "device_id": "dev-a"})
-        await asyncio.sleep(0.3)
+        await asyncio.sleep(2.2)
         await core.control.drain()
         assert _assistant_replies(core) == []
         assert core.control._discord_seen.contains(MSG)
@@ -573,7 +573,7 @@ def test_privacy_announce_does_not_finish_an_inflight_dm() -> None:
         assert result["handled"] == "accepted"
         await asyncio.wait_for(started.wait(), 2)
         await core.control._op_privacy_announce({"on": False, "device_id": "desk"})
-        await asyncio.sleep(0.3)
+        await asyncio.sleep(2.2)
         assert not core.control._discord_seen.contains(MSG)
         gate.set()
         await core.control.drain()
@@ -599,7 +599,7 @@ def test_pending_dm_waits_for_every_privacy_announce(tmp_path: Path) -> None:
     async def go() -> None:
         await core.control._op_privacy_announce({"on": False, "device_id": "desk"})
         await core.control._op_privacy_announce({"on": True, "device_id": "phone"})
-        await asyncio.sleep(0.3)
+        await asyncio.sleep(2.2)
         await core.control.drain()
         assert _assistant_replies(core) == []
         assert sent == [PRIVACY_NOTICE]
@@ -631,7 +631,7 @@ def test_exhausted_discord_retries_are_not_resumed() -> None:
         assert core.control._discord_seen.contains(MSG)
         assert core.control._discord_pending.rows() == ()
         await core.control._op_privacy_announce({"on": False, "device_id": "desk"})
-        await asyncio.sleep(0.3)
+        await asyncio.sleep(2.2)
         await core.control.drain()
         assert sent == ["Check the HUD for that reply."]
 
