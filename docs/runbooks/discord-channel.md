@@ -29,6 +29,8 @@ Settings → Memory → Discord replies: **Ask me in the HUD first** (`approve`)
 
 Privacy mode: Discord gets `Privacy mode is on. Check the HUD.` and no turn runs.
 
+Core accepts a DM before the turn finishes, and ignores a repeated `message_id`. A DM that is accepted but not finished stays in `/var/lib/atlas/core/discord-pending.json` until the turn ends, then only the id remains in `discord-seen.json` (24 hours, at most 500). Mac dev keeps both in RAM. If a HUD disconnects while core is unreachable, atlas-ui clears that device when core returns. A device that is still connected and private keeps Discord closed.
+
 ## Revoke
 
 Delete `/var/lib/atlas/core/discord-owner.json` and `/etc/atlas/discord-owner.json`, reset both bot tokens if they leaked, and turn the channel off. Core re-reads its file on each DM; the executor re-reads its file on each send.

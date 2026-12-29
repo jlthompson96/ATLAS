@@ -358,6 +358,60 @@ def test_layout_save_persists_across_restarts(tmp_path: Path) -> None:
     run(go())
 
 
+def test_privacy_resync_clears_a_device_that_left_while_core_was_down() -> None:
+    async def go() -> None:
+        async with Stack() as s:
+            phone = await s.ws(await s.pair("kiosk"))
+            assert (await phone.request("privacy.set", {"on": True}))["ok"]
+            await phone.wait_for(lambda f: f["type"] == "sync.snapshot" and f["payload"]["privacy"]["on"])
+            for _ in range(100):
+                if s.core.control._discord_privacy_by_device and s.core.control._discord_is_private():
+                    break
+                await asyncio.sleep(0.05)
+            else:
+                raise AssertionError("core did not see the private device")
+
+            await s.core.control.stop()
+            await phone.recv_until(lambda f: f["type"] == "state.changed")
+            await phone.conn.close()
+            for _ in range(100):
+                if not s.server._slots:
+                    break
+                await asyncio.sleep(0.05)
+            else:
+                raise AssertionError("hud stayed connected")
+
+            desk = await s.ws(await s.pair("kiosk"))
+            await s.core.control.start(s.sock)
+            await asyncio.wait_for(s.server.core_connected.wait(), 10)
+            assert not s.core.control._discord_is_private()
+            assert desk.conn is not None
+
+    run(go())
+
+
+def test_privacy_resync_keeps_a_connected_private_device_closed() -> None:
+    async def go() -> None:
+        async with Stack() as s:
+            phone = await s.ws(await s.pair("kiosk"))
+            assert (await phone.request("privacy.set", {"on": True}))["ok"]
+            await phone.wait_for(lambda f: f["type"] == "sync.snapshot" and f["payload"]["privacy"]["on"])
+            for _ in range(100):
+                if s.core.control._discord_privacy_by_device and s.core.control._discord_is_private():
+                    break
+                await asyncio.sleep(0.05)
+            else:
+                raise AssertionError("core did not see the private device")
+
+            await s.core.control.stop()
+            await phone.recv_until(lambda f: f["type"] == "state.changed")
+            await s.core.control.start(s.sock)
+            await asyncio.wait_for(s.server.core_connected.wait(), 10)
+            assert s.core.control._discord_is_private()
+
+    run(go())
+
+
 def test_core_outage_shows_llm_unreachable_then_recovers() -> None:
     async def go() -> None:
         async with Stack() as s:

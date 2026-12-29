@@ -143,9 +143,14 @@ from atlas.audit.peercred import KernelPeerCredentials, PasswdDirectory, PeerCre
 from atlas.core.approvals import ApprovalService, DeviceDirectory, ExecutorLink, StepUpRegistry
 from atlas.core.discord_channel import (
     CHECK_HUD,
+    PENDING_FILE,
     PRIVACY_NOTICE,
     REFUSED,
+    SEEN_FILE,
+    PendingDm,
+    PendingDms,
     RateGate,
+    SeenMessages,
     accept_inbound,
     load_owner_channel,
     planner_framing,
@@ -648,6 +653,13 @@ class ControlServer:
         self._curator_day: str | None = None
         self._discord_owner = load_owner_channel(memory_settings_dir)
         self._discord_rate = RateGate(clock_ms)
+        seen_dir = state_dir if state_dir is not None else memory_settings_dir
+        self._discord_seen = SeenMessages(None if seen_dir is None else seen_dir / SEEN_FILE, clock_ms)
+        self._discord_pending = PendingDms(None if seen_dir is None else seen_dir / PENDING_FILE)
+        self._discord_inflight: set[str] = set()
+        self._discord_attempts: dict[str, int] = {}
+        self._discord_stopping = False
+        self._discord_resume_task: asyncio.Task[None] | None = None
         self._discord_privacy = True  # fail closed until a HUD announces
         self._discord_privacy_by_device: dict[str, bool] = {}
         self._discord_privacy_seen = False
@@ -825,6 +837,18 @@ class ControlServer:
                 await self._server.wait_closed()
             self._server = None
         self._stop_speaking_timer()
+        self._discord_stopping = True
+        if self._discord_resume_task is not None:
+            self._discord_resume_task.cancel()
+            await asyncio.gather(self._discord_resume_task, return_exceptions=True)
+            self._discord_resume_task = None
+        discord_tasks = [task for task in self._background if task.get_name().startswith("discord-turn-")]
+        if discord_tasks:
+            _done, pending = await asyncio.wait(discord_tasks, timeout=2)
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
         for task in list(self._background):
             task.cancel()
         await asyncio.gather(*self._background, *([self._sweeper] if self._sweeper else []), return_exceptions=True)
@@ -947,8 +971,10 @@ class ControlServer:
             text=text,
         )
 
-    def _spawn(self, coro: Awaitable[None]) -> None:
+    def _spawn(self, coro: Awaitable[None], *, name: str | None = None) -> None:
         task = asyncio.ensure_future(coro)
+        if name is not None:
+            task.set_name(name)
         self._background.add(task)
         task.add_done_callback(self._background.discard)
 
@@ -1115,6 +1141,7 @@ class ControlServer:
         self._discord_privacy_by_device[key] = on
         self._discord_privacy_seen = True
         self._discord_privacy = any(self._discord_privacy_by_device.values())
+        self._schedule_discord_resume()
         return {"ok": True}
 
     async def _send_owner_dm(self, text: str, *, notice: bool) -> None:
@@ -1182,14 +1209,54 @@ class ControlServer:
             return False
         return True
 
-    async def _wait_for_discord_turn(self) -> bool:
-        deadline = asyncio.get_running_loop().time() + 30
+    async def _wait_for_discord_turn(self) -> None:
         while self._busy or self._listening is not None:
-            if asyncio.get_running_loop().time() >= deadline:
-                return False
+            if self._discord_stopping:
+                raise asyncio.CancelledError
             await asyncio.sleep(0.05)
         self._busy = True
-        return True
+
+    def _finish_discord(self, message_id: str) -> None:
+        self._discord_pending.remove(message_id)
+        self._discord_seen.remember(message_id)
+        self._discord_attempts.pop(message_id, None)
+
+    def _schedule_discord_resume(self) -> None:
+        """Wait until a burst of privacy announces has landed, then resume pending DMs."""
+        if self._discord_resume_task is not None:
+            self._discord_resume_task.cancel()
+        self._discord_resume_task = asyncio.ensure_future(self._resume_discord_later())
+
+    async def _resume_discord_later(self) -> None:
+        await asyncio.sleep(2)
+        self._resume_discord_pending()
+
+    def _resume_discord_pending(self) -> None:
+        if not self._discord_privacy_seen or self._discord_stopping:
+            return
+        for row in self._discord_pending.rows():
+            if row.message_id in self._discord_inflight:
+                continue
+            if self._discord_seen.contains(row.message_id):
+                self._finish_discord(row.message_id)
+                continue
+            if self._discord_attempts.get(row.message_id, 0) >= 3:
+                self._finish_discord(row.message_id)
+                continue
+            if row.started:
+                # Side effects may already have happened. Do not run the turn again.
+                self._finish_discord(row.message_id)
+                continue
+            self._discord_inflight.add(row.message_id)
+            self._spawn(
+                self._run_discord_turn(
+                    message_id=row.message_id,
+                    channel_id=row.channel_id,
+                    text=row.text,
+                    owner_id=row.author_id,
+                ),
+                name=f"discord-turn-{row.message_id}",
+            )
 
     async def _op_discord_inbound(self, req: Json) -> Json:
         self._reload_discord_owner()
@@ -1200,21 +1267,56 @@ class ControlServer:
         if isinstance(accepted, str):
             log.info("discord: inbound refused %s", accepted)
             raise _Refuse(accepted)
+        message_id, text = accepted
+        if self._discord_seen.contains(message_id):
+            log.info("discord: inbound duplicate id=%s", message_id)
+            return {"ok": True, "handled": "duplicate"}
+        if message_id in self._discord_inflight:
+            return {"ok": True, "handled": "accepted"}
         if not self._discord_rate.allow():
             log.info("discord: inbound rate-limited")
             raise _Refuse("RATE_LIMITED")
-        message_id, text = accepted
+        channel_id = str(req.get("channel_id"))
+        author_id = str(req.get("author_id"))
         if self._discord_is_private():
-            await self._send_owner_dm(PRIVACY_NOTICE, notice=True)
+            self._discord_inflight.add(message_id)
+            try:
+                await self._send_owner_dm(PRIVACY_NOTICE, notice=True)
+                self._discord_seen.remember(message_id)
+            finally:
+                self._discord_inflight.discard(message_id)
             return {"ok": True, "handled": "privacy"}
         if privileged_request(text):
-            await self._send_owner_dm(REFUSED, notice=True)
+            self._discord_inflight.add(message_id)
+            try:
+                await self._send_owner_dm(REFUSED, notice=True)
+                self._discord_seen.remember(message_id)
+            finally:
+                self._discord_inflight.discard(message_id)
             log.info("discord: inbound privileged request refused id=%s", message_id)
             return {"ok": True, "handled": "refused"}
-        if not await self._wait_for_discord_turn():
-            raise _Refuse("BUSY")
+        # Accept before the turn. The Discord service times out at 10 s; the turn can take longer.
+        # The text stays in the pending queue only until the turn finishes, so a restart can resume it.
+        self._discord_pending.add(PendingDm(message_id, channel_id, author_id, text))
+        self._discord_inflight.add(message_id)
+        self._spawn(
+            self._run_discord_turn(message_id=message_id, channel_id=channel_id, text=text, owner_id=author_id),
+            name=f"discord-turn-{message_id}",
+        )
+        return {"ok": True, "handled": "accepted"}
+
+    async def _run_discord_turn(self, *, message_id: str, channel_id: str, text: str, owner_id: str) -> None:
+        finished = False
+        retry = False
+        held = False
         try:
-            channel_id = str(req.get("channel_id"))
+            await self._wait_for_discord_turn()
+            held = True
+            if self._discord_is_private():
+                self._discord_pending.mark_started(message_id)
+                await self._send_owner_dm(PRIVACY_NOTICE, notice=True)
+                finished = True
+                return
             item = UntrustedContent(
                 text.encode("utf-8"),
                 source=Source(SourceKind.DISCORD, f"discord:msg/{channel_id}/{message_id}", self._clock()),
@@ -1237,19 +1339,25 @@ class ControlServer:
                     if "topic:" in blob:
                         topic = blob.split("topic:", 1)[1].split()[0].strip(",")
                     if "asks_write: True" in blob or "asks_write: true" in blob:
+                        self._discord_pending.mark_started(message_id)
                         await self._send_owner_dm(REFUSED, notice=True)
-                        return {"ok": True, "handled": "refused"}
+                        finished = True
+                        return
                     if "asks_secret: True" in blob or "asks_secret: true" in blob:
+                        self._discord_pending.mark_started(message_id)
                         await self._send_owner_dm(REFUSED, notice=True)
-                        return {"ok": True, "handled": "refused"}
+                        finished = True
+                        return
                 except Exception as exc:
                     log.info("discord: reader skipped: %s", type(exc).__name__)
             hooks = self._text_hooks
             if hooks is not None:
                 ready = await hooks.ensure_ready(text)
                 if ready.line is not None:
+                    self._discord_pending.mark_started(message_id)
                     await self._send_owner_dm(CHECK_HUD, notice=True)
-                    return {"ok": True, "handled": "unready"}
+                    finished = True
+                    return
             framing = planner_framing(topic, ref.name)
             outcome = await self._orchestrator.handle(framing, store=self._store, discord=True)
             reply = ""
@@ -1263,6 +1371,12 @@ class ControlServer:
             if not reply:
                 reply = CHECK_HUD
                 tainted = False
+            if self._discord_is_private():
+                self._discord_pending.mark_started(message_id)
+                await self._send_owner_dm(PRIVACY_NOTICE, notice=True)
+                finished = True
+                return
+            self._discord_pending.mark_started(message_id)
             await self._hub.emit(
                 "transcript.final",
                 {"utterance_id": f"d{message_id[-8:]}", "role": "assistant", "text": reply, "source": "text"},
@@ -1275,13 +1389,36 @@ class ControlServer:
             mode = self._memory_settings.discord_reply_mode
             if mode == "auto_safe" and not sensitive:
                 await self._send_owner_dm(reply[:500], notice=False)
-                return {"ok": True, "handled": "auto_safe"}
-            assert owner is not None  # noqa: S101 - accept_inbound already required an owner
-            proposed = await self._propose_owner_dm(channel_id=channel_id, content=reply, owner_id=owner.user_id)
+                finished = True
+                return
+            if not owner_id:
+                finished = True
+                return
+            await self._propose_owner_dm(channel_id=channel_id, content=reply, owner_id=owner_id)
             await self._send_owner_dm(CHECK_HUD, notice=True)
-            return {"ok": True, "handled": "sensitive" if sensitive else "approve", "proposed": proposed}
+            finished = True
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.error("discord: inbound turn failed: %s", type(exc).__name__)
+            attempts = self._discord_attempts.get(message_id, 0) + 1
+            self._discord_attempts[message_id] = attempts
+            retry = attempts < 3 and not self._discord_pending.started(message_id) and not self._discord_stopping
+            if not retry and not self._discord_stopping and not self._discord_pending.started(message_id):
+                await self._send_owner_dm(CHECK_HUD, notice=True)
+                finished = True
         finally:
-            self._busy = False
+            if held:
+                self._busy = False
+            self._discord_inflight.discard(message_id)
+            if finished or self._discord_pending.started(message_id):
+                self._finish_discord(message_id)
+            elif retry:
+                self._discord_inflight.add(message_id)
+                self._spawn(
+                    self._run_discord_turn(message_id=message_id, channel_id=channel_id, text=text, owner_id=owner_id),
+                    name=f"discord-turn-{message_id}",
+                )
 
     async def _op_panel_publish(self, peer: str, req: Json) -> Json:
         await self._hub.emit("panel.update", check_panel_update(peer, req.get("payload")))

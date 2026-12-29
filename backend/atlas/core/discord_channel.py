@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +19,10 @@ from typing import Any, Final, Literal
 log = logging.getLogger("atlas.discord")
 
 OWNER_CONFIG: Final = "discord-owner.json"
+SEEN_FILE: Final = "discord-seen.json"
+PENDING_FILE: Final = "discord-pending.json"
+SEEN_CAP: Final = 500
+SEEN_TTL_MS: Final = 24 * 60 * 60 * 1000
 MAX_INBOUND: Final = 500
 RATE_LIMIT: Final = 10
 RATE_WINDOW_MS: Final = 60_000
@@ -139,6 +144,173 @@ def accept_inbound(
     if not cleaned or len(cleaned) > MAX_INBOUND:
         return "INVALID_MESSAGE"
     return message_id, cleaned
+
+
+class SeenMessages:
+    """Recently accepted Discord message ids. Bounded, with a TTL.
+
+    A file path persists the ids (the Pi). ``None`` keeps them in RAM (Mac dev and the CLI).
+    Message text is never stored.
+    """
+
+    def __init__(self, path: Path | None, clock_ms: Callable[[], int]) -> None:
+        self._path = path
+        self._clock = clock_ms
+        self._seen: OrderedDict[str, int] = OrderedDict()
+        self._load()
+
+    def contains(self, message_id: str) -> bool:
+        self._expire()
+        return message_id in self._seen
+
+    def remember(self, message_id: str) -> None:
+        self._expire()
+        self._seen[message_id] = self._clock()
+        self._seen.move_to_end(message_id)
+        while len(self._seen) > SEEN_CAP:
+            self._seen.popitem(last=False)
+        self._save()
+
+    def _expire(self) -> None:
+        cutoff = self._clock() - SEEN_TTL_MS
+        stale = [message_id for message_id, seen_at in self._seen.items() if seen_at < cutoff]
+        for message_id in stale:
+            self._seen.pop(message_id, None)
+        if stale:
+            self._save()
+
+    def _load(self) -> None:
+        if self._path is None or not self._path.is_file():
+            return
+        try:
+            data = json.loads(self._path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            log.error("discord seen-message file unreadable")
+            return
+        rows = data.get("ids") if isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            return
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            message_id = row.get("id")
+            seen_at = row.get("at")
+            if isinstance(message_id, str) and _SNOWFLAKE.fullmatch(message_id) and isinstance(seen_at, int):
+                self._seen[message_id] = seen_at
+        self._expire()
+
+    def _save(self) -> None:
+        if self._path is None:
+            return
+        payload = {"ids": [{"id": message_id, "at": seen_at} for message_id, seen_at in self._seen.items()]}
+        try:
+            self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            tmp = self._path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(payload, separators=(",", ":")) + "\n", encoding="utf-8")
+            tmp.chmod(0o600)
+            tmp.replace(self._path)
+            self._path.chmod(0o600)
+        except OSError:
+            log.error("discord seen-message file unwritable")
+
+
+@dataclass(frozen=True, slots=True)
+class PendingDm:
+    message_id: str
+    channel_id: str
+    author_id: str
+    text: str
+    started: bool = False
+
+
+class PendingDms:
+    """DMs core has accepted and not finished. Text is kept only until the turn ends.
+
+    A file path persists the queue (the Pi). ``None`` keeps it in RAM (Mac dev and the CLI).
+    """
+
+    def __init__(self, path: Path | None) -> None:
+        self._path = path
+        self._rows: dict[str, PendingDm] = {}
+        self._load()
+
+    def add(self, row: PendingDm) -> None:
+        self._rows[row.message_id] = row
+        self._save()
+
+    def remove(self, message_id: str) -> None:
+        if self._rows.pop(message_id, None) is not None:
+            self._save()
+
+    def mark_started(self, message_id: str) -> None:
+        row = self._rows.get(message_id)
+        if row is None or row.started:
+            return
+        self._rows[message_id] = PendingDm(row.message_id, row.channel_id, row.author_id, row.text, True)
+        self._save()
+
+    def started(self, message_id: str) -> bool:
+        row = self._rows.get(message_id)
+        return row is not None and row.started
+
+    def rows(self) -> tuple[PendingDm, ...]:
+        return tuple(self._rows.values())
+
+    def _load(self) -> None:
+        if self._path is None or not self._path.is_file():
+            return
+        try:
+            data = json.loads(self._path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            log.error("discord pending file unreadable")
+            return
+        rows = data.get("pending") if isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            return
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            message_id = row.get("message_id")
+            channel_id = row.get("channel_id")
+            author_id = row.get("author_id")
+            text = row.get("text")
+            if (
+                isinstance(message_id, str)
+                and _SNOWFLAKE.fullmatch(message_id)
+                and isinstance(channel_id, str)
+                and _SNOWFLAKE.fullmatch(channel_id)
+                and isinstance(author_id, str)
+                and _SNOWFLAKE.fullmatch(author_id)
+                and isinstance(text, str)
+                and text
+            ):
+                started = row.get("started") is True
+                self._rows[message_id] = PendingDm(message_id, channel_id, author_id, text, started)
+
+    def _save(self) -> None:
+        if self._path is None:
+            return
+        payload = {
+            "pending": [
+                {
+                    "message_id": row.message_id,
+                    "channel_id": row.channel_id,
+                    "author_id": row.author_id,
+                    "text": row.text,
+                    "started": row.started,
+                }
+                for row in self._rows.values()
+            ]
+        }
+        try:
+            self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            tmp = self._path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(payload, separators=(",", ":")) + "\n", encoding="utf-8")
+            tmp.chmod(0o600)
+            tmp.replace(self._path)
+            self._path.chmod(0o600)
+        except OSError:
+            log.error("discord pending file unwritable")
 
 
 class RateGate:

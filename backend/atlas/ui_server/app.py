@@ -161,6 +161,7 @@ class UiServer:
         self._voice_reachable = False  # True only after a successful ping of voice.sock
         self._closers: set[asyncio.Future[None]] = set()
         self._ever_online = False
+        self._privacy_known: set[str] = set()  # device ids announced to core, including failed clears
         self.core_connected = asyncio.Event()
         self._servers: list[Server] = []
         self._layouts_file = self.cfg.state_dir / "layouts.json"
@@ -549,6 +550,20 @@ class UiServer:
         reply = await self.core_call("privacy.announce", on=on, device_id=device_id)
         if reply is None or not reply.get("ok"):
             log.warning("privacy announce failed for %s", device_id)
+            self._privacy_known.add(device_id)
+            return
+        if live:
+            self._privacy_known.add(device_id)
+        else:
+            self._privacy_known.discard(device_id)
+
+    async def resync_privacy(self) -> None:
+        """Announce every live device, and clear devices that left while core was away."""
+        live = {slot.session.device.device_id for slot in self._slots.values()}
+        for device_id in sorted(live):
+            await self.announce_privacy(device_id)
+        for device_id in sorted(self._privacy_known - live):
+            await self.announce_privacy(device_id)
 
     async def core_call(self, op: str, **fields: Any) -> Json | None:
         core = self._core
@@ -784,7 +799,7 @@ class UiServer:
             await self.core_call(
                 "device.announce", device_id=slot.session.device.device_id, role=slot.session.device.role
             )
-            await self.announce_privacy(slot.session.device.device_id)
+        await self.resync_privacy()
         for slot in list(self._slots.values()):
             await slot.session.snapshot()
         if recovered:
