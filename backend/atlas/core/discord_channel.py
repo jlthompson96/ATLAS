@@ -220,6 +220,7 @@ class PendingDm:
     channel_id: str
     author_id: str
     text: str
+    started: bool = False
 
 
 class PendingDms:
@@ -240,6 +241,17 @@ class PendingDms:
     def remove(self, message_id: str) -> None:
         if self._rows.pop(message_id, None) is not None:
             self._save()
+
+    def mark_started(self, message_id: str) -> None:
+        row = self._rows.get(message_id)
+        if row is None or row.started:
+            return
+        self._rows[message_id] = PendingDm(row.message_id, row.channel_id, row.author_id, row.text, True)
+        self._save()
+
+    def started(self, message_id: str) -> bool:
+        row = self._rows.get(message_id)
+        return row is not None and row.started
 
     def rows(self) -> tuple[PendingDm, ...]:
         return tuple(self._rows.values())
@@ -272,7 +284,8 @@ class PendingDms:
                 and isinstance(text, str)
                 and text
             ):
-                self._rows[message_id] = PendingDm(message_id, channel_id, author_id, text)
+                started = row.get("started") is True
+                self._rows[message_id] = PendingDm(message_id, channel_id, author_id, text, started)
 
     def _save(self) -> None:
         if self._path is None:
@@ -284,6 +297,7 @@ class PendingDms:
                     "channel_id": row.channel_id,
                     "author_id": row.author_id,
                     "text": row.text,
+                    "started": row.started,
                 }
                 for row in self._rows.values()
             ]
