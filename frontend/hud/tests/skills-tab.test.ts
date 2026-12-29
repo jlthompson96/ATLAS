@@ -71,7 +71,10 @@ describe('the skills store methods', () => {
     expect(store.skills?.pending_count).toBe(1);
     store.apply(frame('privacy.mode', { on: true, reason: 'user' }));
     expect(store.skills).toBeNull();
+    expect(store.skillCleanup?.map((s) => s.id)).toEqual(['skill:row/1', 'skill:row/2']);
     expect((await store.listSkills()).code).toBe('PRIVACY_MODE');
+    expect((await store.rejectSkill('skill:row/1')).ok).toBe(true);
+    expect(store.skillCleanup?.map((s) => s.id)).toEqual(['skill:row/2']);
   });
 
   it('approve, edit and delete need the PIN and spend it', async () => {

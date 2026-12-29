@@ -72,13 +72,34 @@
 </script>
 
 {#if store.privacy.on}
-  <p class="lead">Privacy mode is on. Leave it to see skills.</p>
-  <p class="hint">Reject, disable and delete still work while privacy mode is on.</p>
-  <div class="actions">
-    {#if pending.length === 0 && listed}
-      <span class="hint">Pending drafts are hidden in privacy mode.</span>
-    {/if}
-  </div>
+  <p class="lead">Privacy mode is on. Leave it to see skill text.</p>
+  <p class="hint">Reject, disable and delete still work. Approve and edit need privacy mode off.</p>
+  {#if store.skillCleanup && store.skillCleanup.length > 0}
+    <ul class="rows" aria-label="Skills to clean up">
+      {#each store.skillCleanup as skill (skill.id)}
+        <li class="row">
+          <div class="meta">
+            <span class="badge">{skill.status}</span>
+            <span>{skill.id}</span>
+          </div>
+          <div class="row-actions">
+            {#if skill.status === 'draft'}
+              <button class="btn" type="button" disabled={busy} onclick={() => void run(() => store.rejectSkill(skill.id))}>Reject</button>
+            {/if}
+            {#if skill.status === 'active'}
+              <button class="btn" type="button" disabled={busy} onclick={() => void run(() => store.disableSkill(skill.id, true))}>Disable</button>
+            {/if}
+            {#if skill.status === 'disabled'}
+              <button class="btn" type="button" disabled={busy} onclick={() => void run(() => store.disableSkill(skill.id, false))}>Enable</button>
+            {/if}
+            <button class="btn danger" type="button" disabled={busy} onclick={() => startPin('delete', skill.id)}>Delete…</button>
+          </div>
+        </li>
+      {/each}
+    </ul>
+  {:else}
+    <p class="hint">Open this tab before privacy mode to clean up skills by id.</p>
+  {/if}
 {:else}
   <p class="lead">
     Procedures ATLAS drafted from your words and the tools that ran. Nothing goes live until you approve it.

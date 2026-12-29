@@ -14,6 +14,16 @@ def _terms(text: str) -> set[str]:
     return {term for term in _TERM_RE.findall(text.casefold()) if term not in _QUERY_STOP}
 
 
+def _keyword_hit(keyword: str, body: str, words: set[str]) -> bool:
+    """A keyword hits when the whole phrase is in the utterance, or a single term matches."""
+    key = " ".join(keyword.split()).casefold()
+    if not key:
+        return False
+    if " " in key:
+        return key in body
+    return key in words
+
+
 def match_skill(store: SkillStore, utterance: str) -> Skill | None:
     """The best active skill for this utterance, or None."""
     body = " ".join(utterance.split()).casefold()
@@ -24,7 +34,7 @@ def match_skill(store: SkillStore, utterance: str) -> Skill | None:
     best: tuple[int, int, int, int, Skill] | None = None
     for skill in store.active():
         trigger_hits = sum(1 for phrase in skill.triggers if phrase.casefold() in body)
-        keyword_hits = len(words & {k.casefold() for k in skill.keywords})
+        keyword_hits = sum(1 for keyword in skill.keywords if _keyword_hit(keyword, body, words))
         if trigger_hits == 0 and keyword_hits < 2:
             continue
         fts = ranked.get(skill.skill_id, 10_000)

@@ -191,6 +191,11 @@ export class HudStore {
    * Dropped in privacy mode. Skill text is sensitive: plain text only, never logged or persisted.
    */
   skills = $state<SkillListed | null>(null);
+  /**
+   * Skill ids and statuses kept in privacy mode so reject, disable and delete can still run.
+   * Descriptions, triggers and steps are dropped with `skills`.
+   */
+  skillCleanup = $state<{ id: string; status: 'draft' | 'active' | 'disabled' }[] | null>(null);
   /** Resolves the in-flight memory export. The markdown is not kept on the store. */
   private exportWait: ((file: MemoryExportFile | null) => void) | null = null;
   pttActive = $state(false);
@@ -365,6 +370,7 @@ export class HudStore {
           this.devices = null;
           this.memories = null;
           this.history = null;
+          this.skillCleanup = this.skills?.skills.map((skill) => ({ id: skill.id, status: skill.status })) ?? this.skillCleanup;
           this.skills = null;
           this.trails = {};
           this.exportWait?.(null);
@@ -542,6 +548,7 @@ export class HudStore {
       this.devices = null;
       this.memories = null;
       this.history = null;
+      this.skillCleanup = this.skills?.skills.map((skill) => ({ id: skill.id, status: skill.status })) ?? this.skillCleanup;
       this.skills = null;
       this.trails = {};
       this.clearPin();
@@ -1117,18 +1124,27 @@ export class HudStore {
 
   async rejectSkill(id: string): Promise<Outcome> {
     const r = await this.ask('skill.reject', { id }, { silent: true });
-    if ((r.ok || r.code === 'UNKNOWN_SKILL') && this.skills) {
-      this.skills = {
-        ...this.skills,
-        skills: this.skills.skills.filter((skill) => skill.id !== id),
-        pending_count: Math.max(0, this.skills.pending_count - 1)
-      };
+    if (r.ok || r.code === 'UNKNOWN_SKILL') {
+      if (this.skills) {
+        this.skills = {
+          ...this.skills,
+          skills: this.skills.skills.filter((skill) => skill.id !== id),
+          pending_count: Math.max(0, this.skills.pending_count - 1)
+        };
+      }
+      if (this.skillCleanup) this.skillCleanup = this.skillCleanup.filter((skill) => skill.id !== id);
     }
     return r;
   }
 
   async disableSkill(id: string, disabled: boolean): Promise<Outcome> {
-    return this.ask('skill.disable', { id, disabled }, { silent: true });
+    const r = await this.ask('skill.disable', { id, disabled }, { silent: true });
+    if (r.ok && this.skillCleanup) {
+      this.skillCleanup = this.skillCleanup.map((skill) =>
+        skill.id === id ? { ...skill, status: disabled ? 'disabled' : 'active' } : skill
+      );
+    }
+    return r;
   }
 
   async deleteSkill(id: string): Promise<Outcome> {
@@ -1136,8 +1152,9 @@ export class HudStore {
     const token = this.stepUp.token;
     this.stepUp = null;
     const r = await this.ask('skill.delete', { id, step_up_token: token }, { silent: true });
-    if ((r.ok || r.code === 'UNKNOWN_SKILL') && this.skills) {
-      this.skills = { ...this.skills, skills: this.skills.skills.filter((skill) => skill.id !== id) };
+    if (r.ok || r.code === 'UNKNOWN_SKILL') {
+      if (this.skills) this.skills = { ...this.skills, skills: this.skills.skills.filter((skill) => skill.id !== id) };
+      if (this.skillCleanup) this.skillCleanup = this.skillCleanup.filter((skill) => skill.id !== id);
     }
     return r;
   }

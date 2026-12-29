@@ -588,6 +588,9 @@ class ControlServer:
         self._chat: list[tuple[str, tuple[PromptPart, ...]]] = []  # recent turns, parts only (not revealed text)
         self._turn_privacy = False  # the turn now running: privacy mode skips history
         self._last_trace: TurnTrace | None = None  # last planner turn, for skill drafts (RAM only)
+        self._drafted_trace: TurnTrace | None = None  # the trace a draft was already stored for
+        self._draft_lock = asyncio.Lock()
+        self._draft_task: asyncio.Task[None] | None = None
         self._listening: str | None = None  # device recording right now (voice.start .. voice.input/cancel)
         self._voice_rest: Json | None = None  # the resting state a voice turn returns to
         self._speaking: asyncio.Task[None] | None = None  # leaves `speaking` if voice.spoken never comes
@@ -1402,6 +1405,7 @@ class ControlServer:
         resting: dict[str, Any] | None = dict(rest if rest is not None else self._hub.model.state)
         spoken = 0
         try:
+            await self._wait_for_draft()
             emit = self._hub.emit
             await emit("transcript.final", {"utterance_id": uid, "role": "user", "text": text, "source": source})
             if talking:  # -> thinking first: listening -> speaking is not legal, and idle -> speaking isn't either
@@ -1415,6 +1419,7 @@ class ControlServer:
                 spoken += await self._say(f"a{self._utterance}", command, source)
                 self._remember(text, (TrustedText(command),))
                 self._record_turn(text, command, tainted=False)
+                self._last_trace = None
                 return
             if match_remember_how(text):
                 line = await self._draft_from_last(privacy=privacy)
@@ -1440,6 +1445,7 @@ class ControlServer:
                 spoken += await self._say(f"a{self._utterance}", local, source)
                 self._remember(text, (TrustedText(local),))
                 self._record_turn(text, local, tainted=False)
+                self._last_trace = None
                 return
             if self._hub.model.state["state"] != "thinking":
                 await emit("state.changed", {"state": "thinking"})
@@ -1450,6 +1456,7 @@ class ControlServer:
                 spoken += await self._say(f"a{self._utterance}", ready.line, source)
                 self._remember(text, (TrustedText(ready.line),))
                 self._record_turn(text, ready.line, tainted=False)
+                self._last_trace = None
                 return
             if hooks is not None:
                 resting = {"state": "idle"}  # the model answered, so whatever was wrong before is over
@@ -1505,6 +1512,7 @@ class ControlServer:
         log.info("writing request routed to queue_research: %s", out.code or "queued")
         self._remember(text, (TrustedText(line),))
         self._record_turn(text, line, tainted=False)
+        self._last_trace = None
         return line
 
     async def _ask(self, text: str, units: str = "metric", pin: str | None = None) -> Reply:
@@ -1531,28 +1539,50 @@ class ControlServer:
             tainted=tainted,
             privacy=self._turn_privacy,
             used_reader="ask_reader" in ran,
+            succeeded=outcome.phase is Phase.DONE,
         )
+        self._drafted_trace = None
         if self._last_trace.eligible and self._llm is not None:
-            self._spawn(self._auto_draft(self._last_trace))
+            task = asyncio.ensure_future(self._auto_draft(self._last_trace))
+            self._draft_task = task
+            self._background.add(task)
+            task.add_done_callback(self._background.discard)
         return reply
+
+    async def _wait_for_draft(self) -> None:
+        task = self._draft_task
+        if task is not None and not task.done():
+            await task
 
     async def _auto_draft(self, trace: TurnTrace) -> None:
         if self._llm is None or trace.privacy:
             return
-        await draft_skill(self._llm, self._orchestrator.deps.skills, trace)
+        async with self._draft_lock:
+            if self._drafted_trace is trace:
+                return
+            skill = await draft_skill(self._llm, self._orchestrator.deps.skills, trace)
+            if skill is not None:
+                self._drafted_trace = trace
 
     async def _draft_from_last(self, *, privacy: bool) -> str:
         sir = ", sir" if self._orchestrator.persona == "jarvis" else ""
         if privacy:
             return f"I don't draft skills in privacy mode{sir}."
+        await self._wait_for_draft()
         trace = self._last_trace
         if trace is None or not trace.eligible:
             return f"I don't have a recent procedure I can save{sir}."
+        if self._drafted_trace is trace:
+            return f"That procedure is already waiting in Settings, Skills{sir}."
         if self._llm is None:
             return f"The desktop isn't ready, so I can't draft a skill yet{sir}."
-        skill = await draft_skill(self._llm, self._orchestrator.deps.skills, trace)
-        if skill is None:
-            return f"I couldn't draft a skill from that{sir}."
+        async with self._draft_lock:
+            if self._drafted_trace is trace:
+                return f"That procedure is already waiting in Settings, Skills{sir}."
+            skill = await draft_skill(self._llm, self._orchestrator.deps.skills, trace)
+            if skill is None:
+                return f"I couldn't draft a skill from that{sir}."
+            self._drafted_trace = trace
         return f"I drafted a skill for you to review in Settings, Skills{sir}."
 
     async def _say(self, aid: str, reply: str | Reply, source: str = "text") -> int:

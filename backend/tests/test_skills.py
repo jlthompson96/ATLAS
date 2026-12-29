@@ -78,6 +78,22 @@ def test_matching_is_deterministic_and_ignores_disabled() -> None:
     store.close()
 
 
+def test_multi_word_keywords_match_the_utterance() -> None:
+    store = SkillStore(":memory:", Clock())
+    skill = store.insert_draft(
+        name="hevy-last",
+        description="Workout.",
+        triggers=["gym recap"],
+        keywords=["last workout", "hevy"],
+        steps=[SkillStep("get_time", "Date."), SkillStep("get_hevy", "Last workout.")],
+    )
+    assert skill is not None
+    store.set_status(skill.skill_id, "active")
+    hit = match_skill(store, "show my last workout from hevy")
+    assert hit is not None and hit.name == "hevy-last"
+    store.close()
+
+
 def test_draft_json_refuses_unknown_tools_and_dollars() -> None:
     raw = (
         '{"name":"check-weather","description":"Weather.","triggers":["weather"],'
@@ -101,6 +117,9 @@ def test_draft_refuses_privacy_taint_reader_and_short_turns() -> None:
     assert not TurnTrace("what's the weather", ("get_time", "mcp_weather"), True, False, False).eligible
     assert not TurnTrace("read that mail", ("read_index", "ask_reader"), False, False, True).eligible
     assert not TurnTrace("what time is it", ("get_time",), False, False, False).eligible
+    assert not TurnTrace(
+        "what's the weather", ("get_time", "mcp_weather"), False, False, False, succeeded=False
+    ).eligible
     assert match_remember_how("remember how to do this")
     assert match_remember_how("please remember how to do that")
     assert not match_remember_how("remember that my name is Pat")
@@ -148,6 +167,20 @@ def test_privacy_remember_how_writes_nothing() -> None:
     async def go() -> None:
         core = build_core(peers=SameUserPeers())
         await core.control._run_text("remember how to do this", privacy=True)
+        assert core.runtime.skills.count() == 0
+
+    asyncio.run(go())
+
+
+def test_memory_command_clears_the_last_trace() -> None:
+    async def go() -> None:
+        core = build_core(peers=SameUserPeers())
+        core.control._last_trace = TurnTrace(
+            "what's the weather today", ("get_time", "mcp_weather"), False, False, False
+        )
+        await core.control._run_text("what do you remember")
+        assert core.control._last_trace is None
+        await core.control._run_text("remember how to do this")
         assert core.runtime.skills.count() == 0
 
     asyncio.run(go())

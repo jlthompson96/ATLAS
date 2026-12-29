@@ -56,11 +56,13 @@ class TurnTrace:
     tainted: bool
     privacy: bool
     used_reader: bool
+    succeeded: bool = True
 
     @property
     def eligible(self) -> bool:
         return (
-            not self.privacy
+            self.succeeded
+            and not self.privacy
             and not self.tainted
             and not self.used_reader
             and len(self.tools) >= MIN_TOOLS
