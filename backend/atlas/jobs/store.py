@@ -10,11 +10,12 @@ import logging
 import sqlite3
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime, tzinfo
 from pathlib import Path
 from typing import Any, Final, Literal
 
 from atlas.jobs.parse import MAX_PROMPT, MIN_PROMPT, JobDraft
-from atlas.jobs.schedule import GRACE_MS, Recurrence
+from atlas.jobs.schedule import GRACE_MS, Recurrence, next_run_at, to_ms
 
 log = logging.getLogger("atlas.jobs")
 
@@ -111,8 +112,9 @@ def job_payload(job: Job) -> dict[str, Any]:
 
 
 class JobStore:
-    def __init__(self, path: Path | str, clock_ms: Callable[[], int]) -> None:
+    def __init__(self, path: Path | str, clock_ms: Callable[[], int], tz: tzinfo | None = None) -> None:
         self._clock = clock_ms
+        self._tz = tz or datetime.now().astimezone().tzinfo
         self._file = str(path) != ":memory:"
         if self._file:
             Path(path).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -201,6 +203,7 @@ class JobStore:
             return None
         if self.active_count() >= MAX_ACTIVE:
             return None
+        self._recompute_next(job)
         return self._set_status(job_id, "active")
 
     def pause(self, job_id: int, paused: bool) -> Job | None:
@@ -253,13 +256,39 @@ class JobStore:
         if not MIN_PROMPT <= len(prompt) <= MAX_PROMPT or not title or "$" in prompt or "$" in title:
             return None
         now = self._clock()
+        next_ms = job.next_run_at_ms
+        if hour != job.hour or minute != job.minute:
+            stamp = datetime.fromtimestamp(now / 1000, tz=self._tz)
+            next_ms = to_ms(
+                next_run_at(
+                    stamp,
+                    recurrence=job.recurrence,
+                    hour=hour,
+                    minute=minute,
+                    weekday=job.weekday,
+                )
+            )
         with self._db:
             self._db.execute(
-                "UPDATE jobs SET title = ?, prompt = ?, hour = ?, minute = ?, skill_id = ?, updated_at_ms = ? "
-                "WHERE id = ?",
-                (title[:MAX_PROMPT], prompt, hour, minute, skill_id, now, job_id),
+                "UPDATE jobs SET title = ?, prompt = ?, hour = ?, minute = ?, skill_id = ?, "
+                "next_run_at_ms = ?, updated_at_ms = ? WHERE id = ?",
+                (title[:MAX_PROMPT], prompt, hour, minute, skill_id, next_ms, now, job_id),
             )
         return self.get(job_id)
+
+    def _recompute_next(self, job: Job) -> None:
+        stamp = datetime.fromtimestamp(self._clock() / 1000, tz=self._tz)
+        next_ms = to_ms(
+            next_run_at(
+                stamp,
+                recurrence=job.recurrence,
+                hour=job.hour,
+                minute=job.minute,
+                weekday=job.weekday,
+            )
+        )
+        with self._db:
+            self._db.execute("UPDATE jobs SET next_run_at_ms = ? WHERE id = ?", (next_ms, job.job_id))
 
     def mark_run(
         self,

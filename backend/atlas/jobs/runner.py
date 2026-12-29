@@ -67,6 +67,7 @@ class JobRunner:
         power: PowerController | None = None,
         clock: _Clock | None = None,
         busy: Callable[[], bool] | None = None,
+        hold: Callable[[bool], None] | None = None,
         poll_s: float = POLL_S,
     ) -> None:
         self._store = store
@@ -78,6 +79,7 @@ class JobRunner:
         self._power = power
         self._clock: _Clock = clock or SystemJobClock()
         self._busy = busy or (lambda: False)
+        self._hold = hold
         self._poll_s = max(0.01, poll_s)
         self._running = False
         self._wake_failures = 0
@@ -106,7 +108,7 @@ class JobRunner:
             if job.status != "active" or job.recurrence == "once":
                 continue
             due = datetime.fromtimestamp(job.next_run_at_ms / 1000, tz=now.tzinfo)
-            if due <= now and job.next_run_at_ms + GRACE_MS < now_ms:
+            if due <= now:
                 nxt = skip_missed_recurring(
                     now,
                     due,
@@ -136,16 +138,24 @@ class JobRunner:
             await self.catch_up()
             return
         self._running = True
+        if self._hold is not None:
+            self._hold(True)
         try:
             await self._run_one(job)
         finally:
+            if self._hold is not None:
+                self._hold(False)
             self._running = False
 
     async def _run_one(self, job: Job) -> None:
         if job.needs_model:
-            ready = await self._ensure_host_ready()
+            ready = await self._ensure_host_ready(job)
             if not ready:
                 return
+            live = self._store.get(job.job_id)
+            if live is None or live.status != "active":
+                return
+            job = live
             text = await self._run_briefing(job)
             level = "info" if text else "warn"
             body = text or COULD_NOT_RUN
@@ -195,25 +205,26 @@ class JobRunner:
             return self._reply_text(outcome.reply)[:200]
         return ""
 
-    async def _ensure_host_ready(self) -> bool:
+    async def _ensure_host_ready(self, job: Job) -> bool:
         if self._power is None:
             return True
+        self._wake_failures = 0
         state = await self._power.state()
         if state is PowerState.UP:
-            self._wake_failures = 0
             return True
         while self._wake_failures < 3:
+            live = self._store.get(job.job_id)
+            if live is None or live.status != "active":
+                return False
             result = await self._power.wake(WakeReason.INTERACTIVE)
             if isinstance(result, WakeRefused):
                 if result.reason is WakeRefusal.ALREADY_UP:
-                    self._wake_failures = 0
                     return True
-                await self._record_wake_failure()
+                await self._record_wake_failure(job)
                 continue
             if await self._wait_for_up(result):
-                self._wake_failures = 0
                 return True
-            await self._record_wake_failure()
+            await self._record_wake_failure(job)
         return False
 
     async def _wait_for_up(self, attempt: WakeAttempt) -> bool:
@@ -232,7 +243,7 @@ class JobRunner:
             await finish(attempt, ok=False, stage="link", code="WAKE_FAILED")
         return False
 
-    async def _record_wake_failure(self) -> None:
+    async def _record_wake_failure(self, job: Job) -> None:
         self._wake_failures += 1
         if self._wake_failures < 3:
             offset_min = WAKE_RETRY_OFFSETS_MIN[self._wake_failures - 1]
@@ -240,10 +251,8 @@ class JobRunner:
             await self._clock.sleep(offset_min * 60)
             return
         log.error("jobs: host failed to wake 3 times")
-        jobs, _ = self._store.list_jobs()
-        due = [job for job in jobs if job.status == "active" and job.needs_model]
-        target = due[0] if due else None
-        if target is not None:
+        target = self._store.get(job.job_id)
+        if target is not None and target.status == "active":
             now_ms = self._clock.wall_ms()
             now = self._clock.now()
             done = target.recurrence == "once"
@@ -268,7 +277,6 @@ class JobRunner:
                 done=done,
             )
             await self._notice(target, "failed", "warn", COULD_NOT_RUN)
-        self._wake_failures = 0
 
     async def _notice(self, job: Job, kind: str, level: str, text: str) -> None:
         await self._emit(

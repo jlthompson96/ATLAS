@@ -634,6 +634,7 @@ class ControlServer:
             reply_text=lambda parts: reply_text(parts, store).text,
             power=power,
             busy=lambda: self._busy,
+            hold=self._hold_job,
         )
         self._orchestrator.inject_memory = self._memory_settings.inject
         self._chat: list[tuple[str, tuple[PromptPart, ...]]] = []  # recent turns, parts only (not revealed text)
@@ -803,6 +804,9 @@ class ControlServer:
                 await self.maybe_write_episode()
             except Exception as exc:  # the loop must outlive one bad pass; never the text
                 log.error("memory: episode check failed: %s", type(exc).__name__)
+
+    def _hold_job(self, held: bool) -> None:
+        self._busy = held
 
     def _llm_up(self) -> bool:
         """The desktop's model answered the last status round. Checking this never wakes the desktop."""
@@ -1407,7 +1411,7 @@ class ControlServer:
         """Parse a job request. Pending until HUD approval. Privacy mode writes nothing."""
         sir = ", sir" if self._orchestrator.persona == "jarvis" else ""
         draft = parse_job(text, now=datetime.fromtimestamp(self._clock() / 1000).astimezone())
-        if draft is None and looks_like_job(text) and not privacy and self._llm is not None:
+        if draft is None and looks_like_job(text) and not privacy and self._llm is not None and self._llm_up():
             draft = await self._parse_job_with_model(text)
         if draft is None:
             return None

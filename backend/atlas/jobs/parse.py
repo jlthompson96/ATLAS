@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Final, Literal
 
 from atlas.jobs.schedule import DEFAULT_HOUR, DEFAULT_MINUTE, WEEKDAYS, Recurrence, local_now, next_run_at, to_ms
@@ -26,8 +26,9 @@ _LEAD: Final = re.compile(
 )
 _TRAIL: Final = re.compile(r"[\s.!?]+$")
 _LOOKS: Final = re.compile(
-    r"\b(?:remind me|every weekday|every day|every monday|every tuesday|every wednesday|"
-    r"every thursday|every friday|every saturday|every sunday|give me a briefing|briefing)\b",
+    r"\b(?:remind me\s+(?:today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|at\s+\d)|"
+    r"every weekday|every day|every monday|every tuesday|every wednesday|"
+    r"every thursday|every friday|every saturday|every sunday|give me a briefing)\b",
     re.IGNORECASE,
 )
 _REMIND: Final = re.compile(
@@ -121,7 +122,7 @@ def parse_model_json(raw: str, *, source_text: str, now: datetime | None = None)
     prompt = " ".join(prompt.split()).strip()
     if not MIN_PROMPT <= len(prompt) <= MAX_PROMPT:
         return None
-    if prompt.casefold() not in source_text.casefold() and kind == "reminder":
+    if not _prompt_from_user(prompt, source_text, kind):
         return None
     if recurrence not in ("once", "daily", "weekdays", "weekly"):
         return None
@@ -203,10 +204,10 @@ def _reminder(body: str, *, source: str, now: datetime) -> JobDraft | None:
         if day in WEEKDAYS:
             weekday = WEEKDAYS[day]
         elif day == "tomorrow":
-            nxt = next_run_at(now, recurrence="once", hour=hour, minute=minute, weekday=None)
+            slot = (now + timedelta(days=1)).replace(hour=hour, minute=minute, second=0, microsecond=0)
             if not MIN_PROMPT <= len(text) <= MAX_PROMPT:
                 return None
-            return _once(text, source, hour, minute, None, to_ms(nxt))
+            return _once(text, source, hour, minute, None, to_ms(slot))
         elif day == "today":
             slot = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
             if slot <= now:
@@ -220,10 +221,8 @@ def _reminder(body: str, *, source: str, now: datetime) -> JobDraft | None:
                 return None
             return _once(text, source, hour, minute, None, to_ms(nxt))
     else:
-        text = body
-        if text.casefold().startswith("to "):
-            text = text[3:].strip()
-        weekday = None
+        # A reminder needs a day or a clock time. "remind me what we discussed" is recall, not a job.
+        return None
     if not MIN_PROMPT <= len(text) <= MAX_PROMPT:
         return None
     nxt = next_run_at(now, recurrence="once", hour=hour, minute=minute, weekday=weekday)
@@ -263,6 +262,19 @@ def _parse_time(raw: str | None) -> tuple[int, int] | None:
     elif not 0 <= hour <= 23:
         return None
     return hour, minute
+
+
+def _prompt_from_user(prompt: str, source_text: str, kind: str) -> bool:
+    folded = prompt.casefold()
+    source = source_text.casefold()
+    if folded in source:
+        return True
+    if kind != "briefing" or not folded.startswith("give me a briefing"):
+        return False
+    topic = folded.removeprefix("give me a briefing").strip()
+    if topic.startswith("on ") or topic.startswith("about "):
+        topic = topic.split(" ", 1)[1].strip()
+    return not topic or topic in source
 
 
 def draft_payload(draft: JobDraft) -> dict[str, Any]:
