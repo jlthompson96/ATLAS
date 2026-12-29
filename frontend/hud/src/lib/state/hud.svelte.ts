@@ -15,6 +15,8 @@ import type {
   HistoryFound,
   SkillListed,
   SkillEdit,
+  JobListed,
+  JobEdit,
   MemoryListed,
   MemoryReviewListed,
   MemorySettingsSet,
@@ -205,6 +207,15 @@ export class HudStore {
    * Pending ids and kinds kept in privacy mode so reject can still run. Text is dropped.
    */
   pendingCleanup = $state<{ id: string; kind: 'add' | 'edit' | 'merge' | 'expire' }[] | null>(null);
+  /**
+   * Jobs (events.v1 1.21.0): pending, active, paused and done jobs from the last `job.list`.
+   * Dropped in privacy mode. Job text is sensitive: plain text only, never logged or persisted.
+   */
+  jobs = $state<JobListed | null>(null);
+  /**
+   * Job ids and statuses kept in privacy mode so pause, reject and delete can still run.
+   */
+  jobCleanup = $state<{ id: string; status: 'pending' | 'active' | 'paused' | 'done' }[] | null>(null);
   /** Resolves the in-flight memory export. The markdown is not kept on the store. */
   private exportWait: ((file: MemoryExportFile | null) => void) | null = null;
   pttActive = $state(false);
@@ -383,6 +394,8 @@ export class HudStore {
           this.skills = null;
           this.rememberPendingCleanup();
           this.pendingMemories = null;
+          this.rememberJobCleanup();
+          this.jobs = null;
           this.trails = {};
           this.exportWait?.(null);
           this.exportWait = null;
@@ -448,6 +461,17 @@ export class HudStore {
           this.skills = msg.payload;
           this.rememberSkillCleanup();
         }
+        break;
+      case 'job.listed':
+        if (this.privacy.on) {
+          this.jobCleanup = msg.payload.jobs.map((job) => ({ id: job.id, status: job.status }));
+        } else {
+          this.jobs = msg.payload;
+          this.rememberJobCleanup();
+        }
+        break;
+      case 'job.notice':
+        if (!this.privacy.on) this.notify(msg.payload.level === 'warn' ? 'warn' : 'info', msg.payload.text);
         break;
       case 'memory.review.listed':
         if (this.privacy.on) {
@@ -1237,6 +1261,78 @@ export class HudStore {
         };
       }
       if (this.pendingCleanup) this.pendingCleanup = this.pendingCleanup.filter((item) => item.id !== id);
+    }
+    return r;
+  }
+
+  get canManageJobs(): boolean {
+    return this.device?.role === 'remote';
+  }
+
+  async listJobs(): Promise<Outcome> {
+    if (this.privacy.on) return fail('PRIVACY_MODE', 'Privacy mode is on. Leave it to see jobs.');
+    return this.ask('job.list', {}, { silent: true });
+  }
+
+  private rememberJobCleanup(): void {
+    if (!this.jobs) return;
+    this.jobCleanup = this.jobs.jobs.map((job) => ({ id: job.id, status: job.status }));
+  }
+
+  async approveJob(id: string): Promise<Outcome> {
+    if (!this.stepUp || !this.stepUpValid) return fail('STEP_UP_REQUIRED', REQUEST_RESULT_MESSAGES.STEP_UP_REQUIRED ?? 'Enter your PIN.');
+    const token = this.stepUp.token;
+    this.stepUp = null;
+    const r = await this.ask('job.approve', { id, step_up_token: token }, { silent: true });
+    if (r.ok && this.jobs) {
+      this.jobs = {
+        ...this.jobs,
+        jobs: this.jobs.jobs.map((job) => (job.id === id ? { ...job, status: 'active' } : job)),
+        pending_count: Math.max(0, this.jobs.pending_count - 1)
+      };
+      this.rememberJobCleanup();
+    }
+    return r;
+  }
+
+  async editJob(id: string, changes: Omit<JobEdit, 'id' | 'step_up_token'>): Promise<Outcome> {
+    if (!this.stepUp || !this.stepUpValid) return fail('STEP_UP_REQUIRED', REQUEST_RESULT_MESSAGES.STEP_UP_REQUIRED ?? 'Enter your PIN.');
+    const token = this.stepUp.token;
+    this.stepUp = null;
+    return this.ask('job.edit', { id, step_up_token: token, ...changes }, { silent: true });
+  }
+
+  async pauseJob(id: string, paused: boolean): Promise<Outcome> {
+    const r = await this.ask('job.pause', { id, paused }, { silent: true });
+    if (r.ok && this.jobCleanup) {
+      this.jobCleanup = this.jobCleanup.map((job) => (job.id === id ? { ...job, status: paused ? 'paused' : 'active' } : job));
+    }
+    return r;
+  }
+
+  async rejectJob(id: string): Promise<Outcome> {
+    const r = await this.ask('job.reject', { id }, { silent: true });
+    if (r.ok || r.code === 'UNKNOWN_JOB') {
+      if (this.jobs) {
+        this.jobs = {
+          ...this.jobs,
+          jobs: this.jobs.jobs.filter((job) => job.id !== id),
+          pending_count: Math.max(0, this.jobs.pending_count - 1)
+        };
+      }
+      if (this.jobCleanup) this.jobCleanup = this.jobCleanup.filter((job) => job.id !== id);
+    }
+    return r;
+  }
+
+  async deleteJob(id: string): Promise<Outcome> {
+    if (!this.stepUp || !this.stepUpValid) return fail('STEP_UP_REQUIRED', REQUEST_RESULT_MESSAGES.STEP_UP_REQUIRED ?? 'Enter your PIN.');
+    const token = this.stepUp.token;
+    this.stepUp = null;
+    const r = await this.ask('job.delete', { id, step_up_token: token }, { silent: true });
+    if (r.ok || r.code === 'UNKNOWN_JOB') {
+      if (this.jobs) this.jobs = { ...this.jobs, jobs: this.jobs.jobs.filter((job) => job.id !== id) };
+      if (this.jobCleanup) this.jobCleanup = this.jobCleanup.filter((job) => job.id !== id);
     }
     return r;
   }

@@ -17,6 +17,7 @@
   import DevicesDialog from './DevicesDialog.svelte';
   import LayoutEditor from './LayoutEditor.svelte';
   import MemoryTab from './MemoryTab.svelte';
+  import JobsTab from './JobsTab.svelte';
   import SkillsTab from './SkillsTab.svelte';
   import { downloadMarkdown } from './download';
   import Modal from './Modal.svelte';
@@ -27,12 +28,14 @@
 
   let editing = $state(false);
   let devicesOpen = $state(false);
-  let tab = $state<'display' | 'activity' | 'memory' | 'skills'>('display');
+  let tab = $state<'display' | 'activity' | 'memory' | 'skills' | 'jobs'>('display');
   const pendingSkills = $derived(store.skills?.pending_count ?? 0);
+  const pendingJobs = $derived(store.jobs?.pending_count ?? 0);
   const pendingMemories = $derived(store.pendingMemories?.pending_count ?? 0);
 
   onMount(() => {
     if (store.canManageSkills && !store.privacy.on) void store.listSkills();
+    if (store.canManageJobs && !store.privacy.on) void store.listJobs();
     if (store.canManageMemories && !store.privacy.on) void store.listPendingMemories();
   });
   let voiceNote = $state<string | null>(null);
@@ -140,6 +143,18 @@
           Skills{#if pendingSkills}<span class="badge">{pendingSkills}</span>{/if}
         </button>
       {/if}
+      {#if store.canManageJobs}
+        <button
+          type="button"
+          class="tab"
+          class:on={tab === 'jobs'}
+          role="tab"
+          aria-selected={tab === 'jobs'}
+          onclick={() => (tab = 'jobs')}
+        >
+          Jobs{#if pendingJobs}<span class="badge">{pendingJobs}</span>{/if}
+        </button>
+      {/if}
     </div>
 
     {#if tab === 'display'}
@@ -229,6 +244,8 @@
       <MemoryTab />
     {:else if tab === 'skills'}
       <SkillsTab />
+    {:else if tab === 'jobs'}
+      <JobsTab />
     {:else}
       <p class="lead">Parsed interaction journal — chat, research, approvals, and alerts from this ATLAS.</p>
       <ActivityJournal />

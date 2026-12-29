@@ -383,6 +383,7 @@ def build_core(
         research=runtime.research,
         auto_extract=auto_extract,
         llm=runtime.orchestrator.backend,  # episode notes, only once the model is already up (never a wake)
+        jobs=runtime.jobs,
     )
     return CoreStack(hub, runtime, approvals, stepups, devices, audit, control, exec_audit, fake_email, fake_discord)
 

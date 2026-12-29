@@ -284,3 +284,23 @@ def review_messages(utterances: Sequence[str], facts: Sequence[tuple[str, str]])
     else:
         body_lines.append("- (none)")
     return [Message(Role.SYSTEM, REVIEW_SYSTEM), Message(Role.USER, "\n".join(body_lines))]
+
+
+# --- job parse fallback (proposal 2026-12-29-jobs) ------------------------------------------
+
+JOB_SYSTEM: Final = (
+    "You parse one scheduled-job request for a home assistant. Reply with one JSON object and nothing else: "
+    '{"kind":"reminder"|"briefing","prompt":"...","recurrence":"once"|"daily"|"weekdays"|"weekly",'
+    '"hour":0-23,"minute":0-59,"weekday":0-6|null}. '
+    "The prompt must be taken from the user's own words. Do not copy mail, calendar, Discord, web, or reader text. "
+    "Do not include $. Hour and minute are local time. weekday is Monday=0 through Sunday=6, only for weekly or a "
+    "one-shot on a named day. A reminder does not need a model. A briefing does."
+)
+
+
+def job_parse_messages(user_text: str) -> list[Message]:
+    """The model call for a job parse fallback: the user's own line, nothing else."""
+    line = " ".join(user_text.split())
+    if not line:
+        raise ValueError("a job parse needs the user's words")
+    return [Message(Role.SYSTEM, JOB_SYSTEM), Message(Role.USER, f"User said: {line}")]

@@ -55,6 +55,7 @@ from atlas.llm.interface import (
 from atlas.memory.inject import injection_parts
 from atlas.memory.skill_inject import skill_parts
 from atlas.memory.skill_match import match_skill
+from atlas.memory.skills import Skill
 from atlas.policy.engine import ArgTaint, PolicyInput, Verdict, decide
 from atlas.policy.types import Context
 
@@ -209,6 +210,7 @@ class Orchestrator:
         history: Sequence[tuple[str, tuple[PromptPart, ...]]] = (),
         units: str = "metric",
         pin: str | None = None,
+        attached_skill: Skill | None = None,
     ) -> Outcome:
         if context not in (Context.INTERACTIVE, Context.UNATTENDED):
             raise ValueError("the planner runs only in the interactive or unattended context")
@@ -248,6 +250,11 @@ class Orchestrator:
                 if guided is not None:
                     planner.add_user_parts(guided)
                     self._deps.skills.mark_used(matched.skill_id)
+        elif attached_skill is not None and attached_skill.status == "active":
+            guided = skill_parts(attached_skill)
+            if guided is not None:
+                planner.add_user_parts(guided)
+                self._deps.skills.mark_used(attached_skill.skill_id)
         for earlier, reply in tuple(history)[-MAX_HISTORY_TURNS:]:
             if isinstance(earlier, str) and earlier:
                 planner.add_exchange(earlier, reply)

@@ -1,0 +1,291 @@
+"""Deterministic parsing of job requests from Joey's own words.
+
+The grammar is the whole utterance after a polite lead-in is stripped. The stored prompt is a
+slice of what he said. Nothing here reads tool output, mail, Discord, calendar, or research.
+The model is only a fallback (``parse_model_json``), and code still validates that JSON.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, Final, Literal
+
+from atlas.jobs.schedule import DEFAULT_HOUR, DEFAULT_MINUTE, WEEKDAYS, Recurrence, local_now, next_run_at, to_ms
+
+Kind = Literal["reminder", "briefing"]
+
+MAX_PROMPT: Final = 300
+MIN_PROMPT: Final = 2
+
+_LEAD: Final = re.compile(
+    r"^(?:(?:hey|ok|okay)\s+)?(?:atlas\s+)?(?:(?:please|could you|can you|would you)\s+)*",
+    re.IGNORECASE,
+)
+_TRAIL: Final = re.compile(r"[\s.!?]+$")
+_LOOKS: Final = re.compile(
+    r"\b(?:remind me\s+(?:today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|at\s+\d)|"
+    r"every weekday|every day|every monday|every tuesday|every wednesday|"
+    r"every thursday|every friday|every saturday|every sunday|give me a briefing)\b",
+    re.IGNORECASE,
+)
+_REMIND: Final = re.compile(
+    r"^remind me\s+(?:to\s+)?(?P<body>.+)$",
+    re.IGNORECASE,
+)
+_BRIEF: Final = re.compile(
+    r"^(?:every\s+(?P<rec>weekday|day|monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
+    r"(?:\s+at\s+(?P<time>\d{1,2}(?::\d{2})?\s*(?:am|pm)?))?"
+    r"\s*[,:]?\s*(?:give me a briefing|brief me|a briefing)(?:\s+(?:on|about)\s+(?P<topic>.+))?)$",
+    re.IGNORECASE,
+)
+_WHEN: Final = re.compile(
+    r"^(?:(?P<day>today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
+    r"(?:\s+at\s+(?P<time1>\d{1,2}(?::\d{2})?\s*(?:am|pm)?))?"
+    r"|at\s+(?P<time2>\d{1,2}(?::\d{2})?\s*(?:am|pm)?))"
+    r"(?:\s+to\s+|\s+)(?P<text>.+)$",
+    re.IGNORECASE,
+)
+_TIME: Final = re.compile(
+    r"^(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<ampm>am|pm)?$",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class JobDraft:
+    kind: Kind
+    title: str
+    prompt: str
+    recurrence: Recurrence
+    hour: int
+    minute: int
+    weekday: int | None
+    next_run_at_ms: int
+    needs_model: bool
+    source_text: str
+
+
+def _body(text: str) -> str:
+    return _LEAD.sub("", " ".join(text.split())).strip()
+
+
+def looks_like_job(text: str) -> bool:
+    if not text or len(text) > 2000 or "$" in text:
+        return False
+    return _LOOKS.search(_body(text)) is not None
+
+
+def parse_job(text: str, *, now: datetime | None = None) -> JobDraft | None:
+    """A reminder or briefing request in the user's own words, or None."""
+    if not text or len(text) > 2000 or "$" in text:
+        return None
+    body = _TRAIL.sub("", _body(text)).strip()
+    if not body:
+        return None
+    stamp = local_now(now)
+    brief = _BRIEF.match(body)
+    if brief is not None:
+        return _briefing(brief, source=text, now=stamp)
+    remind = _REMIND.match(body)
+    if remind is not None:
+        return _reminder(remind.group("body"), source=text, now=stamp)
+    return None
+
+
+def parse_model_json(raw: str, *, source_text: str, now: datetime | None = None) -> JobDraft | None:
+    """Closed JSON from the fallback model call. The prompt must come from Joey's words."""
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        match = re.search(r"\{.*\}", raw, re.DOTALL)
+        if match is None:
+            return None
+        try:
+            doc = json.loads(match.group(0))
+        except ValueError:
+            return None
+    if not isinstance(doc, dict):
+        return None
+    kind = doc.get("kind")
+    prompt = doc.get("prompt")
+    recurrence = doc.get("recurrence")
+    hour = doc.get("hour")
+    minute = doc.get("minute", 0)
+    weekday = doc.get("weekday")
+    if kind not in ("reminder", "briefing"):
+        return None
+    if not isinstance(prompt, str) or "$" in prompt:
+        return None
+    prompt = " ".join(prompt.split()).strip()
+    if not MIN_PROMPT <= len(prompt) <= MAX_PROMPT:
+        return None
+    if not _prompt_from_user(prompt, source_text, kind):
+        return None
+    if recurrence not in ("once", "daily", "weekdays", "weekly"):
+        return None
+    if not isinstance(hour, int) or isinstance(hour, bool) or not 0 <= hour <= 23:
+        return None
+    if not isinstance(minute, int) or isinstance(minute, bool) or not 0 <= minute <= 59:
+        return None
+    day: int | None
+    if weekday is None:
+        day = None
+    elif isinstance(weekday, int) and not isinstance(weekday, bool) and 0 <= weekday <= 6:
+        day = weekday
+    else:
+        return None
+    if recurrence == "weekly" and day is None:
+        return None
+    stamp = local_now(now)
+    nxt = next_run_at(stamp, recurrence=recurrence, hour=hour, minute=minute, weekday=day)
+    title = prompt if len(prompt) <= 80 else prompt[:77] + "..."
+    return JobDraft(
+        kind=kind,
+        title=title,
+        prompt=prompt,
+        recurrence=recurrence,
+        hour=hour,
+        minute=minute,
+        weekday=day,
+        next_run_at_ms=to_ms(nxt),
+        needs_model=kind == "briefing",
+        source_text=source_text,
+    )
+
+
+def _briefing(match: re.Match[str], *, source: str, now: datetime) -> JobDraft | None:
+    rec_word = match.group("rec").casefold()
+    clock = _parse_time(match.group("time")) if match.group("time") else (8, 0)
+    if clock is None:
+        return None
+    hour, minute = clock
+    topic = (match.group("topic") or "").strip()
+    prompt = "Give me a briefing" + (f" on {topic}" if topic else "")
+    if rec_word == "day":
+        recurrence: Recurrence = "daily"
+        weekday = None
+    elif rec_word == "weekday":
+        recurrence = "weekdays"
+        weekday = None
+    else:
+        recurrence = "weekly"
+        weekday = WEEKDAYS[rec_word]
+    nxt = next_run_at(now, recurrence=recurrence, hour=hour, minute=minute, weekday=weekday)
+    return JobDraft(
+        kind="briefing",
+        title=prompt[:80],
+        prompt=prompt[:MAX_PROMPT],
+        recurrence=recurrence,
+        hour=hour,
+        minute=minute,
+        weekday=weekday,
+        next_run_at_ms=to_ms(nxt),
+        needs_model=True,
+        source_text=source,
+    )
+
+
+def _reminder(body: str, *, source: str, now: datetime) -> JobDraft | None:
+    body = _TRAIL.sub("", body).strip()
+    when = _WHEN.match(body)
+    weekday: int | None = None
+    hour, minute = DEFAULT_HOUR, DEFAULT_MINUTE
+    if when is not None:
+        text = _TRAIL.sub("", when.group("text")).strip()
+        day = (when.group("day") or "").casefold()
+        clock = _parse_time(when.group("time1") or when.group("time2"))
+        if (when.group("time1") or when.group("time2")) and clock is None:
+            return None
+        if clock is not None:
+            hour, minute = clock
+        if day in WEEKDAYS:
+            weekday = WEEKDAYS[day]
+        elif day == "tomorrow":
+            slot = (now + timedelta(days=1)).replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if not MIN_PROMPT <= len(text) <= MAX_PROMPT:
+                return None
+            return _once(text, source, hour, minute, None, to_ms(slot))
+        elif day == "today":
+            slot = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if slot <= now:
+                return None
+            if not MIN_PROMPT <= len(text) <= MAX_PROMPT:
+                return None
+            return _once(text, source, hour, minute, None, to_ms(slot))
+        elif day == "":
+            nxt = next_run_at(now, recurrence="once", hour=hour, minute=minute, weekday=None)
+            if not MIN_PROMPT <= len(text) <= MAX_PROMPT:
+                return None
+            return _once(text, source, hour, minute, None, to_ms(nxt))
+    else:
+        # A reminder needs a day or a clock time. "remind me what we discussed" is recall, not a job.
+        return None
+    if not MIN_PROMPT <= len(text) <= MAX_PROMPT:
+        return None
+    nxt = next_run_at(now, recurrence="once", hour=hour, minute=minute, weekday=weekday)
+    return _once(text, source, hour, minute, weekday, to_ms(nxt))
+
+
+def _once(text: str, source: str, hour: int, minute: int, weekday: int | None, next_ms: int) -> JobDraft:
+    return JobDraft(
+        kind="reminder",
+        title=text if len(text) <= 80 else text[:77] + "...",
+        prompt=text,
+        recurrence="once",
+        hour=hour,
+        minute=minute,
+        weekday=weekday,
+        next_run_at_ms=next_ms,
+        needs_model=False,
+        source_text=source,
+    )
+
+
+def _parse_time(raw: str | None) -> tuple[int, int] | None:
+    if not raw:
+        return None
+    match = _TIME.match(raw.strip())
+    if match is None:
+        return None
+    hour = int(match.group("hour"))
+    minute = int(match.group("minute") or 0)
+    ampm = (match.group("ampm") or "").casefold()
+    if minute > 59:
+        return None
+    if ampm:
+        if not 1 <= hour <= 12:
+            return None
+        hour = (0 if hour == 12 else hour) if ampm == "am" else (12 if hour == 12 else hour + 12)
+    elif not 0 <= hour <= 23:
+        return None
+    return hour, minute
+
+
+def _prompt_from_user(prompt: str, source_text: str, kind: str) -> bool:
+    folded = prompt.casefold()
+    source = source_text.casefold()
+    if folded in source:
+        return True
+    if kind != "briefing" or not folded.startswith("give me a briefing"):
+        return False
+    topic = folded.removeprefix("give me a briefing").strip()
+    if topic.startswith("on ") or topic.startswith("about "):
+        topic = topic.split(" ", 1)[1].strip()
+    return not topic or topic in source
+
+
+def draft_payload(draft: JobDraft) -> dict[str, Any]:
+    return {
+        "kind": draft.kind,
+        "title": draft.title,
+        "prompt": draft.prompt,
+        "recurrence": draft.recurrence,
+        "hour": draft.hour,
+        "minute": draft.minute,
+        "weekday": draft.weekday,
+        "next_run_at_ms": draft.next_run_at_ms,
+        "needs_model": draft.needs_model,
+    }

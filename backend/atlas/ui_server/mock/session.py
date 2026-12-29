@@ -18,6 +18,8 @@ from decimal import Decimal
 from typing import Any, Final
 
 from atlas.core.taint import Provenance, Source, SourceKind, TaintedStr
+from atlas.jobs.parse import parse_job
+from atlas.jobs.store import JobStore, job_payload
 from atlas.memory.export import FILENAME, render_markdown
 from atlas.memory.history import HistoryStore, turn_payload
 from atlas.memory.pending import PendingItem, pending_payload
@@ -209,6 +211,20 @@ def mock_skills(clock_ms: Callable[[], int]) -> SkillStore:
     return store
 
 
+def mock_jobs(clock_ms: Callable[[], int]) -> JobStore:
+    """A RAM job store with a pending reminder and an active weekday briefing (events.v1 1.21.0)."""
+    store = JobStore(":memory:", clock_ms)
+    pending = parse_job("Remind me Friday to renew the registration")
+    active = parse_job("Every weekday at 8, give me a briefing")
+    if pending is not None:
+        store.insert_pending(pending)
+    if active is not None:
+        row = store.insert_pending(active)
+        if row is not None:
+            store.approve(row.job_id)
+    return store
+
+
 def _memory_row(memory_id: str) -> int:
     return int(memory_id.removeprefix("memory:row/"))
 
@@ -223,6 +239,10 @@ def _skill_row(skill_id: str) -> int:
 
 def _pending_row(pending_id: str) -> int:
     return int(pending_id.removeprefix("memory:pending/"))
+
+
+def _job_row(job_id: str) -> int:
+    return int(job_id.removeprefix("job:row/"))
 
 
 class Session:
@@ -266,6 +286,7 @@ class Session:
         self._memory, self._memory_settings = mock_memory(self.clock.now), MemorySettings()
         self._history = mock_history(self.clock.now)
         self._skills = mock_skills(self.clock.now)
+        self._jobs = mock_jobs(self.clock.now)
         self._pair_creates: list[int] = []
         self._failures = {"pin": 0, "passphrase": 0}
         self._client_seq = -1
@@ -1053,6 +1074,94 @@ class Session:
             await self._result(seq, True)
         else:
             await self._result(seq, False, "UNKNOWN_PENDING")
+
+    async def _job_ok(self, seq: int, *, private_ok: bool) -> bool:
+        if self.device["role"] != "remote":
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "Jobs aren't managed on this device")
+            return False
+        if not private_ok and self.model.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_JOBS)
+            return False
+        return True
+
+    async def _on_job_list(self, seq: int, p: Json) -> None:
+        if not await self._job_ok(seq, private_ok=False):
+            return
+        jobs, truncated = self._jobs.list_jobs()
+        await self._result(seq, True)
+        await self.emit(
+            "job.listed",
+            {
+                "jobs": [job_payload(job) for job in jobs],
+                "pending_count": self._jobs.pending_count(),
+                "truncated": truncated,
+            },
+        )
+
+    async def _on_job_approve(self, seq: int, p: Json) -> None:
+        if not await self._job_ok(seq, private_ok=False):
+            return
+        if not self._step_up_ok(p.get("step_up_token")):
+            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to approve a job")
+            return
+        self._tokens.pop(str(p["step_up_token"]), None)
+        job = self._jobs.get(_job_row(p["id"]))
+        if job is None:
+            await self._result(seq, False, "UNKNOWN_JOB")
+        elif job.status != "pending" or self._jobs.approve(job.job_id) is None:
+            await self._result(seq, False, "INVALID_MESSAGE")
+        else:
+            await self._result(seq, True)
+
+    async def _on_job_edit(self, seq: int, p: Json) -> None:
+        if not await self._job_ok(seq, private_ok=False):
+            return
+        if not self._step_up_ok(p.get("step_up_token")):
+            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to edit a job")
+            return
+        self._tokens.pop(str(p["step_up_token"]), None)
+        fields = {k: v for k, v in p.items() if k not in ("id", "step_up_token")}
+        if self._jobs.get(_job_row(p["id"])) is None:
+            await self._result(seq, False, "UNKNOWN_JOB")
+        elif self._jobs.edit(_job_row(p["id"]), fields) is None:
+            await self._result(seq, False, "INVALID_MESSAGE")
+        else:
+            await self._result(seq, True)
+
+    async def _on_job_pause(self, seq: int, p: Json) -> None:
+        if not await self._job_ok(seq, private_ok=True):
+            return
+        job = self._jobs.get(_job_row(p["id"]))
+        if job is None:
+            await self._result(seq, False, "UNKNOWN_JOB")
+        elif self._jobs.pause(job.job_id, bool(p["paused"])) is None:
+            await self._result(seq, False, "INVALID_MESSAGE")
+        else:
+            await self._result(seq, True)
+
+    async def _on_job_reject(self, seq: int, p: Json) -> None:
+        if not await self._job_ok(seq, private_ok=True):
+            return
+        job = self._jobs.get(_job_row(p["id"]))
+        if job is None:
+            await self._result(seq, False, "UNKNOWN_JOB")
+        elif job.status != "pending":
+            await self._result(seq, False, "INVALID_MESSAGE")
+        else:
+            self._jobs.delete(job.job_id)
+            await self._result(seq, True)
+
+    async def _on_job_delete(self, seq: int, p: Json) -> None:
+        if not await self._job_ok(seq, private_ok=True):
+            return
+        if not self._step_up_ok(p.get("step_up_token")):
+            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to delete a job")
+            return
+        self._tokens.pop(str(p["step_up_token"]), None)
+        if self._jobs.delete(_job_row(p["id"])):
+            await self._result(seq, True)
+        else:
+            await self._result(seq, False, "UNKNOWN_JOB")
 
     async def _on_task_trail_get(self, seq: int, p: Json) -> None:
         """events.v1 1.12.0: a made-up trail for any task the mock knows, shaped by its status and step."""
