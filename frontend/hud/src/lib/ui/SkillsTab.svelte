@@ -23,7 +23,10 @@
   const skills = $derived(listed?.skills ?? []);
   const pending = $derived(skills.filter((s) => s.status === 'draft'));
   const active = $derived(skills.filter((s) => s.status === 'active'));
+  const stale = $derived(skills.filter((s) => s.status === 'stale'));
   const disabled = $derived(skills.filter((s) => s.status === 'disabled'));
+  const archived = $derived(skills.filter((s) => s.status === 'archived'));
+  const duplicates = $derived(listed?.duplicates ?? []);
 
   onMount(() => {
     if (!store.privacy.on) void refresh();
@@ -86,11 +89,14 @@
             {#if skill.status === 'draft'}
               <button class="btn" type="button" disabled={busy} onclick={() => void run(() => store.rejectSkill(skill.id))}>Reject</button>
             {/if}
-            {#if skill.status === 'active'}
+            {#if skill.status === 'active' || skill.status === 'stale'}
               <button class="btn" type="button" disabled={busy} onclick={() => void run(() => store.disableSkill(skill.id, true))}>Disable</button>
             {/if}
             {#if skill.status === 'disabled'}
               <button class="btn" type="button" disabled={busy} onclick={() => void run(() => store.disableSkill(skill.id, false))}>Enable</button>
+            {/if}
+            {#if skill.status === 'archived'}
+              <button class="btn" type="button" disabled={busy} onclick={() => void run(() => store.restoreSkill(skill.id))}>Restore</button>
             {/if}
             <button class="btn danger" type="button" disabled={busy} onclick={() => startPin('delete', skill.id)}>Delete…</button>
           </div>
@@ -142,13 +148,18 @@
                   <button class="btn primary" type="button" disabled={busy} onclick={() => startPin('approve', skill.id)}>Approve…</button>
                   <button class="btn" type="button" disabled={busy} onclick={() => void run(() => store.rejectSkill(skill.id))}>Reject</button>
                 {/if}
-                {#if skill.status === 'active'}
+                {#if skill.status === 'active' || skill.status === 'stale'}
                   <button class="btn" type="button" disabled={busy} onclick={() => void run(() => store.disableSkill(skill.id, true))}>Disable</button>
                 {/if}
                 {#if skill.status === 'disabled'}
                   <button class="btn" type="button" disabled={busy} onclick={() => void run(() => store.disableSkill(skill.id, false))}>Enable</button>
                 {/if}
-                <button class="btn" type="button" disabled={busy} onclick={() => startEdit(skill)}>Edit…</button>
+                {#if skill.status === 'archived'}
+                  <button class="btn" type="button" disabled={busy} onclick={() => void run(() => store.restoreSkill(skill.id))}>Restore</button>
+                {/if}
+                {#if skill.status !== 'archived'}
+                  <button class="btn" type="button" disabled={busy} onclick={() => startEdit(skill)}>Edit…</button>
+                {/if}
                 <button class="btn danger" type="button" disabled={busy} onclick={() => startPin('delete', skill.id)}>Delete…</button>
               </div>
             {/if}
@@ -158,9 +169,26 @@
     {/if}
   {/snippet}
 
+  {#if duplicates.length > 0}
+    <h3 class="group">Possible duplicates</h3>
+    <p class="hint">Suggestions only. Nothing is merged or deleted.</p>
+    <ul class="rows" aria-label="Possible duplicate skills">
+      {#each duplicates as row (row.id)}
+        <li class="row">
+          <p class="text">{safeText(row.left_name, 40)} and {safeText(row.right_name, 40)} look alike.</p>
+          <div class="row-actions">
+            <button class="btn" type="button" disabled={busy} onclick={() => void run(() => store.dismissDuplicate(row.id))}>Dismiss</button>
+          </div>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+
   {@render group('Pending drafts', pending)}
   {@render group('Active', active)}
+  {@render group('Stale', stale)}
   {@render group('Disabled', disabled)}
+  {@render group('Archived', archived)}
   {#if listed?.truncated}<p class="hint">Showing the first {skills.length} skills.</p>{/if}
 {/if}
 

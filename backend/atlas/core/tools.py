@@ -58,6 +58,7 @@ from atlas.core.taint import (
 from atlas.egress.research_api import BUDGET_INTERACTIVE, BUDGET_UNATTENDED, ResearchGateway
 from atlas.llm.interface import LLMBackend, ToolSpec
 from atlas.memory.history import HistoryStore, clip
+from atlas.memory.learning import LearningLog
 from atlas.memory.skills import SkillStore
 from atlas.memory.store import MemoryStore
 from atlas.policy.engine import Allowlists, ArgTaint, Decision, ProposedAction
@@ -1299,6 +1300,7 @@ class ToolDeps:
     portfolio: PortfolioFigures = field(default_factory=PortfolioFigures)
     health: HealthFigures = field(default_factory=HealthFigures)
     mcp: SocketMcpLink | None = None
+    learning: LearningLog | None = None
 
 
 def all_tool_types() -> Sequence[type[Tool]]:

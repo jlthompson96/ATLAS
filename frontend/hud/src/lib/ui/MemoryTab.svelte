@@ -208,6 +208,39 @@
         <option value="30">30 days</option>
         <option value="90">90 days</option>
       </select>
+      <label for="mem-skill-stale">Mark unused skills stale after</label>
+      <select
+        id="mem-skill-stale"
+        class="input"
+        value={String(settings.skill_stale_days)}
+        disabled={busy}
+        onchange={(e) =>
+          void run(() =>
+            store.setMemorySettings({ skill_stale_days: Number(e.currentTarget.value) as 7 | 14 | 30 | 60 | 90 })
+          )}
+      >
+        <option value="7">7 days</option>
+        <option value="14">14 days</option>
+        <option value="30">30 days</option>
+        <option value="60">60 days</option>
+        <option value="90">90 days</option>
+      </select>
+      <label for="mem-skill-archive">Archive unused skills after</label>
+      <select
+        id="mem-skill-archive"
+        class="input"
+        value={String(settings.skill_archive_days)}
+        disabled={busy}
+        onchange={(e) =>
+          void run(() =>
+            store.setMemorySettings({ skill_archive_days: Number(e.currentTarget.value) as 30 | 60 | 90 | 180 })
+          )}
+      >
+        <option value="30">30 days</option>
+        <option value="60">60 days</option>
+        <option value="90">90 days</option>
+        <option value="180">180 days</option>
+      </select>
       <label for="mem-retention">Keep learned memories for</label>
       <select
         id="mem-retention"

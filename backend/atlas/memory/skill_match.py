@@ -1,6 +1,6 @@
 """Deterministic skill matching. The planner never chooses which skill applies.
 
-Only ``active`` skills are considered. A trigger phrase contained in the utterance wins; keyword
+Only ``active`` and ``stale`` skills are considered. Archived skills are ignored. A trigger phrase contained in the utterance wins; keyword
 overlap is next; FTS5 rank breaks ties. At most one skill is returned.
 """
 

@@ -128,7 +128,7 @@ describe('Settings → Jobs', () => {
     h.transport.reply = (type, _payload, seq) => {
       const ok = frame('request.result', { ref_seq: seq, ok: true });
       if (type === 'job.list') return [ok, frame('job.listed', listed())];
-      if (type === 'skill.list') return [ok, frame('skill.listed', { skills: [], pending_count: 0, truncated: false })];
+      if (type === 'skill.list') return [ok, frame('skill.listed', { skills: [], pending_count: 0, truncated: false, duplicates: [] })];
       if (type === 'memory.review.list') return [ok, frame('memory.review.listed', { items: [], pending_count: 0, truncated: false })];
       return [ok];
     };

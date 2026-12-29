@@ -12,7 +12,9 @@ and reads ``memory-settings.json`` beside it. A missing file means the defaults:
 * ``auto_extract_mode`` ``review``: extracted facts wait for approval. ``save`` writes them at once;
 * ``review_enabled`` on: after a quiet stretch, propose memory changes from recent history;
 * ``review_quiet_hours`` 2: hours with no turn before a review may run. 1, 2, 4 or 8;
-* ``pending_retention_days`` 30: how long a pending proposal lives. 7, 30 or 90.
+* ``pending_retention_days`` 30: how long a pending proposal lives. 7, 30 or 90;
+* ``skill_stale_days`` 30: unused active skills become stale. 7, 14, 30, 60 or 90;
+* ``skill_archive_days`` 60: unused skills are archived, never deleted. 30, 60, 90 or 180.
 
 A settings file written before ``auto_extract_mode`` existed loads as ``review``.
 
@@ -47,6 +49,8 @@ RETENTION_DAYS: Final = (7, 30, 90, 365)
 EPISODE_RETENTION_DAYS: Final = (7, 30, 90)
 HISTORY_RETENTION_DAYS: Final = (7, 30, 90, 365)
 PENDING_RETENTION_DAYS: Final = (7, 30, 90)
+SKILL_STALE_DAYS: Final = (7, 14, 30, 60, 90)
+SKILL_ARCHIVE_DAYS: Final = (30, 60, 90, 180)
 REVIEW_QUIET_HOURS: Final = (1, 2, 4, 8)
 EXTRACT_MODES: Final = ("review", "save")
 _FIELDS: Final = (
@@ -60,6 +64,8 @@ _FIELDS: Final = (
     "review_enabled",
     "review_quiet_hours",
     "pending_retention_days",
+    "skill_stale_days",
+    "skill_archive_days",
 )
 
 
@@ -75,6 +81,8 @@ class MemorySettings:
     review_enabled: bool = True
     review_quiet_hours: int = 2
     pending_retention_days: int = 30
+    skill_stale_days: int = 30
+    skill_archive_days: int = 60
 
     @property
     def extracted_ttl_ms(self) -> int:
@@ -108,6 +116,8 @@ class MemorySettings:
             "review_enabled": self.review_enabled,
             "review_quiet_hours": self.review_quiet_hours,
             "pending_retention_days": self.pending_retention_days,
+            "skill_stale_days": self.skill_stale_days,
+            "skill_archive_days": self.skill_archive_days,
         }
 
     def changed(self, fields: dict[str, Any]) -> MemorySettings:
@@ -153,8 +163,21 @@ class MemorySettings:
                 if isinstance(value, bool) or value not in PENDING_RETENTION_DAYS:
                     raise ValueError(key)
                 out = replace(out, pending_retention_days=int(value))
+            elif key == "skill_stale_days":
+                if isinstance(value, bool) or value not in SKILL_STALE_DAYS:
+                    raise ValueError(key)
+                out = replace(out, skill_stale_days=int(value))
+            elif key == "skill_archive_days":
+                if isinstance(value, bool) or value not in SKILL_ARCHIVE_DAYS:
+                    raise ValueError(key)
+                out = replace(out, skill_archive_days=int(value))
             else:
                 raise ValueError(key)
+        if out.skill_archive_days < out.skill_stale_days:
+            bumped = next((days for days in SKILL_ARCHIVE_DAYS if days >= out.skill_stale_days), None)
+            if bumped is None:
+                raise ValueError("skill_archive_days")
+            out = replace(out, skill_archive_days=bumped)
         return out
 
 

@@ -15,6 +15,7 @@ import type {
   HistoryFound,
   SkillListed,
   SkillEdit,
+  LearningTimelineListed,
   JobListed,
   JobEdit,
   MemoryListed,
@@ -198,7 +199,11 @@ export class HudStore {
    * Skill ids and statuses kept in privacy mode so reject, disable and delete can still run.
    * Descriptions, triggers and steps are dropped with `skills`.
    */
-  skillCleanup = $state<{ id: string; status: 'draft' | 'active' | 'disabled' }[] | null>(null);
+  skillCleanup = $state<{ id: string; status: 'draft' | 'active' | 'stale' | 'disabled' | 'archived' }[] | null>(null);
+  /**
+   * Learning timeline (events.v1 1.22.0). In privacy mode events keep structure and omit text.
+   */
+  timeline = $state<LearningTimelineListed | null>(null);
   /**
    * Pending memory proposals (events.v1 1.20.0). Dropped in privacy mode. Text is sensitive.
    */
@@ -453,6 +458,9 @@ export class HudStore {
         break;
       case 'history.found':
         if (!this.privacy.on) this.history = msg.payload;
+        break;
+      case 'learning.timeline.listed':
+        this.timeline = msg.payload;
         break;
       case 'skill.listed':
         if (this.privacy.on) {
@@ -1209,6 +1217,37 @@ export class HudStore {
       );
     }
     return r;
+  }
+
+  async restoreSkill(id: string): Promise<Outcome> {
+    const r = await this.ask('skill.restore', { id }, { silent: true });
+    if (r.ok && this.skills) {
+      this.skills = {
+        ...this.skills,
+        skills: this.skills.skills.map((skill) => (skill.id === id ? { ...skill, status: 'active' } : skill))
+      };
+      this.rememberSkillCleanup();
+    }
+    if (r.ok && this.skillCleanup) {
+      this.skillCleanup = this.skillCleanup.map((skill) => (skill.id === id ? { ...skill, status: 'active' } : skill));
+    }
+    return r;
+  }
+
+  async dismissDuplicate(id: string): Promise<Outcome> {
+    const r = await this.ask('skill.duplicate.dismiss', { id }, { silent: true });
+    if ((r.ok || r.code === 'UNKNOWN_PENDING') && this.skills) {
+      this.skills = { ...this.skills, duplicates: this.skills.duplicates.filter((row) => row.id !== id) };
+    }
+    return r;
+  }
+
+  get canSeeTimeline(): boolean {
+    return this.device?.role === 'remote';
+  }
+
+  async listTimeline(kind?: 'memory' | 'skill'): Promise<Outcome> {
+    return this.ask('learning.timeline', kind ? { kind } : {}, { silent: true });
   }
 
   async deleteSkill(id: string): Promise<Outcome> {

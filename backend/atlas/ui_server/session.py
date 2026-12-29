@@ -41,6 +41,7 @@ HISTORY_SEARCHES: Final = 30  # per device per minute (events.v1 1.18.0 history.
 SKILL_LISTS: Final = 30  # per device per minute (events.v1 1.19.0 skill.list)
 REVIEW_LISTS: Final = 30  # per device per minute (events.v1 1.20.0 memory.review.list)
 JOB_LISTS: Final = 30  # per device per minute (events.v1 1.21.0 job.list)
+TIMELINE_LISTS: Final = 30  # per device per minute (events.v1 1.22.0 learning.timeline)
 REAUTH_POLL_S: Final = 2.0  # a flow that can finish on its own (same machine): check its state this often
 INACTIVITY_S: Final = {"remote": 300.0, "kiosk": 600.0}  # PLAN.md section 4.6
 NO_ACTIVITY: Final = frozenset({"clock.ping", "sync.request"})
@@ -198,6 +199,7 @@ class Session:
         self._skill_lists: list[float] = []
         self._review_lists: list[float] = []
         self._job_lists: list[float] = []
+        self._timeline_lists: list[float] = []
         self._reauth_watch: asyncio.Task[None] | None = None
 
     # --- outgoing -------------------------------------------------------------------------------
@@ -883,12 +885,15 @@ class Session:
         if not isinstance(skills, list):
             log.error("skill list reply was malformed")
             return
+        raw_dups = reply.get("duplicates")
+        duplicates = raw_dups if isinstance(raw_dups, list) else []
         await self.emit(
             "skill.listed",
             {
-                "skills": skills[:50],
+                "skills": skills[:80],
                 "pending_count": int(reply.get("pending_count") or 0),
                 "truncated": reply.get("truncated") is True,
+                "duplicates": duplicates[:20],
             },
         )
 
@@ -921,6 +926,47 @@ class Session:
         if await self._skill_step_up(seq, p, "Enter your PIN to delete a skill") is None:
             return
         await self._forward(seq, "skill.delete", row=p["id"])
+
+    async def _on_skill_restore(self, seq: int, p: Json) -> None:
+        if await self._skill_device_ok(seq, private_ok=True):
+            await self._forward(seq, "skill.restore", row=p["id"])
+
+    async def _on_skill_duplicate_dismiss(self, seq: int, p: Json) -> None:
+        if await self._skill_device_ok(seq, private_ok=True):
+            await self._forward(seq, "skill.duplicate.dismiss", row=p["id"])
+
+    async def _on_learning_timeline(self, seq: int, p: Json) -> None:
+        if self.device.role != "remote":
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "The learning timeline isn't shown on this device")
+            return
+        now = self._mono()
+        self._timeline_lists = [t for t in self._timeline_lists if now - t < MEMORY_WINDOW_S]
+        if len(self._timeline_lists) >= TIMELINE_LISTS:
+            await self._result(seq, False, "RATE_LIMITED", "Too many timeline requests; try again in a minute")
+            return
+        self._timeline_lists.append(now)
+        fields: Json = {"hide_text": self.privacy["on"]}
+        if "kind" in p:
+            fields["kind"] = p["kind"]
+        reply = await self._forward(seq, "learning.timeline", **fields)
+        if reply is None:
+            return
+        events = reply.get("events")
+        if not isinstance(events, list):
+            log.error("learning timeline reply was malformed")
+            return
+        cleaned: list[Json] = []
+        for item in events[:100]:
+            if not isinstance(item, dict):
+                continue
+            row = dict(item)
+            if self.privacy["on"]:
+                row.pop("text", None)
+            cleaned.append(row)
+        await self.emit(
+            "learning.timeline.listed",
+            {"events": cleaned, "truncated": reply.get("truncated") is True},
+        )
 
     # --- learning review (events.v1 1.20.0) ---------------------------------------------------------
 

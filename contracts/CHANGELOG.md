@@ -2,6 +2,9 @@
 
 | Date | Contract | Revision | Change |
 |---|---|---|---|
+| 2026-12-29 | events.v1 | 1.22.0 | Proposal 2026-12-29-curation-timeline: client `skill.restore`, `skill.duplicate.dismiss`, `learning.timeline`; server `learning.timeline.listed`. Skill statuses `stale` and `archived`. `skill.listed` gains `duplicates`. `MemorySettings` gains `skill_stale_days` and `skill_archive_days`. Remote devices only. Timeline allowed in privacy mode with text omitted. Restore and dismiss need no PIN. |
+| 2026-12-29 | services.md | 1.21.0 | Same proposal: `core.sock` gains the three operations for `atlas-ui` only. atlas-core keeps `learning.sqlite3` in its `StateDirectory`. The curator runs daily without waking the desktop. |
+
 | 2026-12-29 | events.v1 | 1.21.0 | Proposal 2026-12-29-jobs: client `job.list`, `job.approve`, `job.edit`, `job.pause`, `job.reject`, `job.delete`; server `job.listed`, `job.notice`. Remote devices only; list, approve and edit refused in privacy mode; pause, reject and delete allowed; approve, edit and delete need a step-up token. New code `UNKNOWN_JOB`. Alert codes `JOB_DUE` and `JOB_FAILED` (generic messages, no job text). Job text is sensitive. |
 | 2026-12-29 | services.md | 1.20.0 | Same proposal: `core.sock` gains the six job operations for `atlas-ui` only. atlas-core keeps `jobs.sqlite3` in its `StateDirectory`. |
 | 2026-12-29 | events.v1 | 1.20.0 | Proposal 2026-12-29-learning-review: client `memory.review.list`, `memory.review.approve`, `memory.review.reject`; server `memory.review.listed`. Remote devices only; list and approve refused in privacy mode; reject allowed; approve needs a step-up token. `MemorySettings` gains `auto_extract_mode` (`review`/`save`, default `review`), `review_enabled`, `review_quiet_hours` (1/2/4/8) and `pending_retention_days` (7/30/90). New code `UNKNOWN_PENDING`. Pending text is sensitive. |

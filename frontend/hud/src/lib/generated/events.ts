@@ -2,11 +2,11 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.21.0" as const;
+export const SCHEMA_REVISION = "1.22.0" as const;
 
-export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail","memory.exported","memory.listed","history.found","skill.listed","memory.review.listed","job.listed","job.notice"] as const;
+export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail","memory.exported","memory.listed","history.found","skill.listed","memory.review.listed","job.listed","job.notice","learning.timeline.listed"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
-export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","health.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke","task.trail.get","memory.export","memory.list","memory.forget","memory.pin","memory.edit","memory.settings","memory.wipe","history.search","history.forget","history.wipe","skill.list","skill.approve","skill.edit","skill.reject","skill.disable","skill.delete","memory.review.list","memory.review.approve","memory.review.reject","job.list","job.approve","job.edit","job.pause","job.reject","job.delete"] as const;
+export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","health.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke","task.trail.get","memory.export","memory.list","memory.forget","memory.pin","memory.edit","memory.settings","memory.wipe","history.search","history.forget","history.wipe","skill.list","skill.approve","skill.edit","skill.reject","skill.disable","skill.delete","memory.review.list","memory.review.approve","memory.review.reject","job.list","job.approve","job.edit","job.pause","job.reject","job.delete","skill.restore","skill.duplicate.dismiss","learning.timeline"] as const;
 export type ClientType = (typeof CLIENT_TYPES)[number];
 
 /** Fields that must never be logged (x-atlas-sensitive). */
@@ -894,9 +894,13 @@ export type MemorySettingsSet = {
   review_quiet_hours?: 1 | 2 | 4 | 8;
   /** Since 1.20.0. How long a pending proposal lives. */
   pending_retention_days?: 7 | 30 | 90;
+  /** Since 1.22.0. Days without use before an active skill is marked stale. */
+  skill_stale_days?: 7 | 14 | 30 | 60 | 90;
+  /** Since 1.22.0. Days without use before a skill is archived. Never deleted by the curator. */
+  skill_archive_days?: 30 | 60 | 90 | 180;
 };
 
-/** Since 1.15.0. The memory settings as atlas-core holds them. episodes and episode_retention_days since 1.16.0. history_retention_days since 1.18.0. auto_extract_mode, review_enabled, review_quiet_hours and pending_retention_days since 1.20.0. */
+/** Since 1.15.0. The memory settings as atlas-core holds them. episodes and episode_retention_days since 1.16.0. history_retention_days since 1.18.0. auto_extract_mode, review_enabled, review_quiet_hours and pending_retention_days since 1.20.0. skill_stale_days and skill_archive_days since 1.22.0. */
 export type MemorySettings = {
   inject: boolean;
   auto_extract: boolean;
@@ -908,6 +912,8 @@ export type MemorySettings = {
   review_enabled: boolean;
   review_quiet_hours: 1 | 2 | 4 | 8;
   pending_retention_days: 7 | 30 | 90;
+  skill_stale_days: 7 | 14 | 30 | 60 | 90;
+  skill_archive_days: 30 | 60 | 90 | 180;
 };
 
 /** Since 1.15.0. Delete every row. Remote device only; allowed in privacy mode; a step-up token spent once (STEP_UP_REQUIRED). atlas-core logs the count only. Backups keep deleted rows for their retention window (PLAN §2.7). */
@@ -995,7 +1001,7 @@ export type Skill = {
   keywords: string[];
   steps: SkillStep[];
   parameters: SkillParam[];
-  status: "draft" | "active" | "disabled";
+  status: "draft" | "active" | "stale" | "disabled" | "archived";
   usage_count: number;
   last_used_at?: number;
   created_at: number;
@@ -1025,7 +1031,7 @@ export type SkillReject = {
   id: SkillId;
 };
 
-/** Since 1.19.0. Disable an active skill, or enable a disabled one. Drafts are INVALID_MESSAGE. Remote device only. Allowed in privacy mode. No PIN. */
+/** Since 1.19.0. Disable an active or stale skill, or enable a disabled one. Drafts and archived skills are INVALID_MESSAGE. Remote device only. Allowed in privacy mode. No PIN. */
 export type SkillDisable = {
   id: SkillId;
   disabled: boolean;
@@ -1037,10 +1043,55 @@ export type SkillDelete = {
   step_up_token: string;
 };
 
-/** Since 1.19.0. Answers skill.list. Drafts first, then active, then disabled, at most 50. To the asking device only; never in sync.snapshot; withheld in privacy mode. */
+/** Since 1.19.0. Answers skill.list. Drafts first, then active, stale, disabled, archived, at most 80. duplicates since 1.22.0. To the asking device only; never in sync.snapshot; withheld in privacy mode. */
 export type SkillListed = {
   skills: Skill[];
   pending_count: number;
+  truncated: boolean;
+  duplicates: SkillDuplicate[];
+};
+
+/** Since 1.22.0. Restore an archived skill to active. Remote device only. Allowed in privacy mode. No PIN. */
+export type SkillRestore = {
+  id: SkillId;
+};
+
+/** Since 1.22.0. One duplicate-skill suggestion. */
+export type SkillDuplicateId = string;
+
+/** Since 1.22.0. Two skills that look like duplicates. A suggestion only; nothing is merged. */
+export type SkillDuplicate = {
+  id: SkillDuplicateId;
+  left_id: SkillId;
+  right_id: SkillId;
+  left_name: string;
+  right_name: string;
+  created_at: number;
+};
+
+/** Since 1.22.0. Dismiss a duplicate suggestion. Remote device only. Allowed in privacy mode. No PIN. */
+export type SkillDuplicateDismiss = {
+  id: SkillDuplicateId;
+};
+
+/** Since 1.22.0. List learning events. Optional kind filters to memory or skill. Remote device only. Allowed in privacy mode: the reply then omits text. */
+export type LearningTimeline = {
+  kind?: "memory" | "skill";
+};
+
+/** Since 1.22.0. One learning-timeline event. text is omitted in privacy mode. */
+export type LearningEvent = {
+  id: string;
+  at: number;
+  kind: "memory" | "skill";
+  action: "learned" | "approved" | "edited" | "expired" | "archived" | "rejected" | "forgotten" | "stale" | "restored" | "drafted";
+  resource_id: string;
+  text?: string;
+};
+
+/** Since 1.22.0. Answers learning.timeline. Newest first, at most 100. To the asking device only; never in sync.snapshot. In privacy mode, events keep structure and omit text. */
+export type LearningTimelineListed = {
+  events: LearningEvent[];
   truncated: boolean;
 };
 
@@ -1184,6 +1235,7 @@ export interface ServerPayloads {
   "memory.review.listed": MemoryReviewListed;
   "job.listed": JobListed;
   "job.notice": JobNotice;
+  "learning.timeline.listed": LearningTimelineListed;
 }
 
 /** Payload type of each client -> server message. */
@@ -1238,4 +1290,7 @@ export interface ClientPayloads {
   "job.pause": JobPause;
   "job.reject": JobReject;
   "job.delete": JobDelete;
+  "skill.restore": SkillRestore;
+  "skill.duplicate.dismiss": SkillDuplicateDismiss;
+  "learning.timeline": LearningTimeline;
 }

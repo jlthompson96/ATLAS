@@ -59,7 +59,8 @@ const SHAPES: Record<ServerType, Shape> = {
   'skill.listed': { skills: 'array', pending_count: 'number', truncated: 'boolean' },
   'memory.review.listed': { items: 'array', pending_count: 'number', truncated: 'boolean' },
   'job.listed': { jobs: 'array', pending_count: 'number', truncated: 'boolean' },
-  'job.notice': { job_id: 'string', kind: 'string', level: 'string', text: 'string' }
+  'job.notice': { job_id: 'string', kind: 'string', level: 'string', text: 'string' },
+  'learning.timeline.listed': { events: 'array', truncated: 'boolean' }
 };
 
 function isRecord(v: unknown): v is Record<string, unknown> {

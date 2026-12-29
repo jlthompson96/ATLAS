@@ -41,6 +41,8 @@ _SETTINGS: Json = {
     "review_enabled": True,
     "review_quiet_hours": 2,
     "pending_retention_days": 30,
+    "skill_stale_days": 30,
+    "skill_archive_days": 60,
 }
 
 

@@ -46,7 +46,8 @@ function listed(): SkillListed {
       }
     ],
     pending_count: 1,
-    truncated: false
+    truncated: false,
+    duplicates: []
   };
 }
 
