@@ -172,6 +172,20 @@ def test_privacy_remember_how_writes_nothing() -> None:
     asyncio.run(go())
 
 
+def test_wait_for_draft_swallows_a_failed_task() -> None:
+    async def go() -> None:
+        core = build_core(peers=SameUserPeers())
+
+        async def boom() -> None:
+            raise RuntimeError("store failed")
+
+        core.control._draft_task = asyncio.ensure_future(boom())
+        await core.control._wait_for_draft()
+        await core.control._run_text("what do you remember")
+
+    asyncio.run(go())
+
+
 def test_memory_command_clears_the_last_trace() -> None:
     async def go() -> None:
         core = build_core(peers=SameUserPeers())

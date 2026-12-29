@@ -77,6 +77,26 @@ describe('the skills store methods', () => {
     expect(store.skillCleanup?.map((s) => s.id)).toEqual(['skill:row/2']);
   });
 
+  it('keeps cleanup ids from a list that arrives after privacy starts', async () => {
+    const { store, transport } = rig();
+    store.apply(frame('privacy.mode', { on: true, reason: 'user' }));
+    expect(store.skillCleanup).toBeNull();
+    store.apply(frame('skill.listed', listed()));
+    expect(store.skills).toBeNull();
+    expect(store.skillCleanup?.map((s) => s.id)).toEqual(['skill:row/1', 'skill:row/2']);
+    expect(transport.last('skill.list')).toBeUndefined();
+  });
+
+  it('marks an approved skill active before the next list', async () => {
+    const { store } = rig();
+    await store.listSkills();
+    await store.verifyPin('0000');
+    expect((await store.approveSkill('skill:row/1')).ok).toBe(true);
+    expect(store.skills?.skills.find((s) => s.id === 'skill:row/1')?.status).toBe('active');
+    store.apply(frame('privacy.mode', { on: true, reason: 'user' }));
+    expect(store.skillCleanup?.find((s) => s.id === 'skill:row/1')?.status).toBe('active');
+  });
+
   it('approve, edit and delete need the PIN and spend it', async () => {
     const { store, transport } = rig();
     await store.listSkills();

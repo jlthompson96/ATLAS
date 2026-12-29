@@ -148,18 +148,25 @@ async def draft_skill(
     except LLMError as exc:
         log.info("skills: draft not written: %s", type(exc).__name__)
         return None
+    except Exception as exc:
+        log.error("skills: draft failed: %s", type(exc).__name__)
+        return None
     parsed = draft_from_model_json("".join(parts), allowed_tools=trace.tools)
     if parsed is None:
         log.info("skills: draft JSON was unusable")
         return None
-    skill = store.insert_draft(
-        name=str(parsed["name"]),
-        description=str(parsed["description"]),
-        triggers=parsed["triggers"],
-        keywords=parsed["keywords"],
-        steps=parsed["steps"],
-        parameters=parsed["parameters"],
-    )
+    try:
+        skill = store.insert_draft(
+            name=str(parsed["name"]),
+            description=str(parsed["description"]),
+            triggers=parsed["triggers"],
+            keywords=parsed["keywords"],
+            steps=parsed["steps"],
+            parameters=parsed["parameters"],
+        )
+    except Exception as exc:
+        log.error("skills: draft not stored: %s", type(exc).__name__)
+        return None
     if skill is None:
         log.info("skills: draft not stored")
         return None

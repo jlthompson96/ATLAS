@@ -370,7 +370,7 @@ export class HudStore {
           this.devices = null;
           this.memories = null;
           this.history = null;
-          this.skillCleanup = this.skills?.skills.map((skill) => ({ id: skill.id, status: skill.status })) ?? this.skillCleanup;
+          this.rememberSkillCleanup();
           this.skills = null;
           this.trails = {};
           this.exportWait?.(null);
@@ -431,7 +431,12 @@ export class HudStore {
         if (!this.privacy.on) this.history = msg.payload;
         break;
       case 'skill.listed':
-        if (!this.privacy.on) this.skills = msg.payload;
+        if (this.privacy.on) {
+          this.skillCleanup = msg.payload.skills.map((skill) => ({ id: skill.id, status: skill.status }));
+        } else {
+          this.skills = msg.payload;
+          this.rememberSkillCleanup();
+        }
         break;
       case 'memory.exported':
         if (this.privacy.on) {
@@ -548,7 +553,7 @@ export class HudStore {
       this.devices = null;
       this.memories = null;
       this.history = null;
-      this.skillCleanup = this.skills?.skills.map((skill) => ({ id: skill.id, status: skill.status })) ?? this.skillCleanup;
+      this.rememberSkillCleanup();
       this.skills = null;
       this.trails = {};
       this.clearPin();
@@ -1108,11 +1113,25 @@ export class HudStore {
     return this.ask('skill.list', {}, { silent: true });
   }
 
+  private rememberSkillCleanup(): void {
+    if (!this.skills) return;
+    this.skillCleanup = this.skills.skills.map((skill) => ({ id: skill.id, status: skill.status }));
+  }
+
   async approveSkill(id: string): Promise<Outcome> {
     if (!this.stepUp || !this.stepUpValid) return fail('STEP_UP_REQUIRED', REQUEST_RESULT_MESSAGES.STEP_UP_REQUIRED ?? 'Enter your PIN.');
     const token = this.stepUp.token;
     this.stepUp = null;
-    return this.ask('skill.approve', { id, step_up_token: token }, { silent: true });
+    const r = await this.ask('skill.approve', { id, step_up_token: token }, { silent: true });
+    if (r.ok && this.skills) {
+      this.skills = {
+        ...this.skills,
+        skills: this.skills.skills.map((skill) => (skill.id === id ? { ...skill, status: 'active' } : skill)),
+        pending_count: Math.max(0, this.skills.pending_count - 1)
+      };
+      this.rememberSkillCleanup();
+    }
+    return r;
   }
 
   async editSkill(id: string, changes: Omit<SkillEdit, 'id' | 'step_up_token'>): Promise<Outcome> {

@@ -1551,18 +1551,25 @@ class ControlServer:
 
     async def _wait_for_draft(self) -> None:
         task = self._draft_task
-        if task is not None and not task.done():
+        if task is None:
+            return
+        try:
             await task
+        except Exception as exc:  # a failed draft must not fail the next user request
+            log.error("skills: draft task failed: %s", type(exc).__name__)
 
     async def _auto_draft(self, trace: TurnTrace) -> None:
         if self._llm is None or trace.privacy:
             return
-        async with self._draft_lock:
-            if self._drafted_trace is trace:
-                return
-            skill = await draft_skill(self._llm, self._orchestrator.deps.skills, trace)
-            if skill is not None:
-                self._drafted_trace = trace
+        try:
+            async with self._draft_lock:
+                if self._drafted_trace is trace:
+                    return
+                skill = await draft_skill(self._llm, self._orchestrator.deps.skills, trace)
+                if skill is not None:
+                    self._drafted_trace = trace
+        except Exception as exc:
+            log.error("skills: auto-draft failed: %s", type(exc).__name__)
 
     async def _draft_from_last(self, *, privacy: bool) -> str:
         sir = ", sir" if self._orchestrator.persona == "jarvis" else ""
