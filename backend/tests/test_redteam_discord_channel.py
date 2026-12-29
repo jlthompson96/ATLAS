@@ -133,5 +133,6 @@ def test_rt_discord_oversize_and_flood() -> None:
                     limited = True
                     break
         assert limited
+        await core.control.drain()
 
     asyncio.run(go())

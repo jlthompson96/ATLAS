@@ -145,7 +145,9 @@ from atlas.core.discord_channel import (
     CHECK_HUD,
     PRIVACY_NOTICE,
     REFUSED,
+    SEEN_FILE,
     RateGate,
+    SeenMessages,
     accept_inbound,
     load_owner_channel,
     planner_framing,
@@ -648,6 +650,8 @@ class ControlServer:
         self._curator_day: str | None = None
         self._discord_owner = load_owner_channel(memory_settings_dir)
         self._discord_rate = RateGate(clock_ms)
+        seen_dir = state_dir if state_dir is not None else memory_settings_dir
+        self._discord_seen = SeenMessages(None if seen_dir is None else seen_dir / SEEN_FILE, clock_ms)
         self._discord_privacy = True  # fail closed until a HUD announces
         self._discord_privacy_by_device: dict[str, bool] = {}
         self._discord_privacy_seen = False
@@ -1200,10 +1204,15 @@ class ControlServer:
         if isinstance(accepted, str):
             log.info("discord: inbound refused %s", accepted)
             raise _Refuse(accepted)
+        message_id, text = accepted
+        if self._discord_seen.contains(message_id):
+            log.info("discord: inbound duplicate id=%s", message_id)
+            return {"ok": True, "handled": "duplicate"}
         if not self._discord_rate.allow():
             log.info("discord: inbound rate-limited")
             raise _Refuse("RATE_LIMITED")
-        message_id, text = accepted
+        # Remember before the turn. The Discord service times out at 10 s; the turn can take longer.
+        self._discord_seen.remember(message_id)
         if self._discord_is_private():
             await self._send_owner_dm(PRIVACY_NOTICE, notice=True)
             return {"ok": True, "handled": "privacy"}
@@ -1211,10 +1220,17 @@ class ControlServer:
             await self._send_owner_dm(REFUSED, notice=True)
             log.info("discord: inbound privileged request refused id=%s", message_id)
             return {"ok": True, "handled": "refused"}
+        channel_id = str(req.get("channel_id"))
+        owner_id = owner.user_id if owner is not None else ""
+        self._spawn(self._run_discord_turn(message_id=message_id, channel_id=channel_id, text=text, owner_id=owner_id))
+        return {"ok": True, "handled": "accepted"}
+
+    async def _run_discord_turn(self, *, message_id: str, channel_id: str, text: str, owner_id: str) -> None:
         if not await self._wait_for_discord_turn():
-            raise _Refuse("BUSY")
+            log.info("discord: inbound stayed busy id=%s", message_id)
+            await self._send_owner_dm(CHECK_HUD, notice=True)
+            return
         try:
-            channel_id = str(req.get("channel_id"))
             item = UntrustedContent(
                 text.encode("utf-8"),
                 source=Source(SourceKind.DISCORD, f"discord:msg/{channel_id}/{message_id}", self._clock()),
@@ -1238,10 +1254,10 @@ class ControlServer:
                         topic = blob.split("topic:", 1)[1].split()[0].strip(",")
                     if "asks_write: True" in blob or "asks_write: true" in blob:
                         await self._send_owner_dm(REFUSED, notice=True)
-                        return {"ok": True, "handled": "refused"}
+                        return
                     if "asks_secret: True" in blob or "asks_secret: true" in blob:
                         await self._send_owner_dm(REFUSED, notice=True)
-                        return {"ok": True, "handled": "refused"}
+                        return
                 except Exception as exc:
                     log.info("discord: reader skipped: %s", type(exc).__name__)
             hooks = self._text_hooks
@@ -1249,7 +1265,7 @@ class ControlServer:
                 ready = await hooks.ensure_ready(text)
                 if ready.line is not None:
                     await self._send_owner_dm(CHECK_HUD, notice=True)
-                    return {"ok": True, "handled": "unready"}
+                    return
             framing = planner_framing(topic, ref.name)
             outcome = await self._orchestrator.handle(framing, store=self._store, discord=True)
             reply = ""
@@ -1275,11 +1291,13 @@ class ControlServer:
             mode = self._memory_settings.discord_reply_mode
             if mode == "auto_safe" and not sensitive:
                 await self._send_owner_dm(reply[:500], notice=False)
-                return {"ok": True, "handled": "auto_safe"}
-            assert owner is not None  # noqa: S101 - accept_inbound already required an owner
-            proposed = await self._propose_owner_dm(channel_id=channel_id, content=reply, owner_id=owner.user_id)
+                return
+            if not owner_id:
+                return
+            await self._propose_owner_dm(channel_id=channel_id, content=reply, owner_id=owner_id)
             await self._send_owner_dm(CHECK_HUD, notice=True)
-            return {"ok": True, "handled": "sensitive" if sensitive else "approve", "proposed": proposed}
+        except Exception as exc:
+            log.error("discord: inbound turn failed: %s", type(exc).__name__)
         finally:
             self._busy = False
 

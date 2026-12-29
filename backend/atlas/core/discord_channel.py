@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +19,9 @@ from typing import Any, Final, Literal
 log = logging.getLogger("atlas.discord")
 
 OWNER_CONFIG: Final = "discord-owner.json"
+SEEN_FILE: Final = "discord-seen.json"
+SEEN_CAP: Final = 500
+SEEN_TTL_MS: Final = 24 * 60 * 60 * 1000
 MAX_INBOUND: Final = 500
 RATE_LIMIT: Final = 10
 RATE_WINDOW_MS: Final = 60_000
@@ -139,6 +143,74 @@ def accept_inbound(
     if not cleaned or len(cleaned) > MAX_INBOUND:
         return "INVALID_MESSAGE"
     return message_id, cleaned
+
+
+class SeenMessages:
+    """Recently accepted Discord message ids. Bounded, with a TTL.
+
+    A file path persists the ids (the Pi). ``None`` keeps them in RAM (Mac dev and the CLI).
+    Message text is never stored.
+    """
+
+    def __init__(self, path: Path | None, clock_ms: Callable[[], int]) -> None:
+        self._path = path
+        self._clock = clock_ms
+        self._seen: OrderedDict[str, int] = OrderedDict()
+        self._load()
+
+    def contains(self, message_id: str) -> bool:
+        self._expire()
+        return message_id in self._seen
+
+    def remember(self, message_id: str) -> None:
+        self._expire()
+        self._seen[message_id] = self._clock()
+        self._seen.move_to_end(message_id)
+        while len(self._seen) > SEEN_CAP:
+            self._seen.popitem(last=False)
+        self._save()
+
+    def _expire(self) -> None:
+        cutoff = self._clock() - SEEN_TTL_MS
+        stale = [message_id for message_id, seen_at in self._seen.items() if seen_at < cutoff]
+        for message_id in stale:
+            self._seen.pop(message_id, None)
+        if stale:
+            self._save()
+
+    def _load(self) -> None:
+        if self._path is None or not self._path.is_file():
+            return
+        try:
+            data = json.loads(self._path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            log.error("discord seen-message file unreadable")
+            return
+        rows = data.get("ids") if isinstance(data, dict) else None
+        if not isinstance(rows, list):
+            return
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            message_id = row.get("id")
+            seen_at = row.get("at")
+            if isinstance(message_id, str) and _SNOWFLAKE.fullmatch(message_id) and isinstance(seen_at, int):
+                self._seen[message_id] = seen_at
+        self._expire()
+
+    def _save(self) -> None:
+        if self._path is None:
+            return
+        payload = {"ids": [{"id": message_id, "at": seen_at} for message_id, seen_at in self._seen.items()]}
+        try:
+            self._path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            tmp = self._path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(payload, separators=(",", ":")) + "\n", encoding="utf-8")
+            tmp.chmod(0o600)
+            tmp.replace(self._path)
+            self._path.chmod(0o600)
+        except OSError:
+            log.error("discord seen-message file unwritable")
 
 
 class RateGate:
