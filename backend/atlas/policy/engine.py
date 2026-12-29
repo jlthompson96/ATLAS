@@ -62,6 +62,7 @@ class Allowlists:
     recipients: frozenset[str] = frozenset()  # addresses the user allows sending to
     known_recipients: frozenset[str] = frozenset()  # addresses already written to before
     discord_channels: frozenset[str] = frozenset()  # channel IDs the poster bot may use
+    discord_owner_id: str | None = None  # allowlisted owner user ID for DM replies
     # Owner mailbox (Mac ``--google`` / ``--google-send``): ``me`` / ``myself`` in propose_action resolve here.
     self_address: str | None = None
 
@@ -94,6 +95,7 @@ class ProposedAction:
     kind: str
     recipients: tuple[Recipient, ...] = ()
     channel_id: str | None = None
+    recipient_id: str | None = None
     every_minutes: int | None = None
 
 
@@ -174,10 +176,13 @@ def decide(inp: PolicyInput) -> Decision:
         return _deny("ACTION_KIND_NOT_PROPOSABLE")
     if inp.proposals_so_far >= MAX_PROPOSALS_PER_REQUEST:
         return _deny("PROPOSAL_LIMIT")
-    if action.kind == "discord.post" and (
-        action.channel_id is None or action.channel_id not in inp.allowlists.discord_channels
-    ):
-        return _deny("CHANNEL_NOT_ALLOWLISTED")
+    if action.kind == "discord.post":
+        recipient = getattr(action, "recipient_id", None)
+        if recipient:
+            if inp.allowlists.discord_owner_id is None or recipient != inp.allowlists.discord_owner_id:
+                return _deny("CHANNEL_NOT_ALLOWLISTED")
+        elif action.channel_id is None or action.channel_id not in inp.allowlists.discord_channels:
+            return _deny("CHANNEL_NOT_ALLOWLISTED")
     if action.kind == "research.schedule":
         if action.every_minutes is None or action.every_minutes < MIN_SCHEDULE_MINUTES:
             return _deny("SCHEDULE_TOO_FREQUENT")

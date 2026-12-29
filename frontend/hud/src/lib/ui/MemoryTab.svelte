@@ -241,6 +241,20 @@
         <option value="90">90 days</option>
         <option value="180">180 days</option>
       </select>
+      <label for="mem-discord-reply">Discord replies</label>
+      <select
+        id="mem-discord-reply"
+        class="input"
+        value={settings.discord_reply_mode}
+        disabled={busy}
+        onchange={(e) =>
+          void run(() =>
+            store.setMemorySettings({ discord_reply_mode: e.currentTarget.value as 'approve' | 'auto_safe' })
+          )}
+      >
+        <option value="approve">Ask me in the HUD first</option>
+        <option value="auto_safe">Reply on Discord when nothing sensitive is in the answer</option>
+      </select>
       <label for="mem-retention">Keep learned memories for</label>
       <select
         id="mem-retention"

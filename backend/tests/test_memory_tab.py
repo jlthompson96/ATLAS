@@ -183,6 +183,7 @@ def test_core_handlers() -> None:
         "pending_retention_days": 30,
         "skill_stale_days": 30,
         "skill_archive_days": 60,
+        "discord_reply_mode": "approve",
     }
 
     assert _refused(control._op_memory_forget({"row": "memory:row/999"})) == "UNKNOWN_MEMORY"

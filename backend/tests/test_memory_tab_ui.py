@@ -43,6 +43,7 @@ _SETTINGS: Json = {
     "pending_retention_days": 30,
     "skill_stale_days": 30,
     "skill_archive_days": 60,
+    "discord_reply_mode": "approve",
 }
 
 

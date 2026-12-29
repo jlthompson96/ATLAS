@@ -95,6 +95,26 @@ def interactive_registry(deps: ToolDeps) -> ToolRegistry:
     )
 
 
+def discord_registry(deps: ToolDeps) -> ToolRegistry:
+    """Read-only planner tools for the owner's Discord DMs. No propose, no research queue."""
+    return ToolRegistry(
+        Context.INTERACTIVE,
+        [
+            GetTime(deps.clock_ms),
+            GetPortfolio(deps.portfolio),
+            ReadIndex(deps.index),
+            SearchMemory(deps.memory),
+            SearchHistory(deps.history),
+            AskReader(deps.reader),
+            McpWeather(deps.mcp),
+            McpSearch(deps.research),
+            GetWithings(deps.health),
+            GetOura(deps.health),
+            GetHevy(deps.health),
+        ],
+    )
+
+
 def unattended_registry(deps: ToolDeps) -> ToolRegistry:
     """No write tools (none exist here), and no queue: schedules change only through an approval (RT-12)."""
     return ToolRegistry(

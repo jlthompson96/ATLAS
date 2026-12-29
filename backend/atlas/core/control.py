@@ -141,6 +141,17 @@ from typing import Any, Final, Protocol
 
 from atlas.audit.peercred import KernelPeerCredentials, PasswdDirectory, PeerCredentialError, SockLike
 from atlas.core.approvals import ApprovalService, DeviceDirectory, ExecutorLink, StepUpRegistry
+from atlas.core.discord_channel import (
+    CHECK_HUD,
+    PRIVACY_NOTICE,
+    REFUSED,
+    RateGate,
+    accept_inbound,
+    load_owner_channel,
+    planner_framing,
+    privileged_request,
+    reply_is_sensitive,
+)
 from atlas.core.health_figures import HealthFiguresRefused
 from atlas.core.hoststatus import llm_ready
 from atlas.core.orchestrator import Orchestrator, Phase
@@ -149,6 +160,7 @@ from atlas.core.pin import pin_for_turn
 from atlas.core.portfolio_answer import alert_notice, portfolio_answer
 from atlas.core.portfolio_figures import FiguresRefused
 from atlas.core.prompt import PromptPart, TrustedText, job_parse_messages
+from atlas.core.reader import ReaderTask
 from atlas.core.taint import Source, SourceKind, TaintedStr, UntrustedContent, VariableStore
 from atlas.core.tools import ResearchQueue
 from atlas.core.writing_route import acknowledgement, match_writing_request
@@ -248,6 +260,7 @@ UI_OPS: Final = frozenset(
         "job.pause",
         "job.reject",
         "job.delete",
+        "privacy.announce",
         "killswitch.all",
         "voice.start",
         "voice.input",
@@ -276,7 +289,7 @@ PEER_OPS: Final[dict[str, frozenset[str]]] = {
     "atlas-ui": UI_OPS,
     "atlas-voice": frozenset({"ping"}),
     "atlas-google": frozenset({"ping", "panel.publish", "items.publish", "alert.publish"}),
-    "atlas-discord": frozenset({"ping", "panel.publish", "items.publish"}),
+    "atlas-discord": frozenset({"ping", "panel.publish", "items.publish", "discord.inbound"}),
     "atlas-panels": frozenset({"ping", "panel.publish"}),
     "atlas-mcp": frozenset({"ping"}),
     "atlas-health": frozenset({"ping", "health.figures", "alert.publish"}),
@@ -631,6 +644,10 @@ class ControlServer:
         self._review_task: asyncio.Task[None] | None = None
         self._curator_task: asyncio.Task[None] | None = None
         self._curator_day: str | None = None
+        self._discord_owner = load_owner_channel(memory_settings_dir)
+        self._discord_rate = RateGate(clock_ms)
+        self._discord_privacy = False
+        self.owner_dm_send: Callable[[str], Awaitable[None]] | None = None
         if jobs is not None:
             self._jobs = jobs
         elif state_dir is not None:
@@ -1056,6 +1073,98 @@ class ControlServer:
 
     async def _op_ping(self, req: Json) -> Json:
         return {"ok": True, "t": self._clock()}
+
+    async def _op_privacy_announce(self, req: Json) -> Json:
+        on = req.get("on")
+        if not isinstance(on, bool):
+            raise _Refuse("INVALID_MESSAGE")
+        self._discord_privacy = on
+        return {"ok": True}
+
+    async def _send_owner_dm(self, text: str) -> None:
+        if self.owner_dm_send is None:
+            return
+        try:
+            await self.owner_dm_send(text)
+        except Exception as exc:
+            log.error("discord: owner DM send failed: %s", type(exc).__name__)
+
+    async def _op_discord_inbound(self, req: Json) -> Json:
+        owner = self._discord_owner
+        if owner is not None:
+            owner = type(owner)(owner.user_id, self._memory_settings.discord_reply_mode)  # type: ignore[arg-type]
+        accepted = accept_inbound(req, owner=owner)
+        if isinstance(accepted, str):
+            log.info("discord: inbound refused %s", accepted)
+            raise _Refuse(accepted)
+        if not self._discord_rate.allow():
+            log.info("discord: inbound rate-limited")
+            raise _Refuse("RATE_LIMITED")
+        message_id, text = accepted
+        if self._discord_privacy:
+            await self._send_owner_dm(PRIVACY_NOTICE)
+            return {"ok": True, "handled": "privacy"}
+        if privileged_request(text):
+            await self._send_owner_dm(REFUSED)
+            log.info("discord: inbound privileged request refused id=%s", message_id)
+            return {"ok": True, "handled": "refused"}
+        channel_id = str(req.get("channel_id"))
+        item = UntrustedContent(
+            text.encode("utf-8"),
+            source=Source(SourceKind.DISCORD, f"discord:msg/{channel_id}/{message_id}", self._clock()),
+            media_type="text/plain",
+        )
+        ref = self._store.bind_item("DISCORD", item, "discord dm")
+        topic = "other"
+        if self._llm is not None:
+            try:
+                result = await self._orchestrator.deps.reader.read(
+                    self._store, ref, ReaderTask.DISCORD_INTENT, deadline=asyncio.get_running_loop().time() + 20
+                )
+                rendered = []
+                for line in result.lines:
+                    bits = []
+                    for part in line:
+                        bits.append(getattr(part, "text", None) or getattr(part, "name", "") or "")
+                    rendered.append(" ".join(str(bit) for bit in bits))
+                blob = "\n".join(rendered)
+                if "topic:" in blob:
+                    topic = blob.split("topic:", 1)[1].split()[0].strip(",")
+                if "asks_write: True" in blob or "asks_write: true" in blob:
+                    await self._send_owner_dm(REFUSED)
+                    return {"ok": True, "handled": "refused"}
+                if "asks_secret: True" in blob or "asks_secret: true" in blob:
+                    await self._send_owner_dm(REFUSED)
+                    return {"ok": True, "handled": "refused"}
+            except Exception as exc:
+                log.info("discord: reader skipped: %s", type(exc).__name__)
+        framing = planner_framing(topic, ref.name)
+        outcome = await self._orchestrator.handle(framing, store=self._store, discord=True)
+        reply = ""
+        tainted = True
+        tools: tuple[str, ...] = ()
+        if outcome.reply:
+            revealed = reply_text(outcome.reply, self._store)
+            reply = revealed.text
+            tainted = bool(revealed.provenance and revealed.provenance.get("tainted"))
+            tools = tuple(outcome.ran_tools)
+        if not reply:
+            reply = CHECK_HUD
+            tainted = False
+        await self._hub.emit(
+            "transcript.final",
+            {"utterance_id": f"d{message_id[-8:]}", "role": "assistant", "text": reply, "source": "text"},
+        )
+        sensitive = reply_is_sensitive(reply, tainted=tainted, tools=tools)
+        mode = self._memory_settings.discord_reply_mode
+        if mode == "auto_safe" and not sensitive:
+            await self._send_owner_dm(reply[:500])
+            return {"ok": True, "handled": "auto_safe"}
+        if sensitive:
+            await self._send_owner_dm(CHECK_HUD)
+            return {"ok": True, "handled": "sensitive"}
+        await self._send_owner_dm(CHECK_HUD)
+        return {"ok": True, "handled": "approve"}
 
     async def _op_panel_publish(self, peer: str, req: Json) -> Json:
         await self._hub.emit("panel.update", check_panel_update(peer, req.get("payload")))

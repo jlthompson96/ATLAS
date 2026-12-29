@@ -2,6 +2,9 @@
 
 | Date | Contract | Revision | Change |
 |---|---|---|---|
+| 2026-12-29 | events.v1 | 1.23.0 | Proposal 2026-12-29-discord-channel: `MemorySettings.discord_reply_mode` (`approve` default, `auto_safe` opt-in). |
+| 2026-12-29 | services.md | 1.22.0 | Same proposal: `atlas-discord` may call `discord.inbound`; `atlas-ui` may call `privacy.announce`. Poster may DM the allowlisted owner. |
+
 | 2026-12-29 | events.v1 | 1.22.0 | Proposal 2026-12-29-curation-timeline: client `skill.restore`, `skill.duplicate.dismiss`, `learning.timeline`; server `learning.timeline.listed`. Skill statuses `stale` and `archived`. `skill.listed` gains `duplicates`. `MemorySettings` gains `skill_stale_days` and `skill_archive_days`. Remote devices only. Timeline allowed in privacy mode with text omitted. Restore and dismiss need no PIN. |
 | 2026-12-29 | services.md | 1.21.0 | Same proposal: `core.sock` gains the three operations for `atlas-ui` only. atlas-core keeps `learning.sqlite3` in its `StateDirectory`. The curator runs daily without waking the desktop. |
 
