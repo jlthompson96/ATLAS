@@ -4,7 +4,7 @@ One registry per execution context (audit-record.v1 ``context``):
 
 | Context       | Tools                                                                 |
 |---------------|-----------------------------------------------------------------------|
-| interactive   | get_time, get_portfolio, read_index, search_memory, ask_reader, queue_research, mcp_weather, mcp_search, get_withings, get_oura, get_hevy, propose_action |
+| interactive   | get_time, get_portfolio, read_index, search_memory, search_history, ask_reader, queue_research, mcp_weather, mcp_search, get_withings, get_oura, get_hevy, propose_action |
 | unattended    | get_time, read_index, search_memory, ask_reader, propose_action       |
 | quarantined   | none (the reader has no tools)                                         |
 | system        | none                                                                   |
@@ -33,6 +33,7 @@ from atlas.core.tools import (
     ProposeAction,
     QueueResearch,
     ReadIndex,
+    SearchHistory,
     SearchMemory,
     Tool,
     ToolDeps,
@@ -81,6 +82,7 @@ def interactive_registry(deps: ToolDeps) -> ToolRegistry:
             GetPortfolio(deps.portfolio),  # interactive only: unattended runs never see the portfolio
             ReadIndex(deps.index),
             SearchMemory(deps.memory),
+            SearchHistory(deps.history),
             AskReader(deps.reader),
             QueueResearch(deps.research),
             McpWeather(deps.mcp),

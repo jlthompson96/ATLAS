@@ -42,6 +42,12 @@ Operations for atlas-ui::
                                            -> {settings}
     memory.wipe      {}                    every row -> {count}. atlas-ui has checked the device and the PIN.
 
+    Conversation history (proposal 2026-12-29). atlas-ui has checked the device, privacy mode, and for wipe the PIN:
+
+    history.search   {query?}              recent or matching turns -> {turns, truncated}
+    history.forget   {row}                 one turn, by ``history:turn/<n>`` (UNKNOWN_HISTORY if there is none)
+    history.wipe     {}                    every turn -> {count}
+
 A voice turn runs listening -> thinking -> speaking -> idle. Core never sees audio: atlas-ui records, has
 atlas-voice transcribe, and speaks every assistant ``transcript.final`` with ``source: "voice"`` to the device that
 asked. ``voice.start`` during ``speaking`` is barge-in. If ``voice.spoken`` never comes, core leaves ``speaking`` on
@@ -120,6 +126,7 @@ from atlas.memory.commands import apply_memory_command
 from atlas.memory.episodes import CHECK_EVERY_S, EpisodeBuffer, write_episode
 from atlas.memory.export import FILENAME, FORMAT, render_markdown
 from atlas.memory.extract import learn_from_utterance
+from atlas.memory.history import turn_payload
 from atlas.memory.settings import MemorySettings, save_settings
 from atlas.memory.store import MAX_EDIT_CHARS, row_payload
 from atlas.policy.payloads import display_clean
@@ -179,6 +186,9 @@ UI_OPS: Final = frozenset(
         "memory.edit",
         "memory.settings",
         "memory.wipe",
+        "history.search",
+        "history.forget",
+        "history.wipe",
         "killswitch.all",
         "voice.start",
         "voice.input",
@@ -559,6 +569,7 @@ class ControlServer:
         self._episode_task: asyncio.Task[None] | None = None
         self._orchestrator.inject_memory = self._memory_settings.inject
         self._chat: list[tuple[str, tuple[PromptPart, ...]]] = []  # recent turns, parts only (not revealed text)
+        self._turn_privacy = False  # the turn now running: privacy mode skips history
         self._listening: str | None = None  # device recording right now (voice.start .. voice.input/cancel)
         self._voice_rest: Json | None = None  # the resting state a voice turn returns to
         self._speaking: asyncio.Task[None] | None = None  # leaves `speaking` if voice.spoken never comes
@@ -1058,6 +1069,36 @@ class ControlServer:
         log.info("memory: wiped %d row(s) from the HUD", count)
         return {"ok": True, "count": count}
 
+    def _history_id(self, req: Json) -> int:
+        value = req.get("row")
+        if not isinstance(value, str) or not value.startswith("history:turn/"):
+            raise _Refuse("INVALID_MESSAGE")
+        digits = value.removeprefix("history:turn/")
+        if not digits.isascii() or not digits.isdigit() or len(digits) > 12:
+            raise _Refuse("INVALID_MESSAGE")
+        return int(digits)
+
+    async def _op_history_search(self, req: Json) -> Json:
+        query = req.get("query", "")
+        if query is None:
+            query = ""
+        if not isinstance(query, str) or len(query) > 200:
+            raise _Refuse("INVALID_MESSAGE")
+        turns, truncated = self._orchestrator.deps.history.list_turns(query)
+        return {"ok": True, "turns": [turn_payload(turn) for turn in turns], "truncated": truncated}
+
+    async def _op_history_forget(self, req: Json) -> Json:
+        turn_id = self._history_id(req)
+        if not self._orchestrator.deps.history.forget(turn_id):
+            raise _Refuse("UNKNOWN_HISTORY")
+        log.info("history: forgot history:turn/%d from the HUD", turn_id)
+        return {"ok": True}
+
+    async def _op_history_wipe(self, req: Json) -> Json:
+        count = self._orchestrator.deps.history.wipe()
+        log.info("history: wiped %d turn(s) from the HUD", count)
+        return {"ok": True, "count": count}
+
     async def _op_task_trail_get(self, req: Json) -> Json:
         """events.v1 1.12.0: the trail of a research task, for the device atlas-ui checked (remote, not private)."""
         task_id = _id(req, "task_id")
@@ -1263,6 +1304,7 @@ class ControlServer:
         """
         self._utterance += 1
         uid = f"u{self._utterance}"
+        self._turn_privacy = privacy
         voice = source == "voice"
         talking = voice or speak  # the reply is spoken: hold `speaking` until voice.spoken
         resting: dict[str, Any] | None = dict(rest if rest is not None else self._hub.model.state)
@@ -1280,6 +1322,7 @@ class ControlServer:
             if command is not None:
                 spoken += await self._say(f"a{self._utterance}", command, source)
                 self._remember(text, (TrustedText(command),))
+                self._record_turn(text, command, tainted=False)
                 return
             settings = self._memory_settings
             if settings.auto_extract and not privacy:
@@ -1298,6 +1341,7 @@ class ControlServer:
             if local is not None:
                 spoken += await self._say(f"a{self._utterance}", local, source)
                 self._remember(text, (TrustedText(local),))
+                self._record_turn(text, local, tainted=False)
                 return
             if self._hub.model.state["state"] != "thinking":
                 await emit("state.changed", {"state": "thinking"})
@@ -1307,6 +1351,7 @@ class ControlServer:
                     resting = None  # the wake gate's verdict stands
                 spoken += await self._say(f"a{self._utterance}", ready.line, source)
                 self._remember(text, (TrustedText(ready.line),))
+                self._record_turn(text, ready.line, tainted=False)
                 return
             if hooks is not None:
                 resting = {"state": "idle"}  # the model answered, so whatever was wrong before is over
@@ -1334,6 +1379,16 @@ class ControlServer:
             self._chat.append((user, parts))
             del self._chat[:-MAX_CHAT_TURNS]
 
+    def _record_turn(self, user: str, assistant: str, *, tainted: bool) -> None:
+        """Durable history of what the owner saw. Privacy-mode turns are not written."""
+        self._orchestrator.deps.history.record(
+            user,
+            assistant,
+            tainted=tainted,
+            ttl_ms=self._memory_settings.history_ttl_ms,
+            privacy=self._turn_privacy,
+        )
+
     async def _route_writing(self, text: str) -> str | None:
         """An essay or report asked for in plain words goes straight to queue_research (B6: the model wrote the call
         out as prose instead of making it). Same dispatch, policy and audit as a model call; fixed reply text."""
@@ -1351,6 +1406,7 @@ class ControlServer:
             line = f"That write-up could not be started ({out.code})."
         log.info("writing request routed to queue_research: %s", out.code or "queued")
         self._remember(text, (TrustedText(line),))
+        self._record_turn(text, line, tainted=False)
         return line
 
     async def _ask(self, text: str, units: str = "metric", pin: str | None = None) -> Reply:
@@ -1368,6 +1424,8 @@ class ControlServer:
             reply = Reply(failed, None)
             parts = (TrustedText(failed),)
         self._remember(text, parts)
+        tainted = bool(reply.provenance and reply.provenance.get("tainted"))
+        self._record_turn(text, reply.text, tainted=tainted)
         return reply
 
     async def _say(self, aid: str, reply: str | Reply, source: str = "text") -> int:

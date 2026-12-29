@@ -983,7 +983,9 @@ async def run(args: argparse.Namespace) -> int:
             f"Markets: Twelve Data for {shown} (+{extra} decoys and holdings, never shown), every 30 min while open."
         )
     stop = asyncio.Event()
-    retention = asyncio.ensure_future(run_retention(core.runtime.memory, stop))  # PT-12, as atlas-core
+    retention = asyncio.ensure_future(
+        run_retention(core.runtime.memory, stop, history=core.runtime.history)
+    )  # PT-12, as atlas-core
     overnight_task = None
     if schedule_store is not None:
         from atlas.research.overnight import OvernightResearchWorker

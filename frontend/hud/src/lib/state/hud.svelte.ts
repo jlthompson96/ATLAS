@@ -12,6 +12,7 @@ import type {
   HostStatus,
   LayoutProfile,
   LayoutSlots,
+  HistoryFound,
   MemoryListed,
   MemorySettingsSet,
   PairingCode,
@@ -178,6 +179,11 @@ export class HudStore {
    * privacy mode). Row text is sensitive: rendered as plain text, never logged or persisted.
    */
   memories = $state<MemoryListed | null>(null);
+  /**
+   * Conversation history (events.v1 1.18.0): turns from the last `history.search`. Dropped in privacy mode.
+   * Turn text is sensitive: plain text only, never logged or persisted.
+   */
+  history = $state<HistoryFound | null>(null);
   /** Resolves the in-flight memory export. The markdown is not kept on the store. */
   private exportWait: ((file: MemoryExportFile | null) => void) | null = null;
   pttActive = $state(false);
@@ -351,6 +357,7 @@ export class HudStore {
           this.importPreview = null;
           this.devices = null;
           this.memories = null;
+          this.history = null;
           this.trails = {};
           this.exportWait?.(null);
           this.exportWait = null;
@@ -405,6 +412,9 @@ export class HudStore {
         break;
       case 'memory.listed':
         if (!this.privacy.on) this.memories = msg.payload;
+        break;
+      case 'history.found':
+        if (!this.privacy.on) this.history = msg.payload;
         break;
       case 'memory.exported':
         if (this.privacy.on) {
@@ -520,6 +530,7 @@ export class HudStore {
       this.pairing = null;
       this.devices = null;
       this.memories = null;
+      this.history = null;
       this.trails = {};
       this.clearPin();
       this.reader = null;
@@ -1051,6 +1062,30 @@ export class HudStore {
     this.stepUp = null;
     const r = await this.ask('memory.wipe', { step_up_token: token }, { silent: true });
     if (r.ok && this.memories) this.memories = { ...this.memories, rows: [], truncated: false };
+    return r;
+  }
+
+  /** Search or list conversation history. Refused in privacy mode. */
+  async searchHistory(query = ''): Promise<Outcome> {
+    if (this.privacy.on) return fail('PRIVACY_MODE', 'Privacy mode is on. Leave it to see conversation history.');
+    const payload = query.trim() ? { query: query.trim().slice(0, 200) } : {};
+    return this.ask('history.search', payload, { silent: true });
+  }
+
+  async forgetHistory(id: string): Promise<Outcome> {
+    const r = await this.ask('history.forget', { id }, { silent: true });
+    if ((r.ok || r.code === 'UNKNOWN_HISTORY') && this.history) {
+      this.history = { ...this.history, turns: this.history.turns.filter((turn) => turn.id !== id) };
+    }
+    return r;
+  }
+
+  async wipeHistory(): Promise<Outcome> {
+    if (!this.stepUp || !this.stepUpValid) return fail('STEP_UP_REQUIRED', REQUEST_RESULT_MESSAGES.STEP_UP_REQUIRED ?? 'Enter your PIN.');
+    const token = this.stepUp.token;
+    this.stepUp = null;
+    const r = await this.ask('history.wipe', { step_up_token: token }, { silent: true });
+    if (r.ok) this.history = { turns: [], truncated: false };
     return r;
   }
 

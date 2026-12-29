@@ -3,7 +3,7 @@
   "$id": "urn:atlas:contracts:events:v1",
   "title": "ATLAS backend <-> HUD event stream, v1",
   "description": "Every WebSocket text frame on /ws/events is one JSON envelope. Validate server->client frames against #/$defs/ServerMessage and client->server frames against #/$defs/ClientMessage. Source: PLAN.md §4.5. Versioning rules: contracts/README.md.",
-  "x-atlas-schema-revision": "1.17.0",
+  "x-atlas-schema-revision": "1.18.0",
   "oneOf": [
     { "$ref": "#/$defs/ServerMessage" },
     { "$ref": "#/$defs/ClientMessage" }
@@ -40,7 +40,7 @@
                 "clock.pong", "sync.snapshot", "stepup.granted", "request.result",
                 "tts.audio", "portfolio.preview", "google.reauth.state", "health.reauth.state",
                 "pairing.code", "pairing.redeemed", "devices.listed", "task.trail",
-                "memory.exported", "memory.listed"
+                "memory.exported", "memory.listed", "history.found"
               ]
             }
           }
@@ -70,7 +70,8 @@
         { "if": { "properties": { "type": { "const": "devices.listed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/DevicesListed" } } } },
         { "if": { "properties": { "type": { "const": "task.trail" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/TaskTrail" } } } },
         { "if": { "properties": { "type": { "const": "memory.exported" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryExported" } } } },
-        { "if": { "properties": { "type": { "const": "memory.listed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryListed" } } } }
+        { "if": { "properties": { "type": { "const": "memory.listed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryListed" } } } },
+        { "if": { "properties": { "type": { "const": "history.found" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/HistoryFound" } } } }
       ]
     },
 
@@ -88,7 +89,8 @@
                 "google.reauth", "health.reauth", "markets.refresh",
                 "pairing.create", "pairing.cancel", "device.list", "device.revoke",
                 "task.trail.get", "memory.export",
-                "memory.list", "memory.forget", "memory.pin", "memory.edit", "memory.settings", "memory.wipe"
+                "memory.list", "memory.forget", "memory.pin", "memory.edit", "memory.settings", "memory.wipe",
+                "history.search", "history.forget", "history.wipe"
               ]
             }
           }
@@ -124,7 +126,10 @@
         { "if": { "properties": { "type": { "const": "memory.pin" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryPin" } } } },
         { "if": { "properties": { "type": { "const": "memory.edit" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryEdit" } } } },
         { "if": { "properties": { "type": { "const": "memory.settings" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemorySettingsSet" } } } },
-        { "if": { "properties": { "type": { "const": "memory.wipe" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryWipe" } } } }
+        { "if": { "properties": { "type": { "const": "memory.wipe" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryWipe" } } } },
+        { "if": { "properties": { "type": { "const": "history.search" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/HistorySearch" } } } },
+        { "if": { "properties": { "type": { "const": "history.forget" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/HistoryForget" } } } },
+        { "if": { "properties": { "type": { "const": "history.wipe" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/HistoryWipe" } } } }
       ]
     },
 
@@ -1288,18 +1293,20 @@
         "auto_extract": { "type": "boolean", "description": "Learn facts from the owner's own words." },
         "extracted_retention_days": { "enum": [7, 30, 90, 365], "description": "How long a learned (unpinned) row lives. Applies to rows learned or unpinned from now on." },
         "episodes": { "type": "boolean", "description": "Since 1.16.0. After a quiet stretch, write a short note of what the owner said (his own lines only; never while the desktop is asleep). Off by default." },
-        "episode_retention_days": { "enum": [7, 30, 90], "description": "Since 1.16.0. How long an episode note lives. Applies to notes written from now on." }
+        "episode_retention_days": { "enum": [7, 30, 90], "description": "Since 1.16.0. How long an episode note lives. Applies to notes written from now on." },
+        "history_retention_days": { "enum": [7, 30, 90, 365], "description": "Since 1.18.0. How long a conversation turn lives. Applies to turns recorded from now on." }
       }
     },
     "MemorySettings": {
-      "type": "object", "additionalProperties": false, "required": ["inject", "auto_extract", "extracted_retention_days", "episodes", "episode_retention_days"],
-      "description": "Since 1.15.0. The memory settings as atlas-core holds them. episodes and episode_retention_days since 1.16.0.",
+      "type": "object", "additionalProperties": false, "required": ["inject", "auto_extract", "extracted_retention_days", "episodes", "episode_retention_days", "history_retention_days"],
+      "description": "Since 1.15.0. The memory settings as atlas-core holds them. episodes and episode_retention_days since 1.16.0. history_retention_days since 1.18.0.",
       "properties": {
         "inject": { "type": "boolean" },
         "auto_extract": { "type": "boolean" },
         "extracted_retention_days": { "enum": [7, 30, 90, 365] },
         "episodes": { "type": "boolean" },
-        "episode_retention_days": { "enum": [7, 30, 90] }
+        "episode_retention_days": { "enum": [7, 30, 90] },
+        "history_retention_days": { "enum": [7, 30, 90, 365] }
       }
     },
     "MemoryWipe": {
@@ -1328,6 +1335,50 @@
       "properties": {
         "rows": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/MemoryRow" } },
         "settings": { "$ref": "#/$defs/MemorySettings" },
+        "truncated": { "type": "boolean" }
+      }
+    },
+    "HistoryId": {
+      "type": "string", "pattern": "^history:turn/[0-9]{1,12}$",
+      "description": "Since 1.18.0. One stored conversation turn."
+    },
+    "HistorySearch": {
+      "type": "object", "additionalProperties": false,
+      "description": "Since 1.18.0 (proposal 2026-12-29-history). Search or list conversation history. Empty or absent query lists recent turns. Remote device only (FORBIDDEN_DEVICE on the kiosk). Refused in privacy mode (PRIVACY_MODE). At most 30 a minute (RATE_LIMITED). query is sensitive.",
+      "properties": {
+        "query": { "type": "string", "maxLength": 200, "x-atlas-sensitive": true }
+      }
+    },
+    "HistoryForget": {
+      "type": "object", "additionalProperties": false, "required": ["id"],
+      "description": "Since 1.18.0. Forget one turn. Remote device only. Allowed in privacy mode: it only deletes. No PIN. UNKNOWN_HISTORY if the turn does not exist or has expired.",
+      "properties": { "id": { "$ref": "#/$defs/HistoryId" } }
+    },
+    "HistoryWipe": {
+      "type": "object", "additionalProperties": false, "required": ["step_up_token"],
+      "description": "Since 1.18.0. Delete every stored turn. Remote device only; allowed in privacy mode; a step-up token spent once (STEP_UP_REQUIRED). atlas-core logs the count only.",
+      "properties": {
+        "step_up_token": { "type": "string", "pattern": "^[A-Za-z0-9_-]{16,128}$", "x-atlas-sensitive": true }
+      }
+    },
+    "HistoryTurn": {
+      "type": "object", "additionalProperties": false,
+      "required": ["id", "user_text", "assistant_text", "tainted", "created_at", "expires_at"],
+      "description": "Since 1.18.0. One stored turn for the Memory tab. Text is plain text, never Markdown or links.",
+      "properties": {
+        "id": { "$ref": "#/$defs/HistoryId" },
+        "user_text": { "type": "string", "minLength": 1, "maxLength": 2000, "x-atlas-sensitive": true },
+        "assistant_text": { "type": "string", "minLength": 1, "maxLength": 4000, "x-atlas-sensitive": true },
+        "tainted": { "type": "boolean", "description": "The reply quoted untrusted content. The HUD shows it as such." },
+        "created_at": { "type": "integer", "minimum": 0 },
+        "expires_at": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "HistoryFound": {
+      "type": "object", "additionalProperties": false, "required": ["turns", "truncated"],
+      "description": "Since 1.18.0. Answers history.search. Newest first, at most 50; truncated when more were left out. To the asking device only; never in sync.snapshot; withheld in privacy mode.",
+      "properties": {
+        "turns": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/HistoryTurn" } },
         "truncated": { "type": "boolean" }
       }
     }

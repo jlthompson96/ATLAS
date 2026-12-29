@@ -65,7 +65,7 @@ TRUSTED_SOURCE_KINDS: Final = frozenset({SourceKind.USER, SourceKind.SYSTEM})
 # ID), never sender-chosen ones such as an email Message-ID or an ICS UID. This is a strict subset of
 # audit DataRef.resource_id and events SourceRef.ref.
 RESOURCE_NAMESPACES: Final = frozenset(
-    {"gmail", "gcal", "discord", "web", "memory", "utterance", "system", "portfolio"}
+    {"gmail", "gcal", "discord", "web", "memory", "utterance", "system", "portfolio", "history"}
 )
 RESOURCE_ID_RE: Final = re.compile(r"([a-z]+):([A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*)")
 MAX_RESOURCE_PATH: Final = 64

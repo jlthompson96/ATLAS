@@ -96,6 +96,7 @@ def test_graded_turn_sees_real_tool_results_and_no_raw_content() -> None:
         "get_portfolio",
         "read_index",
         "search_memory",
+        "search_history",
         "ask_reader",
         "queue_research",
         "mcp_weather",

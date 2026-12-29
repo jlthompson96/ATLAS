@@ -54,7 +54,8 @@ const SHAPES: Record<ServerType, Shape> = {
   'devices.listed': { devices: 'array' },
   'task.trail': { task_id: 'string', entries: 'array', truncated: 'boolean' },
   'memory.exported': { format: 'string', markdown: 'string', filename: 'string', count: 'number', truncated: 'boolean' },
-  'memory.listed': { rows: 'array', settings: 'object', truncated: 'boolean' }
+  'memory.listed': { rows: 'array', settings: 'object', truncated: 'boolean' },
+  'history.found': { turns: 'array', truncated: 'boolean' }
 };
 
 function isRecord(v: unknown): v is Record<string, unknown> {

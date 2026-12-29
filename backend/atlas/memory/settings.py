@@ -7,7 +7,8 @@ and reads ``memory-settings.json`` beside it. A missing file means the defaults:
 * ``auto_extract`` on (Joey, 2026-12-10): learn from the user's own words;
 * ``extracted_retention_days`` 30: how long a learned (unpinned) row lives. 7, 30, 90 or 365;
 * ``episodes`` off: after a quiet stretch, write a short note of what the user said (``atlas.memory.episodes``);
-* ``episode_retention_days`` 30: how long a note lives. 7, 30 or 90.
+* ``episode_retention_days`` 30: how long a note lives. 7, 30 or 90;
+* ``history_retention_days`` 90: how long a conversation turn lives. 7, 30, 90 or 365.
 
 Set ``{"auto_extract": false}`` to turn learning off. Since events.v1 1.15.0 the HUD's Settings → Memory
 tab changes these through ``core.sock`` ``memory.settings``, and atlas-core rewrites the file (0600, atomic).
@@ -38,7 +39,15 @@ DB_NAME = "memory.sqlite3"
 MAC_DEV_MEMORY: Final = ":memory:"
 RETENTION_DAYS: Final = (7, 30, 90, 365)
 EPISODE_RETENTION_DAYS: Final = (7, 30, 90)
-_FIELDS: Final = ("inject", "auto_extract", "extracted_retention_days", "episodes", "episode_retention_days")
+HISTORY_RETENTION_DAYS: Final = (7, 30, 90, 365)
+_FIELDS: Final = (
+    "inject",
+    "auto_extract",
+    "extracted_retention_days",
+    "episodes",
+    "episode_retention_days",
+    "history_retention_days",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +57,7 @@ class MemorySettings:
     extracted_retention_days: int = 30
     episodes: bool = False
     episode_retention_days: int = 30
+    history_retention_days: int = 90
 
     @property
     def extracted_ttl_ms(self) -> int:
@@ -57,6 +67,10 @@ class MemorySettings:
     def episode_ttl_ms(self) -> int:
         return self.episode_retention_days * DAY_MS
 
+    @property
+    def history_ttl_ms(self) -> int:
+        return self.history_retention_days * DAY_MS
+
     def as_json(self) -> dict[str, Any]:
         return {
             "inject": self.inject,
@@ -64,6 +78,7 @@ class MemorySettings:
             "extracted_retention_days": self.extracted_retention_days,
             "episodes": self.episodes,
             "episode_retention_days": self.episode_retention_days,
+            "history_retention_days": self.history_retention_days,
         }
 
     def changed(self, fields: dict[str, Any]) -> MemorySettings:
@@ -82,6 +97,10 @@ class MemorySettings:
                 if isinstance(value, bool) or value not in EPISODE_RETENTION_DAYS:
                     raise ValueError(key)
                 out = replace(out, episode_retention_days=int(value))
+            elif key == "history_retention_days":
+                if isinstance(value, bool) or value not in HISTORY_RETENTION_DAYS:
+                    raise ValueError(key)
+                out = replace(out, history_retention_days=int(value))
             else:
                 raise ValueError(key)
         return out

@@ -139,7 +139,10 @@ async def _answer(
             link.controller.note_llm_request()
     outcome = await runtime.orchestrator.handle(text, store=runtime.store)
     if outcome.reply:
-        print(escape_for_terminal(render_reply(outcome.reply, runtime.store)), file=stdout)
+        shown = render_reply(outcome.reply, runtime.store)
+        print(escape_for_terminal(shown), file=stdout)
+        tainted = any(not isinstance(part, TrustedText) for part in outcome.reply)
+        runtime.history.record(text, shown, tainted=tainted, ttl_ms=90 * 24 * 3600 * 1000)
     else:
         print(f"[{outcome.phase.value}: {outcome.code}]", file=stdout)
     if link is not None:
@@ -167,6 +170,7 @@ async def run(args: argparse.Namespace, stdin: TextIO, stdout: TextIO) -> int:
         backend, audit=audit, events=events, clock_ms=now_ms, memory_path=args.memory, persona=args.persona
     )
     runtime.memory.purge_expired()
+    runtime.history.purge_expired()
     if args.no_memory_extract or args.memory == mac_dev_memory_path():
         auto_extract = not args.no_memory_extract
     else:
@@ -215,11 +219,14 @@ async def run(args: argparse.Namespace, stdin: TextIO, stdout: TextIO) -> int:
             )
             if command is not None:
                 print(command, file=stdout)
+                runtime.history.record(text, command, tainted=False, ttl_ms=90 * 24 * 3600 * 1000)
                 continue
             if auto_extract:
                 learn_from_utterance(runtime.memory, text, utterance_id=f"cli-{now_ms()}", enabled=True, privacy=False)
             if responder is not None and (intent := parse_intent(text)) is not None:
-                print(await responder.respond(intent), file=stdout)
+                line_out = await responder.respond(intent)
+                print(line_out, file=stdout)
+                runtime.history.record(text, line_out, tainted=False, ttl_ms=90 * 24 * 3600 * 1000)
                 continue
             thinking = False
             if link is not None:
