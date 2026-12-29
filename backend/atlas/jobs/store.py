@@ -114,7 +114,7 @@ def job_payload(job: Job) -> dict[str, Any]:
 class JobStore:
     def __init__(self, path: Path | str, clock_ms: Callable[[], int], tz: tzinfo | None = None) -> None:
         self._clock = clock_ms
-        self._tz = tz or datetime.now().astimezone().tzinfo
+        self._tz = tz
         self._file = str(path) != ":memory:"
         if self._file:
             Path(path).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -258,16 +258,7 @@ class JobStore:
         now = self._clock()
         next_ms = job.next_run_at_ms
         if hour != job.hour or minute != job.minute:
-            stamp = datetime.fromtimestamp(now / 1000, tz=self._tz)
-            next_ms = to_ms(
-                next_run_at(
-                    stamp,
-                    recurrence=job.recurrence,
-                    hour=hour,
-                    minute=minute,
-                    weekday=job.weekday,
-                )
-            )
+            next_ms = self._next_after(job, hour=hour, minute=minute)
         with self._db:
             self._db.execute(
                 "UPDATE jobs SET title = ?, prompt = ?, hour = ?, minute = ?, skill_id = ?, "
@@ -276,17 +267,33 @@ class JobStore:
             )
         return self.get(job_id)
 
-    def _recompute_next(self, job: Job) -> None:
-        stamp = datetime.fromtimestamp(self._clock() / 1000, tz=self._tz)
-        next_ms = to_ms(
+    def _local_now(self) -> datetime:
+        stamp = datetime.fromtimestamp(self._clock() / 1000, tz=self._tz) if self._tz is not None else None
+        if stamp is None:
+            return datetime.fromtimestamp(self._clock() / 1000).astimezone()
+        return stamp
+
+    def _next_after(self, job: Job, *, hour: int | None = None, minute: int | None = None) -> int:
+        """Keep a still-future slot (a tomorrow reminder) and only move the clock time."""
+        stamp = self._local_now()
+        use_hour = job.hour if hour is None else hour
+        use_minute = job.minute if minute is None else minute
+        existing = datetime.fromtimestamp(job.next_run_at_ms / 1000, tz=stamp.tzinfo)
+        candidate = existing.replace(hour=use_hour, minute=use_minute, second=0, microsecond=0)
+        if candidate > stamp:
+            return to_ms(candidate)
+        return to_ms(
             next_run_at(
                 stamp,
                 recurrence=job.recurrence,
-                hour=job.hour,
-                minute=job.minute,
+                hour=use_hour,
+                minute=use_minute,
                 weekday=job.weekday,
             )
         )
+
+    def _recompute_next(self, job: Job) -> None:
+        next_ms = self._next_after(job)
         with self._db:
             self._db.execute("UPDATE jobs SET next_run_at_ms = ? WHERE id = ?", (next_ms, job.job_id))
 

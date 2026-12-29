@@ -98,6 +98,14 @@ def test_parse_reminder_friday_and_weekday_briefing() -> None:
     due = datetime.fromtimestamp(tomorrow.next_run_at_ms / 1000, tz=LOCAL)
     assert due.date() == (NOW + timedelta(days=1)).date()
     assert due.hour == 3
+    store = JobStore(":memory:", Clock(), tz=LOCAL)
+    row = store.insert_pending(tomorrow)
+    assert row is not None
+    approved = store.approve(row.job_id)
+    assert approved is not None
+    kept = datetime.fromtimestamp(approved.next_run_at_ms / 1000, tz=LOCAL)
+    assert kept.date() == (NOW + timedelta(days=1)).date()
+    store.close()
 
 
 def test_model_fallback_json_must_use_the_users_words() -> None:

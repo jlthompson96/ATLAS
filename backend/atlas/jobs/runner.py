@@ -138,13 +138,9 @@ class JobRunner:
             await self.catch_up()
             return
         self._running = True
-        if self._hold is not None:
-            self._hold(True)
         try:
             await self._run_one(job)
         finally:
-            if self._hold is not None:
-                self._hold(False)
             self._running = False
 
     async def _run_one(self, job: Job) -> None:
@@ -156,7 +152,15 @@ class JobRunner:
             if live is None or live.status != "active":
                 return
             job = live
-            text = await self._run_briefing(job)
+            if self._busy():
+                return
+            if self._hold is not None:
+                self._hold(True)
+            try:
+                text = await self._run_briefing(job)
+            finally:
+                if self._hold is not None:
+                    self._hold(False)
             level = "info" if text else "warn"
             body = text or COULD_NOT_RUN
         else:

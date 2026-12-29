@@ -633,7 +633,7 @@ class ControlServer:
             emit=hub.emit,
             reply_text=lambda parts: reply_text(parts, store).text,
             power=power,
-            busy=lambda: self._busy,
+            busy=lambda: self._busy or self._listening is not None,
             hold=self._hold_job,
         )
         self._orchestrator.inject_memory = self._memory_settings.inject
@@ -1950,6 +1950,8 @@ class ControlServer:
             raise _Refuse("INVALID_MESSAGE")
         if self._listening != device_id:
             raise _Refuse("NOT_LISTENING")
+        if self._busy:
+            raise _Refuse("BUSY")
         self._listening = None
         self._busy = True
         self._spawn(
