@@ -33,7 +33,7 @@ release 28 (`df25fb1`) with the read-only root overlay on and 14 services `activ
 `atlas-egress`, `atlas-core`, `atlas-ui`, `atlas-voice`, `atlas-panels`, `atlas-google`, `atlas-discord`,
 `atlas-market`, `atlas-executor`, `atlas-search`, `atlas-research`, `atlas-mcp` and `atlas-health`. LM Studio
 `google/gemma-4-e4b` and `atlas-hostd` run on the Windows Desktop over WireGuard. `atlas-fallback`,
-`atlas-kiosk` and USB `atlas-backup` remain off. Contracts: events.v1 1.23.0, services.md 1.22.0,
+`atlas-kiosk` and USB `atlas-backup` remain off. Contracts: events.v1 1.23.0, services.md 1.23.0,
 audit-record.v1 1.4.0. See [HANDOFF.md](HANDOFF.md) and [docs/ROADMAP.md](docs/ROADMAP.md).**
 
 - **Built:**

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from typing import Any, Final
 
@@ -19,14 +20,21 @@ log = logging.getLogger("atlas.discord")
 Json = dict[str, Any]
 PublishInbound = Callable[[Json], Awaitable[None]]
 POLL_EVERY_S: Final = 15.0
+SEEN_CAP: Final = 500
 
 
 class DiscordInbound:
     def __init__(self, store: SecretStore, publish: PublishInbound) -> None:
         self._store = store
         self._publish = publish
-        self._seen: set[str] = set()
+        self._seen: OrderedDict[str, None] = OrderedDict()
         self._primed = False
+
+    def _remember(self, message_id: str) -> None:
+        self._seen[message_id] = None
+        self._seen.move_to_end(message_id)
+        while len(self._seen) > SEEN_CAP:
+            self._seen.popitem(last=False)
 
     async def poll(self) -> None:
         try:
@@ -40,19 +48,19 @@ class DiscordInbound:
         except api.ApiError as exc:
             log.warning("discord: DM list failed: %s", type(exc).__name__)
             return
+        complete = True
         for channel_id in channels:
             try:
                 rows = await asyncio.to_thread(api.dm_messages, token, channel_id)
             except api.ApiError:
+                complete = False
                 continue
             for message, author_id, guild_id in rows:
                 if message.id in self._seen:
                     continue
-                self._seen.add(message.id)
+                self._remember(message.id)
                 if not self._primed or guild_id:
                     continue
-                if len(self._seen) > 500:
-                    self._seen = set(list(self._seen)[-200:])
                 await self._publish(
                     {
                         "message_id": message.id,
@@ -61,7 +69,8 @@ class DiscordInbound:
                         "text": message.content,
                     }
                 )
-        self._primed = True
+        if complete:
+            self._primed = True
 
     async def run(self) -> None:
         while True:

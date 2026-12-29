@@ -24,6 +24,7 @@ def _core():
         sent.append(text)
 
     core.control.owner_dm_send = capture
+    core.control._discord_privacy = False
     return core, sent
 
 

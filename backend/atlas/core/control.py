@@ -134,7 +134,7 @@ import stat
 import tempfile
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Protocol
@@ -151,17 +151,18 @@ from atlas.core.discord_channel import (
     planner_framing,
     privileged_request,
     reply_is_sensitive,
+    topic_is_sensitive,
 )
 from atlas.core.health_figures import HealthFiguresRefused
 from atlas.core.hoststatus import llm_ready
 from atlas.core.orchestrator import Orchestrator, Phase
-from atlas.core.pending import PendingActionStore
+from atlas.core.pending import Draft, PendingActionStore, ProposalFailed
 from atlas.core.pin import pin_for_turn
 from atlas.core.portfolio_answer import alert_notice, portfolio_answer
 from atlas.core.portfolio_figures import FiguresRefused
 from atlas.core.prompt import PromptPart, TrustedText, job_parse_messages
 from atlas.core.reader import ReaderTask
-from atlas.core.taint import Source, SourceKind, TaintedStr, UntrustedContent, VariableStore
+from atlas.core.taint import EMPTY_PROVENANCE, Source, SourceKind, TaintedStr, UntrustedContent, VariableStore
 from atlas.core.tools import ResearchQueue
 from atlas.core.writing_route import acknowledgement, match_writing_request
 from atlas.jobs.parse import JobDraft, looks_like_job, parse_job, parse_model_json
@@ -182,8 +183,9 @@ from atlas.memory.settings import MemorySettings, save_settings
 from atlas.memory.skill_draft import TurnTrace, draft_skill, match_remember_how
 from atlas.memory.skills import skill_payload
 from atlas.memory.store import MAX_EDIT_CHARS, row_payload
-from atlas.policy.payloads import display_clean
-from atlas.policy.types import DecisionChannel
+from atlas.policy.engine import ArgTaint, PolicyInput, ProposedAction, Verdict, decide
+from atlas.policy.payloads import DISCORD_ID_RE, display_clean
+from atlas.policy.types import Context, DecisionChannel, ToolTag
 from atlas.power.interface import (
     PowerController,
     SleepAccepted,
@@ -646,8 +648,11 @@ class ControlServer:
         self._curator_day: str | None = None
         self._discord_owner = load_owner_channel(memory_settings_dir)
         self._discord_rate = RateGate(clock_ms)
-        self._discord_privacy = False
+        self._discord_privacy = True  # fail closed until a HUD announces
+        self._discord_privacy_by_device: dict[str, bool] = {}
+        self._discord_privacy_seen = False
         self.owner_dm_send: Callable[[str], Awaitable[None]] | None = None
+        self._sync_owner_allowlist()
         if jobs is not None:
             self._jobs = jobs
         elif state_dir is not None:
@@ -1074,22 +1079,120 @@ class ControlServer:
     async def _op_ping(self, req: Json) -> Json:
         return {"ok": True, "t": self._clock()}
 
+    def _sync_owner_allowlist(self) -> None:
+        owner_id = None if self._discord_owner is None else self._discord_owner.user_id
+        deps = self._orchestrator.deps
+        if deps.allowlists.discord_owner_id != owner_id:
+            object.__setattr__(
+                deps,
+                "allowlists",
+                replace(deps.allowlists, discord_owner_id=owner_id),
+            )
+
+    def _reload_discord_owner(self) -> None:
+        if self._memory_settings_dir is not None:
+            self._discord_owner = load_owner_channel(self._memory_settings_dir)
+        self._sync_owner_allowlist()
+
+    def _discord_is_private(self) -> bool:
+        if self._discord_privacy and not self._discord_privacy_seen:
+            return True
+        if self._discord_privacy_seen:
+            return any(self._discord_privacy_by_device.values())
+        return self._discord_privacy
+
     async def _op_privacy_announce(self, req: Json) -> Json:
         on = req.get("on")
         if not isinstance(on, bool):
             raise _Refuse("INVALID_MESSAGE")
-        self._discord_privacy = on
+        device_id = req.get("device_id")
+        if device_id is None:
+            key = "_"
+        elif isinstance(device_id, str) and device_id:
+            key = device_id
+        else:
+            raise _Refuse("INVALID_MESSAGE")
+        self._discord_privacy_by_device[key] = on
+        self._discord_privacy_seen = True
+        self._discord_privacy = any(self._discord_privacy_by_device.values())
         return {"ok": True}
 
-    async def _send_owner_dm(self, text: str) -> None:
-        if self.owner_dm_send is None:
+    async def _send_owner_dm(self, text: str, *, notice: bool) -> None:
+        if self.owner_dm_send is not None:
+            try:
+                await self.owner_dm_send(text)
+            except Exception as exc:
+                log.error("discord: owner DM send failed: %s", type(exc).__name__)
+            return
+        owner = self._discord_owner
+        if owner is None:
             return
         try:
-            await self.owner_dm_send(text)
+            await self._executor.submit(
+                {
+                    "op": "owner.dm",
+                    "recipient_id": owner.user_id,
+                    "content": text[:500],
+                    "notice": notice,
+                }
+            )
         except Exception as exc:
             log.error("discord: owner DM send failed: %s", type(exc).__name__)
 
+    async def _propose_owner_dm(self, *, channel_id: str, content: str, owner_id: str) -> bool:
+        if DISCORD_ID_RE.fullmatch(channel_id) is None or not content.strip():
+            return False
+        payload = {
+            "kind": "discord.post",
+            "channel_id": channel_id,
+            "channel_label": "Owner DM",
+            "content": content[:2000],
+            "recipient_id": owner_id,
+        }
+        draft = Draft(
+            kind="discord.post",
+            payload=payload,
+            args=ArgTaint(),
+            action=ProposedAction("discord.post", channel_id=channel_id, recipient_id=owner_id),
+        )
+        decision = decide(
+            PolicyInput(
+                context=Context.INTERACTIVE,
+                tool_name="propose_action",
+                tool_tag=ToolTag.PROPOSE,
+                registered=True,
+                args=ArgTaint(provenance=EMPTY_PROVENANCE),
+                action=draft.action,
+                allowlists=self._orchestrator.deps.allowlists,
+                influence=EMPTY_PROVENANCE,
+            )
+        )
+        if decision.verdict is not Verdict.PROPOSE:
+            log.info("discord: owner DM proposal refused")
+            return False
+        try:
+            await self._orchestrator.deps.proposer.propose(
+                draft,
+                decision,
+                "Discord reply to your DM",
+                context=Context.INTERACTIVE,
+                correlation_id=f"discord-dm-{self._clock()}",
+            )
+        except ProposalFailed:
+            return False
+        return True
+
+    async def _wait_for_discord_turn(self) -> bool:
+        deadline = asyncio.get_running_loop().time() + 30
+        while self._busy or self._listening is not None:
+            if asyncio.get_running_loop().time() >= deadline:
+                return False
+            await asyncio.sleep(0.05)
+        self._busy = True
+        return True
+
     async def _op_discord_inbound(self, req: Json) -> Json:
+        self._reload_discord_owner()
         owner = self._discord_owner
         if owner is not None:
             owner = type(owner)(owner.user_id, self._memory_settings.discord_reply_mode)  # type: ignore[arg-type]
@@ -1101,70 +1204,84 @@ class ControlServer:
             log.info("discord: inbound rate-limited")
             raise _Refuse("RATE_LIMITED")
         message_id, text = accepted
-        if self._discord_privacy:
-            await self._send_owner_dm(PRIVACY_NOTICE)
+        if self._discord_is_private():
+            await self._send_owner_dm(PRIVACY_NOTICE, notice=True)
             return {"ok": True, "handled": "privacy"}
         if privileged_request(text):
-            await self._send_owner_dm(REFUSED)
+            await self._send_owner_dm(REFUSED, notice=True)
             log.info("discord: inbound privileged request refused id=%s", message_id)
             return {"ok": True, "handled": "refused"}
-        channel_id = str(req.get("channel_id"))
-        item = UntrustedContent(
-            text.encode("utf-8"),
-            source=Source(SourceKind.DISCORD, f"discord:msg/{channel_id}/{message_id}", self._clock()),
-            media_type="text/plain",
-        )
-        ref = self._store.bind_item("DISCORD", item, "discord dm")
-        topic = "other"
-        if self._llm is not None:
-            try:
-                result = await self._orchestrator.deps.reader.read(
-                    self._store, ref, ReaderTask.DISCORD_INTENT, deadline=asyncio.get_running_loop().time() + 20
-                )
-                rendered = []
-                for line in result.lines:
-                    bits = []
-                    for part in line:
-                        bits.append(getattr(part, "text", None) or getattr(part, "name", "") or "")
-                    rendered.append(" ".join(str(bit) for bit in bits))
-                blob = "\n".join(rendered)
-                if "topic:" in blob:
-                    topic = blob.split("topic:", 1)[1].split()[0].strip(",")
-                if "asks_write: True" in blob or "asks_write: true" in blob:
-                    await self._send_owner_dm(REFUSED)
-                    return {"ok": True, "handled": "refused"}
-                if "asks_secret: True" in blob or "asks_secret: true" in blob:
-                    await self._send_owner_dm(REFUSED)
-                    return {"ok": True, "handled": "refused"}
-            except Exception as exc:
-                log.info("discord: reader skipped: %s", type(exc).__name__)
-        framing = planner_framing(topic, ref.name)
-        outcome = await self._orchestrator.handle(framing, store=self._store, discord=True)
-        reply = ""
-        tainted = True
-        tools: tuple[str, ...] = ()
-        if outcome.reply:
-            revealed = reply_text(outcome.reply, self._store)
-            reply = revealed.text
-            tainted = bool(revealed.provenance and revealed.provenance.get("tainted"))
-            tools = tuple(outcome.ran_tools)
-        if not reply:
-            reply = CHECK_HUD
-            tainted = False
-        await self._hub.emit(
-            "transcript.final",
-            {"utterance_id": f"d{message_id[-8:]}", "role": "assistant", "text": reply, "source": "text"},
-        )
-        sensitive = reply_is_sensitive(reply, tainted=tainted, tools=tools)
-        mode = self._memory_settings.discord_reply_mode
-        if mode == "auto_safe" and not sensitive:
-            await self._send_owner_dm(reply[:500])
-            return {"ok": True, "handled": "auto_safe"}
-        if sensitive:
-            await self._send_owner_dm(CHECK_HUD)
-            return {"ok": True, "handled": "sensitive"}
-        await self._send_owner_dm(CHECK_HUD)
-        return {"ok": True, "handled": "approve"}
+        if not await self._wait_for_discord_turn():
+            raise _Refuse("BUSY")
+        try:
+            channel_id = str(req.get("channel_id"))
+            item = UntrustedContent(
+                text.encode("utf-8"),
+                source=Source(SourceKind.DISCORD, f"discord:msg/{channel_id}/{message_id}", self._clock()),
+                media_type="text/plain",
+            )
+            ref = self._store.bind_item("DISCORD", item, "discord dm")
+            topic = "other"
+            if self._llm is not None:
+                try:
+                    result = await self._orchestrator.deps.reader.read(
+                        self._store, ref, ReaderTask.DISCORD_INTENT, deadline=asyncio.get_running_loop().time() + 20
+                    )
+                    rendered = []
+                    for line in result.lines:
+                        bits = []
+                        for part in line:
+                            bits.append(getattr(part, "text", None) or getattr(part, "name", "") or "")
+                        rendered.append(" ".join(str(bit) for bit in bits))
+                    blob = "\n".join(rendered)
+                    if "topic:" in blob:
+                        topic = blob.split("topic:", 1)[1].split()[0].strip(",")
+                    if "asks_write: True" in blob or "asks_write: true" in blob:
+                        await self._send_owner_dm(REFUSED, notice=True)
+                        return {"ok": True, "handled": "refused"}
+                    if "asks_secret: True" in blob or "asks_secret: true" in blob:
+                        await self._send_owner_dm(REFUSED, notice=True)
+                        return {"ok": True, "handled": "refused"}
+                except Exception as exc:
+                    log.info("discord: reader skipped: %s", type(exc).__name__)
+            hooks = self._text_hooks
+            if hooks is not None:
+                ready = await hooks.ensure_ready(text)
+                if ready.line is not None:
+                    await self._send_owner_dm(CHECK_HUD, notice=True)
+                    return {"ok": True, "handled": "unready"}
+            framing = planner_framing(topic, ref.name)
+            outcome = await self._orchestrator.handle(framing, store=self._store, discord=True)
+            reply = ""
+            tainted = True
+            tools: tuple[str, ...] = ()
+            if outcome.reply:
+                revealed = reply_text(outcome.reply, self._store)
+                reply = revealed.text
+                tainted = bool(revealed.provenance and revealed.provenance.get("tainted"))
+                tools = tuple(outcome.ran_tools)
+            if not reply:
+                reply = CHECK_HUD
+                tainted = False
+            await self._hub.emit(
+                "transcript.final",
+                {"utterance_id": f"d{message_id[-8:]}", "role": "assistant", "text": reply, "source": "text"},
+            )
+            sensitive = (
+                reply_is_sensitive(reply, tainted=tainted, tools=tools)
+                or topic_is_sensitive(topic)
+                or reply == CHECK_HUD
+            )
+            mode = self._memory_settings.discord_reply_mode
+            if mode == "auto_safe" and not sensitive:
+                await self._send_owner_dm(reply[:500], notice=False)
+                return {"ok": True, "handled": "auto_safe"}
+            assert owner is not None  # noqa: S101 - accept_inbound already required an owner
+            proposed = await self._propose_owner_dm(channel_id=channel_id, content=reply, owner_id=owner.user_id)
+            await self._send_owner_dm(CHECK_HUD, notice=True)
+            return {"ok": True, "handled": "sensitive" if sensitive else "approve", "proposed": proposed}
+        finally:
+            self._busy = False
 
     async def _op_panel_publish(self, peer: str, req: Json) -> Json:
         await self._hub.emit("panel.update", check_panel_update(peer, req.get("payload")))

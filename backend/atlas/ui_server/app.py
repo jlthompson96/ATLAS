@@ -497,6 +497,7 @@ class UiServer:
         try:
             await session.snapshot()
             await self.core_call("device.announce", device_id=device.device_id, role=device.role)
+            await self.core_call("privacy.announce", on=bool(session.privacy.get("on")), device_id=device.device_id)
             async for raw in ws:
                 await session.handle_raw(raw)
         except ConnectionClosed:

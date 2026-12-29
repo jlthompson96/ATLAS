@@ -73,6 +73,7 @@ from atlas.core.control import (
     check_panel_update,
     check_peer_items,
 )
+from atlas.core.discord_channel import load_owner_channel
 from atlas.core.fake_llm import ScriptedBackend, Turn, call_turn, demo_responder, text_turn
 from atlas.core.hoststatus import HostStatusPublisher
 from atlas.core.link import Link, LinkTextHooks, add_link_arguments, build_link, recovery_hook
@@ -235,6 +236,7 @@ def build_mac_executor(
     email_sender: FakeSender | GmailSender | None = None,
     discord_sender: FakeSender | DiscordPoster | None = None,
     exec_audit: RecordingAuditSink | None = None,
+    owner_config: Path | None = None,
 ) -> tuple[
     InProcessExecutorLink,
     RecordingAuditSink,
@@ -256,7 +258,7 @@ def build_mac_executor(
     else:
         discord = FakeSender("discord.post")
     verifier = ApprovalVerifier(public_key, NonceStore(nonce_path), clock_ms)
-    executor = Executor(verifier, audit, {"email.send": email, "discord.post": discord})
+    executor = Executor(verifier, audit, {"email.send": email, "discord.post": discord}, owner_config=owner_config)
     return InProcessExecutorLink(executor), audit, email, discord
 
 
@@ -294,6 +296,7 @@ def build_core(
     trail_dir: Path | None = None,
     memory_path: Path | str | None = None,
     auto_extract: bool = True,
+    memory_settings_dir: Path | None = None,
 ) -> CoreStack:
     """atlas-core with the given (default: scripted) model, demo mail (unless real mail is on), a throwaway
     approval key, and (unless ``executor`` is injected) the real in-process executor with Mac senders."""
@@ -309,6 +312,10 @@ def build_core(
     if self_address:
         recipients.add(normalize_address(self_address))
     channels = discord_channels or frozenset()
+    settings_dir = memory_settings_dir
+    if settings_dir is None and memory_path is not None and str(memory_path) != ":memory:":
+        settings_dir = Path(memory_path).parent
+    owner = load_owner_channel(settings_dir)
     runtime = build_runtime(
         backend or ScriptedBackend(responder=dev_responder),
         audit=audit,
@@ -318,6 +325,7 @@ def build_core(
             recipients=frozenset(recipients),
             self_address=normalize_address(self_address) if self_address else None,
             discord_channels=channels,
+            discord_owner_id=None if owner is None else owner.user_id,
         ),
         contacts={DEMO_CONTACT: "Dana"},
         channel_labels=channel_labels or {},
@@ -362,6 +370,7 @@ def build_core(
             drafts_dir=drafts_dir,
             email_sender=email_sender,
             discord_sender=discord_sender,
+            owner_config=settings_dir,
         )
     else:
         # Tests inject InstantExecutor (or a custom link); CoreStack still exposes empty FakeSenders.
@@ -384,6 +393,9 @@ def build_core(
         auto_extract=auto_extract,
         llm=runtime.orchestrator.backend,  # episode notes, only once the model is already up (never a wake)
         jobs=runtime.jobs,
+        memory_settings_dir=memory_settings_dir
+        if memory_settings_dir is not None
+        else (None if memory_path is None or str(memory_path) == ":memory:" else Path(memory_path).parent),
     )
     return CoreStack(hub, runtime, approvals, stepups, devices, audit, control, exec_audit, fake_email, fake_discord)
 

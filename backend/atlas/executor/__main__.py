@@ -66,7 +66,7 @@ async def _run(args: argparse.Namespace) -> int:
         GmailSender.kind: GmailSender(store, clock_ms=_now_ms),
         DiscordPoster.kind: DiscordPoster(store),
     }
-    executor = Executor(verifier, audit, senders)
+    executor = Executor(verifier, audit, senders, owner_config=Path(args.config_dir))
     server = ExecutorServer(executor, KernelPeerCredentials(), PasswdDirectory())
     if sock is not None:
         await server.listen_path(sock=sock)

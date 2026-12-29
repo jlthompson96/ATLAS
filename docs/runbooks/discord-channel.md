@@ -20,7 +20,8 @@ Default reply mode is `approve`: the reply waits in the HUD. `auto_safe` is opt-
 ```
 
 5. Reader token stays `discord-reader-bot-token` on `atlas-discord`. Poster token stays `discord-poster-bot-token` on `atlas-executor`. Do not reuse one token for both.
-6. On the Mac, the same file can live beside the memory DB when you pass `--memory`. The default Mac dev server is RAM-only: set the owner on the running process in tests, or pass an explicit memory path.
+6. Copy the same `user_id` into `/etc/atlas/discord-owner.json` (mode 0644 is fine: it is not a secret). atlas-executor reads that file before any owner DM send.
+7. On the Mac, the same file can live beside the memory DB when you pass `--memory`. The default Mac dev server is RAM-only: set the owner on the running process in tests, or pass an explicit memory path.
 
 ## HUD
 
@@ -30,4 +31,4 @@ Privacy mode: Discord gets `Privacy mode is on. Check the HUD.` and no turn runs
 
 ## Revoke
 
-Delete `discord-owner.json`, reset both bot tokens if they leaked, and turn the channel off.
+Delete `/var/lib/atlas/core/discord-owner.json` and `/etc/atlas/discord-owner.json`, reset both bot tokens if they leaked, and turn the channel off. Core re-reads its file on each DM; the executor re-reads its file on each send.

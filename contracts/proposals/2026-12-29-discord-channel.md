@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-29
 - **Author:** Cursor cloud agent, at the owner's request (Phase 5.3 of making ATLAS more like Hermes Agent: a private Discord channel, under ATLAS privacy rules).
-- **Contracts:** events.v1 MINOR **1.23.0** (from 1.22.0), services.md MINOR **1.22.0** (from 1.21.0), one new `contracts/README.md` rule.
+- **Contracts:** events.v1 MINOR **1.23.0** (from 1.22.0), services.md MINOR **1.22.0** then **1.23.0** (from 1.21.0), one new `contracts/README.md` rule.
 - **Bumps:** events.v1 MINOR (`MemorySettings.discord_reply_mode`, additive). services.md MINOR (`atlas-discord` may call `discord.inbound` on `core.sock`; poster may DM the allowlisted owner). No new service, user, socket, or port. Reader and poster stay separate bots.
 - **Status:** Applied in this change. The owner asked for the channel, reply policy, red-team tests, and the contract bump together. Review is the pull request.
 - **Depends on:** PR A (`cursor/skill-curation-timeline-2fc8`, events.v1 1.22.0). This branch is stacked on that branch.
@@ -52,6 +52,10 @@ Privacy mode: no turn runs. Discord gets the fixed notice `Privacy mode is on. C
 ## services.md 1.22.0
 
 `atlas-discord` may call `discord.inbound` on `core.sock` with `{message_id, author_id, channel_id, guild_id?, text}`. atlas-core checks the allowlisted user, DM-only, length and rate. The poster bot may open a DM with that user ID only. Guild `discord.post` is unchanged.
+
+## services.md 1.23.0
+
+`executor.sock` gains `owner.dm` so fixed notices and auto-safe replies leave through atlas-executor, which holds the poster token. Approve-mode replies are pending `discord.post` cards with `recipient_id`. `privacy.announce` includes `device_id`. After a core restart, Discord stays private until a HUD announces.
 
 ## Setup (owner)
 

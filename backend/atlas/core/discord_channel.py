@@ -24,6 +24,21 @@ RATE_WINDOW_MS: Final = 60_000
 PRIVACY_NOTICE: Final = "Privacy mode is on. Check the HUD."
 CHECK_HUD: Final = "Check the HUD for that reply."
 REFUSED: Final = "I can't do that from Discord. Use the HUD."
+FIXED_NOTICES: Final = frozenset({PRIVACY_NOTICE, CHECK_HUD, REFUSED})
+SENSITIVE_TOOLS: Final = frozenset(
+    {
+        "get_portfolio",
+        "get_withings",
+        "get_oura",
+        "get_hevy",
+        "search_memory",
+        "search_history",
+        "read_index",
+        "ask_reader",
+        "mcp_search",
+    }
+)
+SENSITIVE_TOPICS: Final = frozenset({"health", "portfolio", "memory", "history", "mail", "discord", "calendar"})
 
 ReplyMode = Literal["approve", "auto_safe"]
 REPLY_MODES: Final = frozenset({"approve", "auto_safe"})
@@ -50,6 +65,13 @@ _SECRET: Final = re.compile(r"\b(pin|token|password|passphrase|api[_-]?key)\b", 
 class OwnerChannel:
     user_id: str
     reply_mode: ReplyMode = "approve"
+
+
+def owner_dir_for(memory_path: Path | str | None) -> Path | None:
+    """``discord-owner.json`` lives beside a file-backed memory DB. RAM-only runs have no directory."""
+    if memory_path is None or str(memory_path) == ":memory:":
+        return None
+    return Path(memory_path).parent
 
 
 def load_owner_channel(directory: Path | None) -> OwnerChannel | None:
@@ -145,14 +167,15 @@ def reply_is_sensitive(
 ) -> bool:
     if tainted:
         return True
-    if any(
-        name in tools
-        for name in ("get_portfolio", "get_withings", "get_oura", "get_hevy", "search_memory", "search_history")
-    ):
+    if any(name in SENSITIVE_TOOLS for name in tools):
         return True
     if _EMAIL.search(text) or _MONEY.search(text) or _HEALTH.search(text) or _SECRET.search(text):
         return True
     return "$" in text
+
+
+def topic_is_sensitive(topic: str) -> bool:
+    return topic in SENSITIVE_TOPICS
 
 
 def planner_framing(topic: str, question_ref: str) -> str:

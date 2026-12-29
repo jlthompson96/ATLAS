@@ -301,7 +301,7 @@ class Session:
         if callable(clear):
             clear(self.device.device_id)
         await self.emit("privacy.mode", {"on": True, "reason": "inactivity"})
-        await self._backend.core_call("privacy.announce", on=True)
+        await self._backend.core_call("privacy.announce", on=True, device_id=self.device.device_id)
         return True
 
     # --- incoming --------------------------------------------------------------------------------
@@ -427,7 +427,7 @@ class Session:
             if callable(clear):
                 clear(self.device.device_id)
         await self.emit("privacy.mode", {"on": p["on"], "reason": "user"})
-        await self._backend.core_call("privacy.announce", on=p["on"])
+        await self._backend.core_call("privacy.announce", on=p["on"], device_id=self.device.device_id)
 
     async def _on_portfolio_unlock(self, seq: int, p: Json) -> None:
         if not self.device.can_unlock_portfolio:
