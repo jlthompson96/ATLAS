@@ -2,15 +2,15 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.18.0" as const;
+export const SCHEMA_REVISION = "1.19.0" as const;
 
-export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail","memory.exported","memory.listed","history.found"] as const;
+export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail","memory.exported","memory.listed","history.found","skill.listed"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
-export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","health.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke","task.trail.get","memory.export","memory.list","memory.forget","memory.pin","memory.edit","memory.settings","memory.wipe","history.search","history.forget","history.wipe"] as const;
+export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","health.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke","task.trail.get","memory.export","memory.list","memory.forget","memory.pin","memory.edit","memory.settings","memory.wipe","history.search","history.forget","history.wipe","skill.list","skill.approve","skill.edit","skill.reject","skill.disable","skill.delete"] as const;
 export type ClientType = (typeof CLIENT_TYPES)[number];
 
 /** Fields that must never be logged (x-atlas-sensitive). */
-export const SENSITIVE_KEYS: readonly string[] = ["assistant_text","csv","device_name","markdown","pairing_code","passphrase","pcm","pin","query","redirect_url","step_up_token","text","token","url","user_text"];
+export const SENSITIVE_KEYS: readonly string[] = ["assistant_text","csv","description","device_name","instruction","keywords","markdown","pairing_code","passphrase","pcm","pin","query","redirect_url","step_up_token","text","token","triggers","url","user_text"];
 
 export const STATE_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
   "idle": [
@@ -961,6 +961,77 @@ export type HistoryFound = {
   truncated: boolean;
 };
 
+/** Since 1.19.0. One stored skill. */
+export type SkillId = string;
+
+export type SkillStep = {
+  tool: string;
+  instruction: string;
+};
+
+export type SkillParam = {
+  name: string;
+  description: string;
+};
+
+/** Since 1.19.0. One skill for the Skills tab. Text is plain text, never Markdown or links. */
+export type Skill = {
+  id: SkillId;
+  name: string;
+  description: string;
+  triggers: string[];
+  keywords: string[];
+  steps: SkillStep[];
+  parameters: SkillParam[];
+  status: "draft" | "active" | "disabled";
+  usage_count: number;
+  last_used_at?: number;
+  created_at: number;
+  updated_at: number;
+};
+
+/** Since 1.19.0. Approve a draft so it becomes active. Remote device only; refused in privacy mode; PIN spent once. */
+export type SkillApprove = {
+  id: SkillId;
+  step_up_token: string;
+};
+
+/** Since 1.19.0. Edit a skill. At least one field besides id and the token. Remote device only; refused in privacy mode; PIN spent once. Free text is sensitive. */
+export type SkillEdit = {
+  id: SkillId;
+  step_up_token: string;
+  name?: string;
+  description?: string;
+  triggers?: string[];
+  keywords?: string[];
+  steps?: SkillStep[];
+  parameters?: SkillParam[];
+};
+
+/** Since 1.19.0. Reject and delete a draft. Remote device only. Allowed in privacy mode. No PIN. */
+export type SkillReject = {
+  id: SkillId;
+};
+
+/** Since 1.19.0. Disable an active skill, or enable a disabled one. Drafts are INVALID_MESSAGE. Remote device only. Allowed in privacy mode. No PIN. */
+export type SkillDisable = {
+  id: SkillId;
+  disabled: boolean;
+};
+
+/** Since 1.19.0. Delete a skill. Remote device only; allowed in privacy mode; PIN spent once. */
+export type SkillDelete = {
+  id: SkillId;
+  step_up_token: string;
+};
+
+/** Since 1.19.0. Answers skill.list. Drafts first, then active, then disabled, at most 50. To the asking device only; never in sync.snapshot; withheld in privacy mode. */
+export type SkillListed = {
+  skills: Skill[];
+  pending_count: number;
+  truncated: boolean;
+};
+
 /** Payload type of each server -> client event. */
 export interface ServerPayloads {
   "state.changed": StateChanged;
@@ -990,6 +1061,7 @@ export interface ServerPayloads {
   "memory.exported": MemoryExported;
   "memory.listed": MemoryListed;
   "history.found": HistoryFound;
+  "skill.listed": SkillListed;
 }
 
 /** Payload type of each client -> server message. */
@@ -1029,4 +1101,10 @@ export interface ClientPayloads {
   "history.search": HistorySearch;
   "history.forget": HistoryForget;
   "history.wipe": HistoryWipe;
+  "skill.list": Empty;
+  "skill.approve": SkillApprove;
+  "skill.edit": SkillEdit;
+  "skill.reject": SkillReject;
+  "skill.disable": SkillDisable;
+  "skill.delete": SkillDelete;
 }

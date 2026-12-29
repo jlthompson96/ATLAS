@@ -24,6 +24,7 @@ PRIVACY_TRAIL: Final = "Privacy mode is on, sir. I won't show the research trail
 PRIVACY_EXPORT: Final = "Privacy mode is on, sir. I won't export memories until you leave it."
 PRIVACY_MEMORY: Final = "Privacy mode is on, sir. I won't show or change memories until you leave it."
 PRIVACY_HISTORY: Final = "Privacy mode is on, sir. I won't show conversation history until you leave it."
+PRIVACY_SKILLS: Final = "Privacy mode is on, sir. I won't show skills until you leave it."
 
 #: Server frame types withheld entirely while privacy mode is on.
 WITHHELD_TYPES = frozenset(
@@ -34,6 +35,7 @@ WITHHELD_TYPES = frozenset(
         "memory.exported",  # events.v1 1.14.0: the memory export
         "memory.listed",  # events.v1 1.15.0: the Memory tab
         "history.found",  # events.v1 1.18.0: conversation history
+        "skill.listed",  # events.v1 1.19.0: the Skills tab
     }
 )  # fmt: skip
 

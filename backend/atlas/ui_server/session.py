@@ -38,6 +38,7 @@ TRAIL_WINDOW_S: Final = 60.0
 MEMORY_LISTS: Final = 30  # per device per minute (events.v1 1.15.0 memory.list)
 MEMORY_WINDOW_S: Final = 60.0
 HISTORY_SEARCHES: Final = 30  # per device per minute (events.v1 1.18.0 history.search)
+SKILL_LISTS: Final = 30  # per device per minute (events.v1 1.19.0 skill.list)
 REAUTH_POLL_S: Final = 2.0  # a flow that can finish on its own (same machine): check its state this often
 INACTIVITY_S: Final = {"remote": 300.0, "kiosk": 600.0}  # PLAN.md section 4.6
 NO_ACTIVITY: Final = frozenset({"clock.ping", "sync.request"})
@@ -192,6 +193,7 @@ class Session:
         self._trail_gets: list[float] = []
         self._memory_lists: list[float] = []
         self._history_searches: list[float] = []
+        self._skill_lists: list[float] = []
         self._reauth_watch: asyncio.Task[None] | None = None
 
     # --- outgoing -------------------------------------------------------------------------------
@@ -841,6 +843,80 @@ class Session:
             return
         await self._spend(token)
         await self._forward(seq, "history.wipe")
+
+    # --- skills (events.v1 1.19.0) ------------------------------------------------------------------
+
+    async def _skill_device_ok(self, seq: int, *, private_ok: bool) -> bool:
+        if self.device.role != "remote":
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "Skills aren't managed on this device")
+            return False
+        if not private_ok and self.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_SKILLS)
+            return False
+        return True
+
+    async def _skill_step_up(self, seq: int, p: Json, hint: str) -> str | None:
+        token = p.get("step_up_token")
+        if not isinstance(token, str) or not self._step_up_ok(token):
+            await self._result(seq, False, "STEP_UP_REQUIRED", hint)
+            return None
+        await self._spend(token)
+        return token
+
+    async def _on_skill_list(self, seq: int, p: Json) -> None:
+        if not await self._skill_device_ok(seq, private_ok=False):
+            return
+        now = self._mono()
+        self._skill_lists = [t for t in self._skill_lists if now - t < MEMORY_WINDOW_S]
+        if len(self._skill_lists) >= SKILL_LISTS:
+            await self._result(seq, False, "RATE_LIMITED", "Too many skill requests; try again in a minute")
+            return
+        self._skill_lists.append(now)
+        reply = await self._forward(seq, "skill.list")
+        if reply is None:
+            return
+        skills = reply.get("skills")
+        if not isinstance(skills, list):
+            log.error("skill list reply was malformed")
+            return
+        await self.emit(
+            "skill.listed",
+            {
+                "skills": skills[:50],
+                "pending_count": int(reply.get("pending_count") or 0),
+                "truncated": reply.get("truncated") is True,
+            },
+        )
+
+    async def _on_skill_approve(self, seq: int, p: Json) -> None:
+        if not await self._skill_device_ok(seq, private_ok=False):
+            return
+        if await self._skill_step_up(seq, p, "Enter your PIN to approve a skill") is None:
+            return
+        await self._forward(seq, "skill.approve", row=p["id"])
+
+    async def _on_skill_edit(self, seq: int, p: Json) -> None:
+        if not await self._skill_device_ok(seq, private_ok=False):
+            return
+        if await self._skill_step_up(seq, p, "Enter your PIN to edit a skill") is None:
+            return
+        fields = {k: v for k, v in p.items() if k != "step_up_token" and k != "id"}
+        await self._forward(seq, "skill.edit", row=p["id"], **fields)
+
+    async def _on_skill_reject(self, seq: int, p: Json) -> None:
+        if await self._skill_device_ok(seq, private_ok=True):
+            await self._forward(seq, "skill.reject", row=p["id"])
+
+    async def _on_skill_disable(self, seq: int, p: Json) -> None:
+        if await self._skill_device_ok(seq, private_ok=True):
+            await self._forward(seq, "skill.disable", row=p["id"], disabled=p["disabled"])
+
+    async def _on_skill_delete(self, seq: int, p: Json) -> None:
+        if not await self._skill_device_ok(seq, private_ok=True):
+            return
+        if await self._skill_step_up(seq, p, "Enter your PIN to delete a skill") is None:
+            return
+        await self._forward(seq, "skill.delete", row=p["id"])
 
     async def _on_task_trail_get(self, seq: int, p: Json) -> None:
         """events.v1 1.12.0 (contracts/README.md "Research trail"): a remote device, not in privacy mode."""

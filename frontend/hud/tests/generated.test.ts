@@ -30,7 +30,7 @@ describe('generated event types', () => {
 
   it('list the sensitive fields from the schema (never logged)', () => {
     expect([...SENSITIVE_KEYS].sort()).toEqual([
-      'assistant_text', 'csv', 'device_name', 'markdown', 'pairing_code', 'passphrase', 'pcm', 'pin', 'query', 'redirect_url', 'step_up_token', 'text', 'token', 'url', 'user_text'
+      'assistant_text', 'csv', 'description', 'device_name', 'instruction', 'keywords', 'markdown', 'pairing_code', 'passphrase', 'pcm', 'pin', 'query', 'redirect_url', 'step_up_token', 'text', 'token', 'triggers', 'url', 'user_text'
     ]);
   });
 

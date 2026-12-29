@@ -21,6 +21,7 @@ from atlas.core.taint import Provenance, Source, SourceKind, TaintedStr
 from atlas.memory.export import FILENAME, render_markdown
 from atlas.memory.history import HistoryStore, turn_payload
 from atlas.memory.settings import MemorySettings
+from atlas.memory.skills import SkillParam, SkillStep, SkillStore, skill_payload
 from atlas.memory.store import DAY_MS, MemoryRow, MemoryStore, row_payload
 from atlas.ui_server import privacy
 from atlas.ui_server.mock import scenario as sc
@@ -164,12 +165,58 @@ def mock_history(clock_ms: Callable[[], int]) -> HistoryStore:
     return store
 
 
+def mock_skills(clock_ms: Callable[[], int]) -> SkillStore:
+    """A RAM skill store with a draft, an active skill and a disabled one (events.v1 1.19.0)."""
+    store = SkillStore(":memory:", clock_ms)
+    draft = store.insert_draft(
+        name="check-weather",
+        description="Look up the weather and say it briefly.",
+        triggers=["what's the weather", "weather today"],
+        keywords=["weather", "forecast"],
+        steps=[
+            SkillStep("get_time", "Note today's date."),
+            SkillStep("mcp_weather", "Look up the forecast."),
+        ],
+        parameters=[SkillParam("place", "optional place name")],
+    )
+    active = store.insert_draft(
+        name="hevy-last",
+        description="Read the last Hevy workout and summarise it.",
+        triggers=["last workout", "hevy"],
+        keywords=["workout", "hevy"],
+        steps=[
+            SkillStep("get_time", "Note the date."),
+            SkillStep("get_hevy", "Read the last workout."),
+        ],
+    )
+    disabled = store.insert_draft(
+        name="portfolio-day",
+        description="Say how the portfolio moved today, in percentages.",
+        triggers=["how's my portfolio"],
+        keywords=["portfolio"],
+        steps=[
+            SkillStep("get_time", "Note the date."),
+            SkillStep("get_portfolio", "Read today's percentages."),
+        ],
+    )
+    if active is not None:
+        store.set_status(active.skill_id, "active")
+    if disabled is not None:
+        store.set_status(disabled.skill_id, "disabled")
+    del draft
+    return store
+
+
 def _memory_row(memory_id: str) -> int:
     return int(memory_id.removeprefix("memory:row/"))
 
 
 def _history_row(history_id: str) -> int:
     return int(history_id.removeprefix("history:turn/"))
+
+
+def _skill_row(skill_id: str) -> int:
+    return int(skill_id.removeprefix("skill:row/"))
 
 
 class Session:
@@ -212,6 +259,7 @@ class Session:
         self._codes: dict[str, Json] = {}  # code_id -> the pairing.code payload, while it waits
         self._memory, self._memory_settings = mock_memory(self.clock.now), MemorySettings()
         self._history = mock_history(self.clock.now)
+        self._skills = mock_skills(self.clock.now)
         self._pair_creates: list[int] = []
         self._failures = {"pin": 0, "passphrase": 0}
         self._client_seq = -1
@@ -857,6 +905,97 @@ class Session:
         self._tokens.pop(str(p["step_up_token"]), None)
         self._history.wipe()
         await self._result(seq, True)
+
+    async def _skill_ok(self, seq: int, *, private_ok: bool) -> bool:
+        if self.device["role"] != "remote":
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "Skills aren't managed on this device")
+            return False
+        if not private_ok and self.model.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_SKILLS)
+            return False
+        return True
+
+    async def _on_skill_list(self, seq: int, p: Json) -> None:
+        if not await self._skill_ok(seq, private_ok=False):
+            return
+        skills, truncated = self._skills.list_skills()
+        await self._result(seq, True)
+        await self.emit(
+            "skill.listed",
+            {
+                "skills": [skill_payload(skill) for skill in skills],
+                "pending_count": self._skills.pending_count(),
+                "truncated": truncated,
+            },
+        )
+
+    async def _on_skill_approve(self, seq: int, p: Json) -> None:
+        if not await self._skill_ok(seq, private_ok=False):
+            return
+        if not self._step_up_ok(p.get("step_up_token")):
+            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to approve a skill")
+            return
+        self._tokens.pop(str(p["step_up_token"]), None)
+        skill = self._skills.get(_skill_row(p["id"]))
+        if skill is None:
+            await self._result(seq, False, "UNKNOWN_SKILL")
+        elif skill.status != "draft":
+            await self._result(seq, False, "INVALID_MESSAGE")
+        else:
+            self._skills.set_status(skill.skill_id, "active")
+            await self._result(seq, True)
+
+    async def _on_skill_edit(self, seq: int, p: Json) -> None:
+        if not await self._skill_ok(seq, private_ok=False):
+            return
+        if not self._step_up_ok(p.get("step_up_token")):
+            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to edit a skill")
+            return
+        self._tokens.pop(str(p["step_up_token"]), None)
+        fields = {k: v for k, v in p.items() if k not in ("id", "step_up_token")}
+        if self._skills.get(_skill_row(p["id"])) is None:
+            await self._result(seq, False, "UNKNOWN_SKILL")
+        elif self._skills.edit(_skill_row(p["id"]), fields) is None:
+            await self._result(seq, False, "INVALID_MESSAGE")
+        else:
+            await self._result(seq, True)
+
+    async def _on_skill_reject(self, seq: int, p: Json) -> None:
+        if not await self._skill_ok(seq, private_ok=True):
+            return
+        skill = self._skills.get(_skill_row(p["id"]))
+        if skill is None:
+            await self._result(seq, False, "UNKNOWN_SKILL")
+        elif skill.status != "draft":
+            await self._result(seq, False, "INVALID_MESSAGE")
+        else:
+            self._skills.delete(skill.skill_id)
+            await self._result(seq, True)
+
+    async def _on_skill_disable(self, seq: int, p: Json) -> None:
+        if not await self._skill_ok(seq, private_ok=True):
+            return
+        skill = self._skills.get(_skill_row(p["id"]))
+        disabled = p.get("disabled")
+        if skill is None:
+            await self._result(seq, False, "UNKNOWN_SKILL")
+        elif not isinstance(disabled, bool) or skill.status == "draft":
+            await self._result(seq, False, "INVALID_MESSAGE")
+        else:
+            self._skills.set_status(skill.skill_id, "disabled" if disabled else "active")
+            await self._result(seq, True)
+
+    async def _on_skill_delete(self, seq: int, p: Json) -> None:
+        if not await self._skill_ok(seq, private_ok=True):
+            return
+        if not self._step_up_ok(p.get("step_up_token")):
+            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to delete a skill")
+            return
+        self._tokens.pop(str(p["step_up_token"]), None)
+        if self._skills.delete(_skill_row(p["id"])):
+            await self._result(seq, True)
+        else:
+            await self._result(seq, False, "UNKNOWN_SKILL")
 
     async def _on_task_trail_get(self, seq: int, p: Json) -> None:
         """events.v1 1.12.0: a made-up trail for any task the mock knows, shaped by its status and step."""

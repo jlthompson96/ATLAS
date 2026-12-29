@@ -2,6 +2,8 @@
 
 | Date | Contract | Revision | Change |
 |---|---|---|---|
+| 2026-12-29 | events.v1 | 1.19.0 | Proposal 2026-12-29-skills: client `skill.list`, `skill.approve`, `skill.edit`, `skill.reject`, `skill.disable`, `skill.delete`; server `skill.listed`. Remote devices only; list, approve and edit refused in privacy mode; reject, disable and delete allowed; approve, edit and delete need a step-up token. New code `UNKNOWN_SKILL`. Skill text is sensitive. |
+| 2026-12-29 | services.md | 1.18.0 | Same proposal: `core.sock` gains the six skill operations for `atlas-ui` only. atlas-core keeps `skills.sqlite3` in its `StateDirectory`. |
 | 2026-12-29 | events.v1 | 1.18.0 | Proposal 2026-12-29-history: client `history.search`, `history.forget`, `history.wipe`; server `history.found`; `MemorySettings.history_retention_days` (7/30/90/365, default 90). Remote devices only; search refused in privacy mode; forget and wipe allowed; wipe needs a step-up token. New code `UNKNOWN_HISTORY`. Turn text and the search query are sensitive. |
 | 2026-12-29 | services.md | 1.17.0 | Same proposal: `core.sock` gains the three history operations for `atlas-ui` only. atlas-core keeps `history.sqlite3` in its `StateDirectory`. |
 | 2026-12-14 | services.md | 1.16.0 | Proposal 2026-12-14-portfolio-locked-alert, approved by the owner as proposed: `atlas-market` may call `alert.publish` on `core.sock`, for `PORTFOLIO_LOCKED` only, while the portfolio is locked in the 30 minutes before a trading day's close (`alert_id` `portfolio-locked-<YYYY-MM-DD>`, fixed message, no figures). events.v1 unchanged: the code was already in the catalogue. The HUD hides the alert while the Portfolio panel is unlocked. |
