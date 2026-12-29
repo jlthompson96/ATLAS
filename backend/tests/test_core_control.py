@@ -140,7 +140,7 @@ def test_peer_table_matches_services_md() -> None:
     assert PEER_OPS["atlas-market"] == {"ping", "panel.publish", "portfolio.figures", "alert.publish"}
     assert PEER_ALERT_CODES["atlas-market"] == {"PORTFOLIO_LOCKED"}
     assert PEER_OPS["atlas-google"] == {"ping", "panel.publish", "items.publish", "alert.publish"}  # read grant only
-    assert PEER_OPS["atlas-discord"] == {"ping", "panel.publish", "items.publish"}  # reader bot only
+    assert PEER_OPS["atlas-discord"] == {"ping", "panel.publish", "items.publish", "discord.inbound"}
     assert PEER_OPS["atlas-health"] == {"ping", "health.figures", "alert.publish"}
     assert PEER_OPS["atlas-mcp"] == {"ping"}
     assert PEER_OPS["atlas-research"] == RESEARCH_OPS

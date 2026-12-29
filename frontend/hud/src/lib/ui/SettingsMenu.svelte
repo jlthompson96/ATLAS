@@ -18,6 +18,7 @@
   import LayoutEditor from './LayoutEditor.svelte';
   import MemoryTab from './MemoryTab.svelte';
   import JobsTab from './JobsTab.svelte';
+  import LearningTab from './LearningTab.svelte';
   import SkillsTab from './SkillsTab.svelte';
   import { downloadMarkdown } from './download';
   import Modal from './Modal.svelte';
@@ -28,7 +29,7 @@
 
   let editing = $state(false);
   let devicesOpen = $state(false);
-  let tab = $state<'display' | 'activity' | 'memory' | 'skills' | 'jobs'>('display');
+  let tab = $state<'display' | 'activity' | 'memory' | 'skills' | 'jobs' | 'learning'>('display');
   const pendingSkills = $derived(store.skills?.pending_count ?? 0);
   const pendingJobs = $derived(store.jobs?.pending_count ?? 0);
   const pendingMemories = $derived(store.pendingMemories?.pending_count ?? 0);
@@ -143,6 +144,18 @@
           Skills{#if pendingSkills}<span class="badge">{pendingSkills}</span>{/if}
         </button>
       {/if}
+      {#if store.canSeeTimeline}
+        <button
+          type="button"
+          class="tab"
+          class:on={tab === 'learning'}
+          role="tab"
+          aria-selected={tab === 'learning'}
+          onclick={() => (tab = 'learning')}
+        >
+          Learning
+        </button>
+      {/if}
       {#if store.canManageJobs}
         <button
           type="button"
@@ -246,6 +259,8 @@
       <SkillsTab />
     {:else if tab === 'jobs'}
       <JobsTab />
+    {:else if tab === 'learning'}
+      <LearningTab />
     {:else}
       <p class="lead">Parsed interaction journal — chat, research, approvals, and alerts from this ATLAS.</p>
       <ActivityJournal />

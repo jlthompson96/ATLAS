@@ -240,6 +240,7 @@ class TrustedRef:
 class MemoryStore:
     def __init__(self, path: Path | str, clock_ms: Callable[[], int]) -> None:
         self._clock = clock_ms
+        self._last_expired: tuple[int, ...] = ()
         self._file = str(path) != ":memory:"
         if self._file:
             Path(path).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -417,6 +418,7 @@ class MemoryStore:
         ]
         for row_id in ids:
             self._delete(int(row_id))
+        self._last_expired = tuple(int(row_id) for row_id in ids)
         pending = self.purge_pending()
         if ids:
             self._scrub()

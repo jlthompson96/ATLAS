@@ -59,7 +59,7 @@ function listed(): MemoryListed {
         category: 'episode'
       }
     ],
-    settings: { inject: true, auto_extract: true, extracted_retention_days: 30, episodes: false, episode_retention_days: 30, history_retention_days: 90, auto_extract_mode: 'review', review_enabled: true, review_quiet_hours: 2, pending_retention_days: 30 },
+    settings: { inject: true, auto_extract: true, extracted_retention_days: 30, episodes: false, episode_retention_days: 30, history_retention_days: 90, auto_extract_mode: 'review', review_enabled: true, review_quiet_hours: 2, pending_retention_days: 30, skill_stale_days: 30, skill_archive_days: 60, discord_reply_mode: 'approve' },
     truncated: false
   };
 }

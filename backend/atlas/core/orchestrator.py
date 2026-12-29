@@ -39,7 +39,7 @@ from atlas.core.pending import MAX_REFUSAL_DETAIL, ProposalFailed
 from atlas.core.persona import DEFAULT_PERSONA, compose_system_prompt
 from atlas.core.pin import valid_pin
 from atlas.core.prompt import PlannerContext, PromptPart, TrustedText, authored_texts, gen, t
-from atlas.core.registry import REGISTRY_BUILDERS, ToolRegistry
+from atlas.core.registry import REGISTRY_BUILDERS, ToolRegistry, discord_registry
 from atlas.core.schema import SchemaError, collect_refs, strict_json_loads
 from atlas.core.taint import EMBEDDED_VAR_RE, Provenance, SourceKind, TaintLeak, VariableStore
 from atlas.core.tools import RequestCtx, ToolDeps, ToolError, ToolOutput, text_output
@@ -211,6 +211,7 @@ class Orchestrator:
         units: str = "metric",
         pin: str | None = None,
         attached_skill: Skill | None = None,
+        discord: bool = False,
     ) -> Outcome:
         if context not in (Context.INTERACTIVE, Context.UNATTENDED):
             raise ValueError("the planner runs only in the interactive or unattended context")
@@ -227,7 +228,7 @@ class Orchestrator:
         )
         # Drop expired variables and items the index no longer holds, with their fingerprints (F2, F8).
         store.prune(self._deps.index.resource_ids())
-        registry = self.registry(context)
+        registry = discord_registry(self._deps) if discord else self.registry(context)
         specs = registry.specs()
         corpus = [s.description for s in specs] + [str(s.parameters) for s in specs]
         planner = PlannerContext(self._system_prompt, store, corpus)
@@ -238,12 +239,12 @@ class Orchestrator:
                 self._deps.index.list(None, limit=self._deps.index.MAX_ITEMS, unread_only=False),
                 query=text,
             )
-            if self.inject_memory
+            if self.inject_memory and not discord
             else None
         )
         if remembered is not None:
             planner.add_user_parts(remembered)
-        if context is Context.INTERACTIVE:
+        if context is Context.INTERACTIVE and not discord:
             matched = match_skill(self._deps.skills, text)
             if matched is not None:
                 guided = skill_parts(matched)

@@ -188,6 +188,23 @@ def embed_text(embeds: Any) -> str:
     return "\n\n".join(cards)
 
 
+def list_dm_channels(token: str) -> list[str]:
+    """``GET /users/@me/channels``: DM channel ids only. Reader bot."""
+    doc = get_json(f"{API}/users/@me/channels", token)
+    if not isinstance(doc, list):
+        raise ApiError("dm channels aren't a list")
+    out: list[str] = []
+    for raw in doc:
+        if (
+            isinstance(raw, dict)
+            and raw.get("type") == 1
+            and isinstance(raw.get("id"), str)
+            and SNOWFLAKE.fullmatch(raw["id"])
+        ):
+            out.append(raw["id"])
+    return out[:20]
+
+
 def verify_token(token: str) -> str:
     """``GET /users/@me``; returns the application/bot username (for status only, never logged as content)."""
     doc = get_json(f"{API}/users/@me", token)
@@ -219,6 +236,51 @@ def create_message(token: str, channel_id: str, content: str) -> str:
     if not isinstance(mid, str) or not SNOWFLAKE.fullmatch(mid):
         raise ApiError("create message: no id")
     return mid
+
+
+def open_dm(token: str, user_id: str) -> str:
+    """``POST /users/@me/channels`` for one owner DM. Returns the DM channel id. Poster bot only."""
+    if not SNOWFLAKE.fullmatch(user_id):
+        raise ApiError("bad user id")
+    body = json.dumps({"recipient_id": user_id}, separators=(",", ":")).encode("utf-8")
+    doc = _request(f"{API}/users/@me/channels", token, data=body)
+    if not isinstance(doc, dict):
+        raise ApiError("open dm isn't an object")
+    cid = doc.get("id")
+    if not isinstance(cid, str) or not SNOWFLAKE.fullmatch(cid):
+        raise ApiError("open dm: no id")
+    return cid
+
+
+def dm_messages(
+    token: str, channel_id: str, *, limit: int = MESSAGES_MAX
+) -> list[tuple[ChannelMessage, str, str | None]]:
+    """Recent DM messages: ``(message, author_id, guild_id)``. Guild id is set only if Discord sent one."""
+    if not SNOWFLAKE.fullmatch(channel_id):
+        raise ApiError("bad channel id")
+    n = max(1, min(limit, MESSAGES_MAX))
+    query = urllib.parse.urlencode({"limit": n})
+    doc = get_json(f"{API}/channels/{channel_id}/messages?{query}", token)
+    if not isinstance(doc, list):
+        raise ApiError("messages aren't a list")
+    out: list[tuple[ChannelMessage, str, str | None]] = []
+    for raw in doc:
+        if not isinstance(raw, dict):
+            continue
+        mid, author = raw.get("id"), raw.get("author")
+        if not isinstance(mid, str) or not SNOWFLAKE.fullmatch(mid):
+            continue
+        author_id = ""
+        if isinstance(author, dict) and isinstance(author.get("id"), str):
+            author_id = author["id"]
+        at = _ms(raw.get("timestamp"))
+        if at is None or not SNOWFLAKE.fullmatch(author_id):
+            continue
+        guild = raw.get("guild_id")
+        guild_id = guild if isinstance(guild, str) else None
+        text = fit(_text(raw.get("content"), MAX_BODY), MAX_BODY)
+        out.append((ChannelMessage(mid, channel_id, "", text, at), author_id, guild_id))
+    return out[:MESSAGES_MAX]
 
 
 def channel_messages(token: str, channel_id: str, *, limit: int = MESSAGES_MAX) -> list[ChannelMessage]:

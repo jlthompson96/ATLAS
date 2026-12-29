@@ -46,7 +46,7 @@ class _Backend:
     async def core_call(self, op: str, **fields: Any) -> Json | None:
         self.calls.append((op, fields))
         if op == "skill.list":
-            return {"ok": True, "skills": [_SKILL], "pending_count": 1, "truncated": False}
+            return {"ok": True, "skills": [_SKILL], "pending_count": 1, "truncated": False, "duplicates": []}
         if op == "skill.approve" and fields.get("row") == "skill:row/404":
             return {"ok": False, "code": "UNKNOWN_SKILL"}
         return {"ok": True}
@@ -162,7 +162,7 @@ def test_skill_text_is_redacted_from_logs() -> None:
         "type": "skill.listed",
         "seq": 2,
         "ts": 1,
-        "payload": {"skills": [_SKILL], "pending_count": 1, "truncated": False},
+        "payload": {"skills": [_SKILL], "pending_count": 1, "truncated": False, "duplicates": []},
     }
     out = json.dumps(redact_for_log(frame))
     assert "briefly" not in out

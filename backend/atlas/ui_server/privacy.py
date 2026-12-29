@@ -27,6 +27,7 @@ PRIVACY_HISTORY: Final = "Privacy mode is on, sir. I won't show conversation his
 PRIVACY_SKILLS: Final = "Privacy mode is on, sir. I won't show skills until you leave it."
 PRIVACY_REVIEW: Final = "Privacy mode is on, sir. I won't show pending memories until you leave it."
 PRIVACY_JOBS: Final = "Privacy mode is on, sir. I won't show jobs until you leave it."
+PRIVACY_TIMELINE: Final = "Privacy mode is on, sir. The timeline keeps times and hides the text."
 
 #: Server frame types withheld entirely while privacy mode is on.
 WITHHELD_TYPES = frozenset(

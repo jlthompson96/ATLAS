@@ -56,6 +56,12 @@ Operations for atlas-ui::
     skill.reject     {row}                 delete a draft
     skill.disable    {row, disabled}       take an active skill offline, or put a disabled one back
     skill.delete     {row}                 delete any skill
+    skill.restore    {row}                 an archived skill becomes active
+    skill.duplicate.dismiss {row}          drop one duplicate suggestion
+
+    Learning timeline (proposal 2026-12-29). atlas-ui has checked the device. Privacy mode omits text:
+
+    learning.timeline {kind?}              memories and skills over time -> {events, truncated}
 
     Learning review (proposal 2026-12-29). atlas-ui has checked the device, privacy mode, and for approve the PIN:
 
@@ -128,41 +134,58 @@ import stat
 import tempfile
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Protocol
 
 from atlas.audit.peercred import KernelPeerCredentials, PasswdDirectory, PeerCredentialError, SockLike
 from atlas.core.approvals import ApprovalService, DeviceDirectory, ExecutorLink, StepUpRegistry
+from atlas.core.discord_channel import (
+    CHECK_HUD,
+    PRIVACY_NOTICE,
+    REFUSED,
+    RateGate,
+    accept_inbound,
+    load_owner_channel,
+    planner_framing,
+    privileged_request,
+    reply_is_sensitive,
+    topic_is_sensitive,
+)
 from atlas.core.health_figures import HealthFiguresRefused
 from atlas.core.hoststatus import llm_ready
 from atlas.core.orchestrator import Orchestrator, Phase
-from atlas.core.pending import PendingActionStore
+from atlas.core.pending import Draft, PendingActionStore, ProposalFailed
 from atlas.core.pin import pin_for_turn
 from atlas.core.portfolio_answer import alert_notice, portfolio_answer
 from atlas.core.portfolio_figures import FiguresRefused
 from atlas.core.prompt import PromptPart, TrustedText, job_parse_messages
-from atlas.core.taint import Source, SourceKind, TaintedStr, UntrustedContent, VariableStore
+from atlas.core.reader import ReaderTask
+from atlas.core.taint import EMPTY_PROVENANCE, Source, SourceKind, TaintedStr, UntrustedContent, VariableStore
 from atlas.core.tools import ResearchQueue
 from atlas.core.writing_route import acknowledgement, match_writing_request
 from atlas.jobs.parse import JobDraft, looks_like_job, parse_job, parse_model_json
 from atlas.jobs.runner import JobRunner
 from atlas.jobs.store import JobStore, job_payload
 from atlas.llm.interface import LLMBackend
-from atlas.memory.commands import apply_memory_command
+from atlas.memory.commands import apply_memory_command, match_memory
+from atlas.memory.curator import CHECK_EVERY_S as CURATOR_EVERY_S
+from atlas.memory.curator import run_curator
 from atlas.memory.episodes import CHECK_EVERY_S, EpisodeBuffer, write_episode
 from atlas.memory.export import FILENAME, FORMAT, render_markdown
 from atlas.memory.extract import learn_from_utterance
 from atlas.memory.history import turn_payload
+from atlas.memory.learning import event_payload
 from atlas.memory.pending import pending_payload
 from atlas.memory.review import ReviewGate, run_review
 from atlas.memory.settings import MemorySettings, save_settings
 from atlas.memory.skill_draft import TurnTrace, draft_skill, match_remember_how
 from atlas.memory.skills import skill_payload
 from atlas.memory.store import MAX_EDIT_CHARS, row_payload
-from atlas.policy.payloads import display_clean
-from atlas.policy.types import DecisionChannel
+from atlas.policy.engine import ArgTaint, PolicyInput, ProposedAction, Verdict, decide
+from atlas.policy.payloads import DISCORD_ID_RE, display_clean
+from atlas.policy.types import Context, DecisionChannel, ToolTag
 from atlas.power.interface import (
     PowerController,
     SleepAccepted,
@@ -227,6 +250,9 @@ UI_OPS: Final = frozenset(
         "skill.reject",
         "skill.disable",
         "skill.delete",
+        "skill.restore",
+        "skill.duplicate.dismiss",
+        "learning.timeline",
         "memory.review.list",
         "memory.review.approve",
         "memory.review.reject",
@@ -236,6 +262,7 @@ UI_OPS: Final = frozenset(
         "job.pause",
         "job.reject",
         "job.delete",
+        "privacy.announce",
         "killswitch.all",
         "voice.start",
         "voice.input",
@@ -264,7 +291,7 @@ PEER_OPS: Final[dict[str, frozenset[str]]] = {
     "atlas-ui": UI_OPS,
     "atlas-voice": frozenset({"ping"}),
     "atlas-google": frozenset({"ping", "panel.publish", "items.publish", "alert.publish"}),
-    "atlas-discord": frozenset({"ping", "panel.publish", "items.publish"}),
+    "atlas-discord": frozenset({"ping", "panel.publish", "items.publish", "discord.inbound"}),
     "atlas-panels": frozenset({"ping", "panel.publish"}),
     "atlas-mcp": frozenset({"ping"}),
     "atlas-health": frozenset({"ping", "health.figures", "alert.publish"}),
@@ -617,6 +644,15 @@ class ControlServer:
         self._episode_task: asyncio.Task[None] | None = None
         self._review = ReviewGate()  # quiet-stretch learning review (RAM only)
         self._review_task: asyncio.Task[None] | None = None
+        self._curator_task: asyncio.Task[None] | None = None
+        self._curator_day: str | None = None
+        self._discord_owner = load_owner_channel(memory_settings_dir)
+        self._discord_rate = RateGate(clock_ms)
+        self._discord_privacy = True  # fail closed until a HUD announces
+        self._discord_privacy_by_device: dict[str, bool] = {}
+        self._discord_privacy_seen = False
+        self.owner_dm_send: Callable[[str], Awaitable[None]] | None = None
+        self._sync_owner_allowlist()
         if jobs is not None:
             self._jobs = jobs
         elif state_dir is not None:
@@ -760,6 +796,7 @@ class ControlServer:
         self._sweeper = asyncio.ensure_future(self._sweep_expired())
         self._episode_task = asyncio.ensure_future(self._episode_loop())
         self._review_task = asyncio.ensure_future(self._review_loop())
+        self._curator_task = asyncio.ensure_future(self._curator_loop())
         self._job_stop = asyncio.Event()
         self._job_task = asyncio.ensure_future(self._job_runner.run(self._job_stop))
         log.info("control socket listening on %s", path if path is not None else "the socket from systemd")
@@ -773,6 +810,9 @@ class ControlServer:
         if self._review_task is not None:
             self._review_task.cancel()
             await asyncio.gather(self._review_task, return_exceptions=True)
+        if self._curator_task is not None:
+            self._curator_task.cancel()
+            await asyncio.gather(self._curator_task, return_exceptions=True)
         self._job_stop.set()
         if self._job_task is not None:
             self._job_task.cancel()
@@ -864,6 +904,48 @@ class ControlServer:
             return 0
         gate.mark(now)
         return stored
+
+    async def _curator_loop(self) -> None:
+        while True:
+            await asyncio.sleep(CURATOR_EVERY_S)
+            try:
+                self.maybe_run_curator()
+            except Exception as exc:  # the loop must outlive one bad pass; never the text
+                log.error("skills: curator failed: %s", type(exc).__name__)
+
+    def maybe_run_curator(self) -> dict[str, int] | None:
+        """Once a UTC day: mark stale skills, archive unused ones, refresh duplicate suggestions. No wake."""
+        day = datetime.fromtimestamp(self._clock() / 1000, tz=UTC).strftime("%Y-%m-%d")
+        if self._curator_day == day:
+            return None
+        settings = self._memory_settings
+        counts = run_curator(
+            self._orchestrator.deps.skills,
+            now_ms=self._clock(),
+            stale_days=settings.skill_stale_days,
+            archive_days=settings.skill_archive_days,
+            learning=self._orchestrator.deps.learning,
+        )
+        self._curator_day = day
+        return counts
+
+    def _learn(
+        self,
+        *,
+        kind: str,
+        action: str,
+        resource_id: str,
+        text: str | None = None,
+    ) -> None:
+        log_store = self._orchestrator.deps.learning
+        if log_store is None:
+            return
+        log_store.record(
+            kind=kind,  # type: ignore[arg-type]
+            action=action,  # type: ignore[arg-type]
+            resource_id=resource_id,
+            text=text,
+        )
 
     def _spawn(self, coro: Awaitable[None]) -> None:
         task = asyncio.ensure_future(coro)
@@ -996,6 +1078,210 @@ class ControlServer:
 
     async def _op_ping(self, req: Json) -> Json:
         return {"ok": True, "t": self._clock()}
+
+    def _sync_owner_allowlist(self) -> None:
+        owner_id = None if self._discord_owner is None else self._discord_owner.user_id
+        deps = self._orchestrator.deps
+        if deps.allowlists.discord_owner_id != owner_id:
+            object.__setattr__(
+                deps,
+                "allowlists",
+                replace(deps.allowlists, discord_owner_id=owner_id),
+            )
+
+    def _reload_discord_owner(self) -> None:
+        if self._memory_settings_dir is not None:
+            self._discord_owner = load_owner_channel(self._memory_settings_dir)
+        self._sync_owner_allowlist()
+
+    def _discord_is_private(self) -> bool:
+        if self._discord_privacy and not self._discord_privacy_seen:
+            return True
+        if self._discord_privacy_seen:
+            return any(self._discord_privacy_by_device.values())
+        return self._discord_privacy
+
+    async def _op_privacy_announce(self, req: Json) -> Json:
+        on = req.get("on")
+        if not isinstance(on, bool):
+            raise _Refuse("INVALID_MESSAGE")
+        device_id = req.get("device_id")
+        if device_id is None:
+            key = "_"
+        elif isinstance(device_id, str) and device_id:
+            key = device_id
+        else:
+            raise _Refuse("INVALID_MESSAGE")
+        self._discord_privacy_by_device[key] = on
+        self._discord_privacy_seen = True
+        self._discord_privacy = any(self._discord_privacy_by_device.values())
+        return {"ok": True}
+
+    async def _send_owner_dm(self, text: str, *, notice: bool) -> None:
+        if self.owner_dm_send is not None:
+            try:
+                await self.owner_dm_send(text)
+            except Exception as exc:
+                log.error("discord: owner DM send failed: %s", type(exc).__name__)
+            return
+        owner = self._discord_owner
+        if owner is None:
+            return
+        try:
+            await self._executor.submit(
+                {
+                    "op": "owner.dm",
+                    "recipient_id": owner.user_id,
+                    "content": text[:500],
+                    "notice": notice,
+                }
+            )
+        except Exception as exc:
+            log.error("discord: owner DM send failed: %s", type(exc).__name__)
+
+    async def _propose_owner_dm(self, *, channel_id: str, content: str, owner_id: str) -> bool:
+        if DISCORD_ID_RE.fullmatch(channel_id) is None or not content.strip():
+            return False
+        payload = {
+            "kind": "discord.post",
+            "channel_id": channel_id,
+            "channel_label": "Owner DM",
+            "content": content[:2000],
+            "recipient_id": owner_id,
+        }
+        draft = Draft(
+            kind="discord.post",
+            payload=payload,
+            args=ArgTaint(),
+            action=ProposedAction("discord.post", channel_id=channel_id, recipient_id=owner_id),
+        )
+        decision = decide(
+            PolicyInput(
+                context=Context.INTERACTIVE,
+                tool_name="propose_action",
+                tool_tag=ToolTag.PROPOSE,
+                registered=True,
+                args=ArgTaint(provenance=EMPTY_PROVENANCE),
+                action=draft.action,
+                allowlists=self._orchestrator.deps.allowlists,
+                influence=EMPTY_PROVENANCE,
+            )
+        )
+        if decision.verdict is not Verdict.PROPOSE:
+            log.info("discord: owner DM proposal refused")
+            return False
+        try:
+            await self._orchestrator.deps.proposer.propose(
+                draft,
+                decision,
+                "Discord reply to your DM",
+                context=Context.INTERACTIVE,
+                correlation_id=f"discord-dm-{self._clock()}",
+            )
+        except ProposalFailed:
+            return False
+        return True
+
+    async def _wait_for_discord_turn(self) -> bool:
+        deadline = asyncio.get_running_loop().time() + 30
+        while self._busy or self._listening is not None:
+            if asyncio.get_running_loop().time() >= deadline:
+                return False
+            await asyncio.sleep(0.05)
+        self._busy = True
+        return True
+
+    async def _op_discord_inbound(self, req: Json) -> Json:
+        self._reload_discord_owner()
+        owner = self._discord_owner
+        if owner is not None:
+            owner = type(owner)(owner.user_id, self._memory_settings.discord_reply_mode)  # type: ignore[arg-type]
+        accepted = accept_inbound(req, owner=owner)
+        if isinstance(accepted, str):
+            log.info("discord: inbound refused %s", accepted)
+            raise _Refuse(accepted)
+        if not self._discord_rate.allow():
+            log.info("discord: inbound rate-limited")
+            raise _Refuse("RATE_LIMITED")
+        message_id, text = accepted
+        if self._discord_is_private():
+            await self._send_owner_dm(PRIVACY_NOTICE, notice=True)
+            return {"ok": True, "handled": "privacy"}
+        if privileged_request(text):
+            await self._send_owner_dm(REFUSED, notice=True)
+            log.info("discord: inbound privileged request refused id=%s", message_id)
+            return {"ok": True, "handled": "refused"}
+        if not await self._wait_for_discord_turn():
+            raise _Refuse("BUSY")
+        try:
+            channel_id = str(req.get("channel_id"))
+            item = UntrustedContent(
+                text.encode("utf-8"),
+                source=Source(SourceKind.DISCORD, f"discord:msg/{channel_id}/{message_id}", self._clock()),
+                media_type="text/plain",
+            )
+            ref = self._store.bind_item("DISCORD", item, "discord dm")
+            topic = "other"
+            if self._llm is not None:
+                try:
+                    result = await self._orchestrator.deps.reader.read(
+                        self._store, ref, ReaderTask.DISCORD_INTENT, deadline=asyncio.get_running_loop().time() + 20
+                    )
+                    rendered = []
+                    for line in result.lines:
+                        bits = []
+                        for part in line:
+                            bits.append(getattr(part, "text", None) or getattr(part, "name", "") or "")
+                        rendered.append(" ".join(str(bit) for bit in bits))
+                    blob = "\n".join(rendered)
+                    if "topic:" in blob:
+                        topic = blob.split("topic:", 1)[1].split()[0].strip(",")
+                    if "asks_write: True" in blob or "asks_write: true" in blob:
+                        await self._send_owner_dm(REFUSED, notice=True)
+                        return {"ok": True, "handled": "refused"}
+                    if "asks_secret: True" in blob or "asks_secret: true" in blob:
+                        await self._send_owner_dm(REFUSED, notice=True)
+                        return {"ok": True, "handled": "refused"}
+                except Exception as exc:
+                    log.info("discord: reader skipped: %s", type(exc).__name__)
+            hooks = self._text_hooks
+            if hooks is not None:
+                ready = await hooks.ensure_ready(text)
+                if ready.line is not None:
+                    await self._send_owner_dm(CHECK_HUD, notice=True)
+                    return {"ok": True, "handled": "unready"}
+            framing = planner_framing(topic, ref.name)
+            outcome = await self._orchestrator.handle(framing, store=self._store, discord=True)
+            reply = ""
+            tainted = True
+            tools: tuple[str, ...] = ()
+            if outcome.reply:
+                revealed = reply_text(outcome.reply, self._store)
+                reply = revealed.text
+                tainted = bool(revealed.provenance and revealed.provenance.get("tainted"))
+                tools = tuple(outcome.ran_tools)
+            if not reply:
+                reply = CHECK_HUD
+                tainted = False
+            await self._hub.emit(
+                "transcript.final",
+                {"utterance_id": f"d{message_id[-8:]}", "role": "assistant", "text": reply, "source": "text"},
+            )
+            sensitive = (
+                reply_is_sensitive(reply, tainted=tainted, tools=tools)
+                or topic_is_sensitive(topic)
+                or reply == CHECK_HUD
+            )
+            mode = self._memory_settings.discord_reply_mode
+            if mode == "auto_safe" and not sensitive:
+                await self._send_owner_dm(reply[:500], notice=False)
+                return {"ok": True, "handled": "auto_safe"}
+            assert owner is not None  # noqa: S101 - accept_inbound already required an owner
+            proposed = await self._propose_owner_dm(channel_id=channel_id, content=reply, owner_id=owner.user_id)
+            await self._send_owner_dm(CHECK_HUD, notice=True)
+            return {"ok": True, "handled": "sensitive" if sensitive else "approve", "proposed": proposed}
+        finally:
+            self._busy = False
 
     async def _op_panel_publish(self, peer: str, req: Json) -> Json:
         await self._hub.emit("panel.update", check_panel_update(peer, req.get("payload")))
@@ -1141,6 +1427,7 @@ class ControlServer:
         row_id = _memory_id(req)
         if not self._orchestrator.deps.memory.forget(row_id):
             raise _Refuse("UNKNOWN_MEMORY")
+        self._learn(kind="memory", action="forgotten", resource_id=f"memory:row/{row_id}")
         log.info("memory: forgot memory:row/%d from the HUD", row_id)
         return {"ok": True}
 
@@ -1165,6 +1452,7 @@ class ControlServer:
             row_id, clean, utterance_id=f"hud-edit-{self._clock()}", ttl_ms=self._memory_settings.extracted_ttl_ms
         )
         _memory_change(change)
+        self._learn(kind="memory", action="edited", resource_id=f"memory:row/{row_id}", text=clean)
         log.info("memory: edited memory:row/%d from the HUD (%d chars)", row_id, len(clean))
         return {"ok": True}
 
@@ -1188,6 +1476,9 @@ class ControlServer:
 
     async def _op_memory_wipe(self, req: Json) -> Json:
         count = self._orchestrator.deps.memory.wipe()
+        learning = self._orchestrator.deps.learning
+        if learning is not None:
+            learning.wipe_kind("memory")
         log.info("memory: wiped %d row(s) from the HUD", count)
         return {"ok": True, "count": count}
 
@@ -1237,6 +1528,7 @@ class ControlServer:
             "skills": [skill_payload(skill) for skill in skills],
             "pending_count": self._orchestrator.deps.skills.pending_count(),
             "truncated": truncated,
+            "duplicates": self._orchestrator.deps.skills.list_duplicates(),
         }
 
     async def _op_skill_approve(self, req: Json) -> Json:
@@ -1247,6 +1539,8 @@ class ControlServer:
         if skill.status != "draft":
             raise _Refuse("INVALID_MESSAGE")
         self._orchestrator.deps.skills.set_status(skill_id, "active")
+        self._orchestrator.deps.skills.touch_idle(skill_id)
+        self._learn(kind="skill", action="approved", resource_id=skill.resource_id, text=skill.description)
         log.info("skills: approved %s", skill.resource_id)
         return {"ok": True}
 
@@ -1262,6 +1556,7 @@ class ControlServer:
         edited = self._orchestrator.deps.skills.edit(skill_id, fields)
         if edited is None:
             raise _Refuse("INVALID_MESSAGE")
+        self._learn(kind="skill", action="edited", resource_id=edited.resource_id, text=edited.description)
         log.info("skills: edited %s", edited.resource_id)
         return {"ok": True}
 
@@ -1273,6 +1568,7 @@ class ControlServer:
         if skill.status != "draft":
             raise _Refuse("INVALID_MESSAGE")
         self._orchestrator.deps.skills.delete(skill_id)
+        self._learn(kind="skill", action="rejected", resource_id=skill.resource_id, text=skill.description)
         log.info("skills: rejected %s", skill.resource_id)
         return {"ok": True}
 
@@ -1282,7 +1578,7 @@ class ControlServer:
         skill = self._orchestrator.deps.skills.get(skill_id)
         if skill is None:
             raise _Refuse("UNKNOWN_SKILL")
-        if not isinstance(disabled, bool) or skill.status == "draft":
+        if not isinstance(disabled, bool) or skill.status in ("draft", "archived"):
             raise _Refuse("INVALID_MESSAGE")
         self._orchestrator.deps.skills.set_status(skill_id, "disabled" if disabled else "active")
         log.info("skills: %s %s", "disabled" if disabled else "enabled", skill.resource_id)
@@ -1292,8 +1588,51 @@ class ControlServer:
         skill_id = self._skill_id(req)
         if not self._orchestrator.deps.skills.delete(skill_id):
             raise _Refuse("UNKNOWN_SKILL")
+        self._learn(kind="skill", action="forgotten", resource_id=f"skill:row/{skill_id}")
         log.info("skills: deleted skill:row/%d from the HUD", skill_id)
         return {"ok": True}
+
+    async def _op_skill_restore(self, req: Json) -> Json:
+        skill_id = self._skill_id(req)
+        skill = self._orchestrator.deps.skills.get(skill_id)
+        if skill is None:
+            raise _Refuse("UNKNOWN_SKILL")
+        if skill.status != "archived" or not self._orchestrator.deps.skills.restore(skill_id):
+            raise _Refuse("INVALID_MESSAGE")
+        self._learn(kind="skill", action="restored", resource_id=skill.resource_id, text=skill.description)
+        log.info("skills: restored %s", skill.resource_id)
+        return {"ok": True}
+
+    def _dup_id(self, req: Json) -> int:
+        value = req.get("row")
+        if not isinstance(value, str) or not value.startswith("skill:dup/"):
+            raise _Refuse("INVALID_MESSAGE")
+        digits = value.removeprefix("skill:dup/")
+        if not digits.isascii() or not digits.isdigit() or len(digits) > 12:
+            raise _Refuse("INVALID_MESSAGE")
+        return int(digits)
+
+    async def _op_skill_duplicate_dismiss(self, req: Json) -> Json:
+        dup_id = self._dup_id(req)
+        if not self._orchestrator.deps.skills.dismiss_duplicate(dup_id):
+            raise _Refuse("UNKNOWN_PENDING")
+        log.info("skills: dismissed skill:dup/%d", dup_id)
+        return {"ok": True}
+
+    async def _op_learning_timeline(self, req: Json) -> Json:
+        kind = req.get("kind")
+        if kind is not None and kind not in ("memory", "skill"):
+            raise _Refuse("INVALID_MESSAGE")
+        store = self._orchestrator.deps.learning
+        if store is None:
+            return {"ok": True, "events": [], "truncated": False}
+        events, truncated = store.list_events(None if kind is None else str(kind))
+        hide = req.get("hide_text") is True
+        return {
+            "ok": True,
+            "events": [event_payload(event, hide_text=hide) for event in events],
+            "truncated": truncated,
+        }
 
     def _pending_id(self, req: Json) -> int:
         value = req.get("row")
@@ -1328,6 +1667,7 @@ class ControlServer:
             raise _Refuse("UNKNOWN_PENDING")
         if change != "ok":
             raise _Refuse("INVALID_MESSAGE")
+        self._learn(kind="memory", action="approved", resource_id=f"memory:pending/{pending_id}")
         log.info("memory: approved memory:pending/%d from the HUD", pending_id)
         return {"ok": True}
 
@@ -1458,6 +1798,7 @@ class ControlServer:
         pending_id = self._pending_id(req)
         if not self._orchestrator.deps.memory.reject_pending(pending_id):
             raise _Refuse("UNKNOWN_PENDING")
+        self._learn(kind="memory", action="rejected", resource_id=f"memory:pending/{pending_id}")
         log.info("memory: rejected memory:pending/%d from the HUD", pending_id)
         return {"ok": True}
 
@@ -1687,6 +2028,11 @@ class ControlServer:
                 spoken += await self._say(f"a{self._utterance}", command, source)
                 self._remember(text, (TrustedText(command),))
                 self._record_turn(text, command, tainted=False)
+                matched = match_memory(text)
+                if matched is not None and matched.kind == "remember":
+                    self._learn(kind="memory", action="learned", resource_id=uid, text=text[:200])
+                elif matched is not None and matched.kind == "forget" and command.startswith("Forgotten"):
+                    self._learn(kind="memory", action="forgotten", resource_id=uid, text=text[:200])
                 self._last_trace = None
                 return
             job_line = await self._maybe_propose_job(text, privacy=privacy)
@@ -1715,6 +2061,7 @@ class ControlServer:
                     pending_ttl_ms=settings.pending_ttl_ms,
                 )
                 if learned:
+                    self._learn(kind="memory", action="learned", resource_id=uid, text=text[:200])
                     log.info("memory: learned %d row(s) from the user", learned)
             hooks = self._text_hooks
             notice = alert_notice(self._hub.model.panels.get("portfolio"), self._announced_alerts)
@@ -1856,6 +2203,7 @@ class ControlServer:
                 skill = await draft_skill(self._llm, self._orchestrator.deps.skills, trace)
                 if skill is not None:
                     self._drafted_trace = trace
+                    self._learn(kind="skill", action="drafted", resource_id=skill.resource_id, text=skill.description)
         except Exception as exc:
             log.error("skills: auto-draft failed: %s", type(exc).__name__)
 
@@ -1878,6 +2226,7 @@ class ControlServer:
             if skill is None:
                 return f"I couldn't draft a skill from that{sir}."
             self._drafted_trace = trace
+            self._learn(kind="skill", action="drafted", resource_id=skill.resource_id, text=skill.description)
         return f"I drafted a skill for you to review in Settings, Skills{sir}."
 
     async def _say(self, aid: str, reply: str | Reply, source: str = "text") -> int:

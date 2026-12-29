@@ -12,6 +12,7 @@ import logging
 from typing import Final
 
 from atlas.memory.history import HistoryStore
+from atlas.memory.learning import LearningLog
 from atlas.memory.store import MemoryStore
 
 log = logging.getLogger("atlas.memory")
@@ -24,12 +25,16 @@ async def run_retention(
     *,
     every_s: float = PURGE_EVERY_S,
     history: HistoryStore | None = None,
+    learning: LearningLog | None = None,
 ) -> None:
     while not stop.is_set():
         try:
             purged = memory.purge_expired()
             if purged:
                 log.info("memory: purged %d expired rows", purged)
+            if learning is not None:
+                for row_id in memory._last_expired:
+                    learning.record(kind="memory", action="expired", resource_id=f"memory:row/{row_id}")
         except Exception as exc:  # a locked or broken database: say so, try again next time
             log.error("memory: retention purge failed: %s", type(exc).__name__)
         if history is not None:

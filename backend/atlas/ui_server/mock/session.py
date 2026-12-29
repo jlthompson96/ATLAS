@@ -22,6 +22,7 @@ from atlas.jobs.parse import parse_job
 from atlas.jobs.store import JobStore, job_payload
 from atlas.memory.export import FILENAME, render_markdown
 from atlas.memory.history import HistoryStore, turn_payload
+from atlas.memory.learning import LearningLog, event_payload
 from atlas.memory.pending import PendingItem, pending_payload
 from atlas.memory.settings import MemorySettings
 from atlas.memory.skills import SkillParam, SkillStep, SkillStore, skill_payload
@@ -207,8 +208,42 @@ def mock_skills(clock_ms: Callable[[], int]) -> SkillStore:
         store.set_status(active.skill_id, "active")
     if disabled is not None:
         store.set_status(disabled.skill_id, "disabled")
+    stale = store.insert_draft(
+        name="weather-brief",
+        description="Look up the weather and say it briefly.",
+        triggers=["weather brief"],
+        keywords=["weather", "brief"],
+        steps=[
+            SkillStep("get_time", "Note today's date."),
+            SkillStep("mcp_weather", "Look up the forecast."),
+        ],
+    )
+    archived = store.insert_draft(
+        name="old-weather",
+        description="An unused weather procedure.",
+        triggers=["old weather"],
+        keywords=["weather"],
+        steps=[
+            SkillStep("get_time", "Note today's date."),
+            SkillStep("mcp_weather", "Look up the forecast."),
+        ],
+    )
+    if stale is not None:
+        store.set_status(stale.skill_id, "active")
+        store.mark_stale(stale.skill_id)
+    if archived is not None:
+        store.set_status(archived.skill_id, "active")
+        store.archive(archived.skill_id)
     del draft
     return store
+
+
+def mock_learning(clock_ms: Callable[[], int]) -> LearningLog:
+    log = LearningLog(":memory:", clock_ms)
+    log.record(kind="memory", action="learned", resource_id="memory:row/1", text="prefers metric units")
+    log.record(kind="skill", action="approved", resource_id="skill:row/2", text="Read the last Hevy workout.")
+    log.record(kind="skill", action="archived", resource_id="skill:row/5", text="An unused weather procedure.")
+    return log
 
 
 def mock_jobs(clock_ms: Callable[[], int]) -> JobStore:
@@ -286,6 +321,7 @@ class Session:
         self._memory, self._memory_settings = mock_memory(self.clock.now), MemorySettings()
         self._history = mock_history(self.clock.now)
         self._skills = mock_skills(self.clock.now)
+        self._learning = mock_learning(self.clock.now)
         self._jobs = mock_jobs(self.clock.now)
         self._pair_creates: list[int] = []
         self._failures = {"pin": 0, "passphrase": 0}
@@ -953,6 +989,7 @@ class Session:
                 "skills": [skill_payload(skill) for skill in skills],
                 "pending_count": self._skills.pending_count(),
                 "truncated": truncated,
+                "duplicates": self._skills.list_duplicates(),
             },
         )
 
@@ -1006,7 +1043,7 @@ class Session:
         disabled = p.get("disabled")
         if skill is None:
             await self._result(seq, False, "UNKNOWN_SKILL")
-        elif not isinstance(disabled, bool) or skill.status == "draft":
+        elif not isinstance(disabled, bool) or skill.status in ("draft", "archived"):
             await self._result(seq, False, "INVALID_MESSAGE")
         else:
             self._skills.set_status(skill.skill_id, "disabled" if disabled else "active")
@@ -1023,6 +1060,46 @@ class Session:
             await self._result(seq, True)
         else:
             await self._result(seq, False, "UNKNOWN_SKILL")
+
+    async def _on_skill_restore(self, seq: int, p: Json) -> None:
+        if not await self._skill_ok(seq, private_ok=True):
+            return
+        skill = self._skills.get(_skill_row(p["id"]))
+        if skill is None:
+            await self._result(seq, False, "UNKNOWN_SKILL")
+        elif skill.status != "archived" or not self._skills.restore(skill.skill_id):
+            await self._result(seq, False, "INVALID_MESSAGE")
+        else:
+            self._learning.record(
+                kind="skill", action="restored", resource_id=skill.resource_id, text=skill.description
+            )
+            await self._result(seq, True)
+
+    async def _on_skill_duplicate_dismiss(self, seq: int, p: Json) -> None:
+        if not await self._skill_ok(seq, private_ok=True):
+            return
+        dup = p["id"]
+        digits = dup.removeprefix("skill:dup/") if isinstance(dup, str) else ""
+        if not digits.isdigit() or not self._skills.dismiss_duplicate(int(digits)):
+            await self._result(seq, False, "UNKNOWN_PENDING")
+        else:
+            await self._result(seq, True)
+
+    async def _on_learning_timeline(self, seq: int, p: Json) -> None:
+        if self.device["role"] != "remote":
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "The learning timeline isn't shown on this device")
+            return
+        kind = p.get("kind")
+        events, truncated = self._learning.list_events(None if kind is None else str(kind))
+        hide = self.model.privacy["on"] is True
+        await self._result(seq, True)
+        await self.emit(
+            "learning.timeline.listed",
+            {
+                "events": [event_payload(event, hide_text=hide) for event in events],
+                "truncated": truncated,
+            },
+        )
 
     async def _review_ok(self, seq: int, *, private_ok: bool) -> bool:
         if self.device["role"] != "remote":
