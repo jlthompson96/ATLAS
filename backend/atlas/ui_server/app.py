@@ -497,7 +497,7 @@ class UiServer:
         try:
             await session.snapshot()
             await self.core_call("device.announce", device_id=device.device_id, role=device.role)
-            await self.core_call("privacy.announce", on=bool(session.privacy.get("on")), device_id=device.device_id)
+            await self.announce_privacy(device.device_id)
             async for raw in ws:
                 await session.handle_raw(raw)
         except ConnectionClosed:
@@ -513,6 +513,7 @@ class UiServer:
             pump.cancel()
             ticker.cancel()
             await asyncio.gather(pump, ticker, return_exceptions=True)
+            await self.announce_privacy(device.device_id)
             log.info("%s disconnected (%d frames sent)", device.device_id, session.frames_sent)
 
     async def _pump(self, slot: _SessionSlot) -> None:
@@ -540,6 +541,14 @@ class UiServer:
                 task.add_done_callback(self._closers.discard)
 
     # --- atlas-core link ---------------------------------------------------------------------------
+
+    async def announce_privacy(self, device_id: str) -> None:
+        """Tell core whether any live session of this device is in privacy mode."""
+        live = any(slot.session.device.device_id == device_id for slot in self._slots.values())
+        on = self.device_privacy_on(device_id) if live else False
+        reply = await self.core_call("privacy.announce", on=on, device_id=device_id)
+        if reply is None or not reply.get("ok"):
+            log.warning("privacy announce failed for %s", device_id)
 
     async def core_call(self, op: str, **fields: Any) -> Json | None:
         core = self._core
@@ -775,6 +784,7 @@ class UiServer:
             await self.core_call(
                 "device.announce", device_id=slot.session.device.device_id, role=slot.session.device.role
             )
+            await self.announce_privacy(slot.session.device.device_id)
         for slot in list(self._slots.values()):
             await slot.session.snapshot()
         if recovered:

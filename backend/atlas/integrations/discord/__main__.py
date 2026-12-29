@@ -228,14 +228,20 @@ async def _serve(args: argparse.Namespace) -> int:
     await bridge.start()
     reader = DiscordReader(store, bridge.publish_panel, bridge.publish_items)
 
-    async def publish_inbound(payload: dict[str, object]) -> None:
-        await bridge.call(
+    async def publish_inbound(payload: dict[str, object]) -> bool:
+        reply = await bridge.call(
             "discord.inbound",
             message_id=payload.get("message_id"),
             author_id=payload.get("author_id"),
             channel_id=payload.get("channel_id"),
             text=payload.get("text"),
         )
+        if reply is None:
+            return False
+        if reply.get("ok"):
+            return True
+        # Busy and rate limits should be retried. Other refusals are final for this message.
+        return reply.get("code") not in {"BUSY", "RATE_LIMITED"}
 
     from atlas.integrations.discord.inbound import DiscordInbound
 

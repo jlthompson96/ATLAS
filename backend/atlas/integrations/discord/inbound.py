@@ -18,7 +18,7 @@ from atlas.integrations.discord.reader import parse_token
 
 log = logging.getLogger("atlas.discord")
 Json = dict[str, Any]
-PublishInbound = Callable[[Json], Awaitable[None]]
+PublishInbound = Callable[[Json], Awaitable[bool]]
 POLL_EVERY_S: Final = 15.0
 SEEN_CAP: Final = 500
 
@@ -58,10 +58,10 @@ class DiscordInbound:
             for message, author_id, guild_id in rows:
                 if message.id in self._seen:
                     continue
-                self._remember(message.id)
                 if not self._primed or guild_id:
+                    self._remember(message.id)
                     continue
-                await self._publish(
+                delivered = await self._publish(
                     {
                         "message_id": message.id,
                         "author_id": author_id,
@@ -69,6 +69,8 @@ class DiscordInbound:
                         "text": message.content,
                     }
                 )
+                if delivered:
+                    self._remember(message.id)
         if complete:
             self._primed = True
 

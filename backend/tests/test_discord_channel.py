@@ -174,6 +174,59 @@ def test_deleting_owner_file_revokes_without_restart(tmp_path: Path) -> None:
     asyncio.run(go())
 
 
+def test_inbound_retries_until_core_accepts_the_dm() -> None:
+    from atlas.integrations.discord.api import ChannelMessage
+    from atlas.integrations.discord.inbound import DiscordInbound
+
+    class Store:
+        def get(self, item: str) -> dict[str, str]:
+            return {"token": "x" * 24}
+
+    published: list[str] = []
+    attempts = {"n": 0}
+
+    async def publish(payload: dict[str, object]) -> bool:
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            return False
+        published.append(str(payload["message_id"]))
+        return True
+
+    inbound = DiscordInbound(Store(), publish)  # type: ignore[arg-type]
+    inbound._primed = True
+    message = ChannelMessage("110000000000000088", "110000000000000077", "owner", "hello", 0)
+
+    async def go() -> None:
+        from atlas.integrations.discord import api
+
+        original_list = api.list_dm_channels
+        original_messages = api.dm_messages
+        api.list_dm_channels = lambda token: ["110000000000000077"]  # type: ignore[assignment]
+        api.dm_messages = lambda token, channel_id: [(message, OWNER, None)]  # type: ignore[assignment]
+        try:
+            await inbound.poll()
+            assert published == []
+            await inbound.poll()
+            assert published == ["110000000000000088"]
+        finally:
+            api.list_dm_channels = original_list
+            api.dm_messages = original_messages
+
+    asyncio.run(go())
+
+
+def test_disconnected_private_device_clears_discord_privacy() -> None:
+    core = build_core(peers=SameUserPeers())
+
+    async def go() -> None:
+        await core.control._op_privacy_announce({"on": True, "device_id": "phone"})
+        assert core.control._discord_is_private()
+        await core.control._op_privacy_announce({"on": False, "device_id": "phone"})
+        assert not core.control._discord_is_private()
+
+    asyncio.run(go())
+
+
 def test_executor_owner_dm_sends_only_to_the_allowlisted_owner() -> None:
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
