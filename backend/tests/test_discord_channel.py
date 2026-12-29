@@ -252,12 +252,14 @@ def test_slow_turn_and_resend_run_once() -> None:
         assert first["handled"] == "accepted"
         await asyncio.wait_for(started.wait(), 2)
         again = await core.control._op_discord_inbound(_payload())
-        assert again["handled"] == "duplicate"
+        assert again["handled"] == "accepted"
         gate.set()
         await core.control.drain()
         assert len(_assistant_replies(core)) == 1
         assert len(core.runtime.pending.pending()) == 1
         assert sent == ["Check the HUD for that reply."]
+        done = await core.control._op_discord_inbound(_payload())
+        assert done["handled"] == "duplicate"
 
     asyncio.run(go())
 
@@ -289,7 +291,7 @@ def test_slow_auto_safe_resend_sends_once() -> None:
         assert first["handled"] == "accepted"
         await asyncio.wait_for(started.wait(), 2)
         again = await core.control._op_discord_inbound(_payload(text="what time is it"))
-        assert again["handled"] == "duplicate"
+        assert again["handled"] == "accepted"
         gate.set()
         await core.control.drain()
         assert len(_assistant_replies(core)) == 1
@@ -351,6 +353,78 @@ def test_persisted_duplicate_is_ignored_after_reload(tmp_path: Path) -> None:
         assert sent == ["Check the HUD for that reply."]
 
     asyncio.run(replay())
+
+
+def test_busy_discord_dm_waits_instead_of_dropping() -> None:
+    core = build_core(peers=SameUserPeers())
+    core.control._discord_owner = OwnerChannel(OWNER)
+    core.control._sync_owner_allowlist()
+    sent: list[str] = []
+
+    async def capture(text: str) -> None:
+        sent.append(text)
+
+    core.control.owner_dm_send = capture
+
+    async def go() -> None:
+        await core.control._op_privacy_announce({"on": False, "device_id": "dev-a"})
+        core.control._busy = True
+        result = await core.control._op_discord_inbound(_payload())
+        assert result["handled"] == "accepted"
+        await asyncio.sleep(0.1)
+        assert _assistant_replies(core) == []
+        core.control._busy = False
+        await core.control.drain()
+        assert len(_assistant_replies(core)) == 1
+        assert sent[-1].startswith("Check the HUD")
+
+    asyncio.run(go())
+
+
+def test_restart_resumes_an_accepted_dm(tmp_path: Path) -> None:
+    save_owner_channel(tmp_path, OwnerChannel(OWNER))
+    core = build_core(peers=SameUserPeers(), memory_settings_dir=tmp_path)
+    gate = asyncio.Event()
+    started = asyncio.Event()
+    original = core.control._orchestrator.handle
+
+    async def slow(*args: object, **kwargs: object) -> object:
+        started.set()
+        await gate.wait()
+        return await original(*args, **kwargs)  # type: ignore[misc]
+
+    core.control._orchestrator.handle = slow  # type: ignore[method-assign]
+
+    async def accept() -> None:
+        await core.control._op_privacy_announce({"on": False, "device_id": "dev-a"})
+        result = await core.control._op_discord_inbound(_payload())
+        assert result["handled"] == "accepted"
+        await asyncio.wait_for(started.wait(), 2)
+        for task in list(core.control._background):
+            task.cancel()
+        await core.control.drain()
+
+    asyncio.run(accept())
+    assert (tmp_path / "discord-pending.json").is_file()
+    assert not core.control._discord_seen.contains(MSG)
+
+    again = build_core(peers=SameUserPeers(), memory_settings_dir=tmp_path)
+    sent: list[str] = []
+
+    async def capture(text: str) -> None:
+        sent.append(text)
+
+    again.control.owner_dm_send = capture
+
+    async def resume() -> None:
+        await again.control._op_privacy_announce({"on": False, "device_id": "dev-a"})
+        again.control._resume_discord_pending()
+        await again.control.drain()
+        assert len(_assistant_replies(again)) == 1
+        assert sent[-1].startswith("Check the HUD")
+        assert not (tmp_path / "discord-pending.json").read_text(encoding="utf-8").count(MSG)
+
+    asyncio.run(resume())
 
 
 def test_disconnected_private_device_clears_discord_privacy() -> None:

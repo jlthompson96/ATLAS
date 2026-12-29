@@ -143,9 +143,12 @@ from atlas.audit.peercred import KernelPeerCredentials, PasswdDirectory, PeerCre
 from atlas.core.approvals import ApprovalService, DeviceDirectory, ExecutorLink, StepUpRegistry
 from atlas.core.discord_channel import (
     CHECK_HUD,
+    PENDING_FILE,
     PRIVACY_NOTICE,
     REFUSED,
     SEEN_FILE,
+    PendingDm,
+    PendingDms,
     RateGate,
     SeenMessages,
     accept_inbound,
@@ -652,6 +655,8 @@ class ControlServer:
         self._discord_rate = RateGate(clock_ms)
         seen_dir = state_dir if state_dir is not None else memory_settings_dir
         self._discord_seen = SeenMessages(None if seen_dir is None else seen_dir / SEEN_FILE, clock_ms)
+        self._discord_pending = PendingDms(None if seen_dir is None else seen_dir / PENDING_FILE)
+        self._discord_inflight: set[str] = set()
         self._discord_privacy = True  # fail closed until a HUD announces
         self._discord_privacy_by_device: dict[str, bool] = {}
         self._discord_privacy_seen = False
@@ -803,6 +808,7 @@ class ControlServer:
         self._curator_task = asyncio.ensure_future(self._curator_loop())
         self._job_stop = asyncio.Event()
         self._job_task = asyncio.ensure_future(self._job_runner.run(self._job_stop))
+        self._resume_discord_pending()
         log.info("control socket listening on %s", path if path is not None else "the socket from systemd")
 
     async def stop(self) -> None:
@@ -829,6 +835,9 @@ class ControlServer:
                 await self._server.wait_closed()
             self._server = None
         self._stop_speaking_timer()
+        discord_tasks = [task for task in self._background if task.get_name().startswith("discord-turn-")]
+        if discord_tasks:
+            await asyncio.gather(*discord_tasks, return_exceptions=True)
         for task in list(self._background):
             task.cancel()
         await asyncio.gather(*self._background, *([self._sweeper] if self._sweeper else []), return_exceptions=True)
@@ -951,8 +960,10 @@ class ControlServer:
             text=text,
         )
 
-    def _spawn(self, coro: Awaitable[None]) -> None:
+    def _spawn(self, coro: Awaitable[None], *, name: str | None = None) -> None:
         task = asyncio.ensure_future(coro)
+        if name is not None:
+            task.set_name(name)
         self._background.add(task)
         task.add_done_callback(self._background.discard)
 
@@ -1186,14 +1197,26 @@ class ControlServer:
             return False
         return True
 
-    async def _wait_for_discord_turn(self) -> bool:
-        deadline = asyncio.get_running_loop().time() + 30
-        while self._busy or self._listening is not None:
-            if asyncio.get_running_loop().time() >= deadline:
-                return False
+    async def _wait_for_discord_turn(self) -> None:
+        while self._busy or self._listening is not None:  # noqa: ASYNC110 - busy is cleared by the turn that holds it
             await asyncio.sleep(0.05)
         self._busy = True
-        return True
+
+    def _resume_discord_pending(self) -> None:
+        for row in self._discord_pending.rows():
+            if self._discord_seen.contains(row.message_id) or row.message_id in self._discord_inflight:
+                self._discord_pending.remove(row.message_id)
+                continue
+            self._discord_inflight.add(row.message_id)
+            self._spawn(
+                self._run_discord_turn(
+                    message_id=row.message_id,
+                    channel_id=row.channel_id,
+                    text=row.text,
+                    owner_id=row.author_id,
+                ),
+                name=f"discord-turn-{row.message_id}",
+            )
 
     async def _op_discord_inbound(self, req: Json) -> Json:
         self._reload_discord_owner()
@@ -1208,28 +1231,35 @@ class ControlServer:
         if self._discord_seen.contains(message_id):
             log.info("discord: inbound duplicate id=%s", message_id)
             return {"ok": True, "handled": "duplicate"}
+        if message_id in self._discord_inflight:
+            return {"ok": True, "handled": "accepted"}
         if not self._discord_rate.allow():
             log.info("discord: inbound rate-limited")
             raise _Refuse("RATE_LIMITED")
-        # Remember before the turn. The Discord service times out at 10 s; the turn can take longer.
-        self._discord_seen.remember(message_id)
+        channel_id = str(req.get("channel_id"))
+        author_id = str(req.get("author_id"))
         if self._discord_is_private():
             await self._send_owner_dm(PRIVACY_NOTICE, notice=True)
+            self._discord_seen.remember(message_id)
             return {"ok": True, "handled": "privacy"}
         if privileged_request(text):
             await self._send_owner_dm(REFUSED, notice=True)
+            self._discord_seen.remember(message_id)
             log.info("discord: inbound privileged request refused id=%s", message_id)
             return {"ok": True, "handled": "refused"}
-        channel_id = str(req.get("channel_id"))
-        owner_id = owner.user_id if owner is not None else ""
-        self._spawn(self._run_discord_turn(message_id=message_id, channel_id=channel_id, text=text, owner_id=owner_id))
+        # Accept before the turn. The Discord service times out at 10 s; the turn can take longer.
+        # The text stays in the pending queue only until the turn finishes, so a restart can resume it.
+        self._discord_pending.add(PendingDm(message_id, channel_id, author_id, text))
+        self._discord_inflight.add(message_id)
+        self._spawn(
+            self._run_discord_turn(message_id=message_id, channel_id=channel_id, text=text, owner_id=author_id),
+            name=f"discord-turn-{message_id}",
+        )
         return {"ok": True, "handled": "accepted"}
 
     async def _run_discord_turn(self, *, message_id: str, channel_id: str, text: str, owner_id: str) -> None:
-        if not await self._wait_for_discord_turn():
-            log.info("discord: inbound stayed busy id=%s", message_id)
-            await self._send_owner_dm(CHECK_HUD, notice=True)
-            return
+        await self._wait_for_discord_turn()
+        finished = False
         try:
             item = UntrustedContent(
                 text.encode("utf-8"),
@@ -1254,9 +1284,11 @@ class ControlServer:
                         topic = blob.split("topic:", 1)[1].split()[0].strip(",")
                     if "asks_write: True" in blob or "asks_write: true" in blob:
                         await self._send_owner_dm(REFUSED, notice=True)
+                        finished = True
                         return
                     if "asks_secret: True" in blob or "asks_secret: true" in blob:
                         await self._send_owner_dm(REFUSED, notice=True)
+                        finished = True
                         return
                 except Exception as exc:
                     log.info("discord: reader skipped: %s", type(exc).__name__)
@@ -1265,6 +1297,7 @@ class ControlServer:
                 ready = await hooks.ensure_ready(text)
                 if ready.line is not None:
                     await self._send_owner_dm(CHECK_HUD, notice=True)
+                    finished = True
                     return
             framing = planner_framing(topic, ref.name)
             outcome = await self._orchestrator.handle(framing, store=self._store, discord=True)
@@ -1291,15 +1324,22 @@ class ControlServer:
             mode = self._memory_settings.discord_reply_mode
             if mode == "auto_safe" and not sensitive:
                 await self._send_owner_dm(reply[:500], notice=False)
+                finished = True
                 return
             if not owner_id:
+                finished = True
                 return
             await self._propose_owner_dm(channel_id=channel_id, content=reply, owner_id=owner_id)
             await self._send_owner_dm(CHECK_HUD, notice=True)
+            finished = True
         except Exception as exc:
             log.error("discord: inbound turn failed: %s", type(exc).__name__)
         finally:
             self._busy = False
+            self._discord_inflight.discard(message_id)
+            if finished:
+                self._discord_pending.remove(message_id)
+                self._discord_seen.remember(message_id)
 
     async def _op_panel_publish(self, peer: str, req: Json) -> Json:
         await self._hub.emit("panel.update", check_panel_update(peer, req.get("payload")))

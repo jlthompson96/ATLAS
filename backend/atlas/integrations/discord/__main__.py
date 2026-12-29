@@ -240,6 +240,7 @@ async def _serve(args: argparse.Namespace) -> int:
             return False
         if reply.get("ok"):
             # Core accepts the DM before the turn finishes, so this call stays inside the 10 s timeout.
+            # accepted means core stored the DM and will finish it, or resume it after a restart.
             return True
         # Busy and rate limits should be retried. Other refusals are final for this message.
         return reply.get("code") not in {"BUSY", "RATE_LIMITED"}
