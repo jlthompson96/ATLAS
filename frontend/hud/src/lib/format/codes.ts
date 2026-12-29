@@ -32,6 +32,7 @@ export const REQUEST_RESULT_MESSAGES: Readonly<Record<string, string>> = {
   UNKNOWN_HISTORY: 'That conversation is already gone.',
   UNKNOWN_SKILL: 'That skill is already gone.',
   UNKNOWN_PENDING: 'That pending memory is already gone.',
+  UNKNOWN_JOB: 'That job is already gone.',
   MOCK_SCENARIO_PLAYING: 'A mock scenario is playing. Run the mock with --scenario interactive to try this.'
 };
 
@@ -53,7 +54,9 @@ export const ALERT_TITLES: Readonly<Record<string, string>> = {
   TASK_KILLED: 'Task killed',
   KILLSWITCH: 'Kill switch used',
   UNEXPECTED_WAKE: 'Unexpected wake',
-  RESEARCH_NOT_RUN: 'Research did not run'
+  RESEARCH_NOT_RUN: 'Research did not run',
+  JOB_DUE: 'Scheduled job',
+  JOB_FAILED: 'Scheduled job failed'
 };
 
 export const RESOLVED_MESSAGES: Readonly<Record<string, string>> = {

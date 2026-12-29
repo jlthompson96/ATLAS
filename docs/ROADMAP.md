@@ -8,7 +8,7 @@ Secrets never enter chat or the repo. Store Pi credentials with `store-credentia
 
 ## Baseline
 
-**Live on Pi (release 28, 2026-12-14, overlay on):** `atlas-audit`, `atlas-egress`, `atlas-core`, `atlas-ui`, `atlas-voice`, `atlas-panels`, `atlas-google`, `atlas-discord`, `atlas-market`, `atlas-executor`, `atlas-search`, `atlas-research` (interactive), `atlas-mcp`, `atlas-health`. Durable memory and the Memory tab (since release 17). Contracts: events.v1 1.20.0, services.md 1.19.0.
+**Live on Pi (release 28, 2026-12-14, overlay on):** `atlas-audit`, `atlas-egress`, `atlas-core`, `atlas-ui`, `atlas-voice`, `atlas-panels`, `atlas-google`, `atlas-discord`, `atlas-market`, `atlas-executor`, `atlas-search`, `atlas-research` (interactive), `atlas-mcp`, `atlas-health`. Durable memory and the Memory tab (since release 17). Contracts: events.v1 1.21.0, services.md 1.20.0.
 
 **On main, waiting for a provisioning window:** `atlas-market.service` `RuntimeDirectoryPreserve=restart` (the quote cache survives restarts). Releases do not install unit files.
 

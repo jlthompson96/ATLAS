@@ -26,6 +26,7 @@ PRIVACY_MEMORY: Final = "Privacy mode is on, sir. I won't show or change memorie
 PRIVACY_HISTORY: Final = "Privacy mode is on, sir. I won't show conversation history until you leave it."
 PRIVACY_SKILLS: Final = "Privacy mode is on, sir. I won't show skills until you leave it."
 PRIVACY_REVIEW: Final = "Privacy mode is on, sir. I won't show pending memories until you leave it."
+PRIVACY_JOBS: Final = "Privacy mode is on, sir. I won't show jobs until you leave it."
 
 #: Server frame types withheld entirely while privacy mode is on.
 WITHHELD_TYPES = frozenset(
@@ -38,6 +39,8 @@ WITHHELD_TYPES = frozenset(
         "history.found",  # events.v1 1.18.0: conversation history
         "skill.listed",  # events.v1 1.19.0: the Skills tab
         "memory.review.listed",  # events.v1 1.20.0: pending memory proposals
+        "job.listed",  # events.v1 1.21.0: the Jobs tab
+        "job.notice",  # events.v1 1.21.0: job results
     }
 )  # fmt: skip
 

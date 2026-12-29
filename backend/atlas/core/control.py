@@ -63,6 +63,15 @@ Operations for atlas-ui::
     memory.review.approve  {row, text?}    apply one proposal (UNKNOWN_PENDING if there is none)
     memory.review.reject   {row}           delete one pending proposal
 
+    Jobs (proposal 2026-12-29). atlas-ui has checked the device, privacy mode, and for approve/edit/delete the PIN:
+
+    job.list         {}                    pending, active, paused and done jobs -> {jobs, pending_count, truncated}
+    job.approve      {row}                 a pending job becomes active (UNKNOWN_JOB if there is none)
+    job.edit         {row, ...}            replace fields the owner sent
+    job.pause        {row, paused}         pause or resume
+    job.reject       {row}                 delete a pending job
+    job.delete       {row}                 delete any job
+
 A voice turn runs listening -> thinking -> speaking -> idle. Core never sees audio: atlas-ui records, has
 atlas-voice transcribe, and speaks every assistant ``transcript.final`` with ``source: "voice"`` to the device that
 asked. ``voice.start`` during ``speaking`` is barge-in. If ``voice.spoken`` never comes, core leaves ``speaking`` on
@@ -120,6 +129,7 @@ import tempfile
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Final, Protocol
 
@@ -132,10 +142,13 @@ from atlas.core.pending import PendingActionStore
 from atlas.core.pin import pin_for_turn
 from atlas.core.portfolio_answer import alert_notice, portfolio_answer
 from atlas.core.portfolio_figures import FiguresRefused
-from atlas.core.prompt import PromptPart, TrustedText
+from atlas.core.prompt import PromptPart, TrustedText, job_parse_messages
 from atlas.core.taint import Source, SourceKind, TaintedStr, UntrustedContent, VariableStore
 from atlas.core.tools import ResearchQueue
 from atlas.core.writing_route import acknowledgement, match_writing_request
+from atlas.jobs.parse import JobDraft, looks_like_job, parse_job, parse_model_json
+from atlas.jobs.runner import JobRunner
+from atlas.jobs.store import JobStore, job_payload
 from atlas.llm.interface import LLMBackend
 from atlas.memory.commands import apply_memory_command
 from atlas.memory.episodes import CHECK_EVERY_S, EpisodeBuffer, write_episode
@@ -217,6 +230,12 @@ UI_OPS: Final = frozenset(
         "memory.review.list",
         "memory.review.approve",
         "memory.review.reject",
+        "job.list",
+        "job.approve",
+        "job.edit",
+        "job.pause",
+        "job.reject",
+        "job.delete",
         "killswitch.all",
         "voice.start",
         "voice.input",
@@ -565,6 +584,7 @@ class ControlServer:
         auto_extract: bool = True,
         memory_settings: MemorySettings | None = None,
         memory_settings_dir: Path | None = None,
+        jobs: JobStore | None = None,
     ) -> None:
         self._hub = hub
         self._text_hooks = text_hooks
@@ -597,6 +617,24 @@ class ControlServer:
         self._episode_task: asyncio.Task[None] | None = None
         self._review = ReviewGate()  # quiet-stretch learning review (RAM only)
         self._review_task: asyncio.Task[None] | None = None
+        if jobs is not None:
+            self._jobs = jobs
+        elif state_dir is not None:
+            self._jobs = JobStore(state_dir / "jobs.sqlite3", clock_ms)
+        else:
+            self._jobs = JobStore(":memory:", clock_ms)
+        self._job_stop = asyncio.Event()
+        self._job_task: asyncio.Task[None] | None = None
+        self._job_runner = JobRunner(
+            self._jobs,
+            orchestrator=orchestrator,
+            variable_store=store,
+            skills=orchestrator.deps.skills,
+            emit=hub.emit,
+            reply_text=lambda parts: reply_text(parts, store).text,
+            power=power,
+            busy=lambda: self._busy,
+        )
         self._orchestrator.inject_memory = self._memory_settings.inject
         self._chat: list[tuple[str, tuple[PromptPart, ...]]] = []  # recent turns, parts only (not revealed text)
         self._turn_privacy = False  # the turn now running: privacy mode skips history
@@ -721,6 +759,8 @@ class ControlServer:
         self._sweeper = asyncio.ensure_future(self._sweep_expired())
         self._episode_task = asyncio.ensure_future(self._episode_loop())
         self._review_task = asyncio.ensure_future(self._review_loop())
+        self._job_stop = asyncio.Event()
+        self._job_task = asyncio.ensure_future(self._job_runner.run(self._job_stop))
         log.info("control socket listening on %s", path if path is not None else "the socket from systemd")
 
     async def stop(self) -> None:
@@ -732,6 +772,10 @@ class ControlServer:
         if self._review_task is not None:
             self._review_task.cancel()
             await asyncio.gather(self._review_task, return_exceptions=True)
+        self._job_stop.set()
+        if self._job_task is not None:
+            self._job_task.cancel()
+            await asyncio.gather(self._job_task, return_exceptions=True)
         if self._server is not None:
             self._server.close()
             for writer in list(self._writers):  # wait_closed() waits for open connections: drop them first
@@ -1283,6 +1327,129 @@ class ControlServer:
         log.info("memory: approved memory:pending/%d from the HUD", pending_id)
         return {"ok": True}
 
+    def _job_id(self, req: Json) -> int:
+        value = req.get("row")
+        if not isinstance(value, str) or not value.startswith("job:row/"):
+            raise _Refuse("INVALID_MESSAGE")
+        digits = value.removeprefix("job:row/")
+        if not digits.isascii() or not digits.isdigit() or len(digits) > 12:
+            raise _Refuse("INVALID_MESSAGE")
+        return int(digits)
+
+    async def _op_job_list(self, req: Json) -> Json:
+        jobs, truncated = self._jobs.list_jobs()
+        return {
+            "ok": True,
+            "jobs": [job_payload(job) for job in jobs],
+            "pending_count": self._jobs.pending_count(),
+            "truncated": truncated,
+        }
+
+    async def _op_job_approve(self, req: Json) -> Json:
+        job_id = self._job_id(req)
+        job = self._jobs.get(job_id)
+        if job is None:
+            raise _Refuse("UNKNOWN_JOB")
+        if job.status != "pending":
+            raise _Refuse("INVALID_MESSAGE")
+        approved = self._jobs.approve(job_id)
+        if approved is None:
+            raise _Refuse("RATE_LIMITED")
+        log.info("jobs: approved %s", job.resource_id)
+        return {"ok": True}
+
+    async def _op_job_edit(self, req: Json) -> Json:
+        job_id = self._job_id(req)
+        if self._jobs.get(job_id) is None:
+            raise _Refuse("UNKNOWN_JOB")
+        fields = {k: v for k, v in req.items() if k in ("title", "prompt", "hour", "minute", "skill_id")}
+        if not fields:
+            raise _Refuse("INVALID_MESSAGE")
+        edited = self._jobs.edit(job_id, fields)
+        if edited is None:
+            raise _Refuse("INVALID_MESSAGE")
+        log.info("jobs: edited %s", edited.resource_id)
+        return {"ok": True}
+
+    async def _op_job_pause(self, req: Json) -> Json:
+        job_id = self._job_id(req)
+        paused = req.get("paused")
+        job = self._jobs.get(job_id)
+        if job is None:
+            raise _Refuse("UNKNOWN_JOB")
+        if not isinstance(paused, bool) or job.status not in ("active", "paused"):
+            raise _Refuse("INVALID_MESSAGE")
+        updated = self._jobs.pause(job_id, paused)
+        if updated is None:
+            raise _Refuse("RATE_LIMITED")
+        log.info("jobs: %s %s", "paused" if paused else "resumed", job.resource_id)
+        return {"ok": True}
+
+    async def _op_job_reject(self, req: Json) -> Json:
+        job_id = self._job_id(req)
+        job = self._jobs.get(job_id)
+        if job is None:
+            raise _Refuse("UNKNOWN_JOB")
+        if job.status != "pending":
+            raise _Refuse("INVALID_MESSAGE")
+        self._jobs.delete(job_id)
+        log.info("jobs: rejected %s", job.resource_id)
+        return {"ok": True}
+
+    async def _op_job_delete(self, req: Json) -> Json:
+        job_id = self._job_id(req)
+        if not self._jobs.delete(job_id):
+            raise _Refuse("UNKNOWN_JOB")
+        log.info("jobs: deleted job:row/%d from the HUD", job_id)
+        return {"ok": True}
+
+    async def _maybe_propose_job(self, text: str, *, privacy: bool) -> str | None:
+        """Parse a job request. Pending until HUD approval. Privacy mode writes nothing."""
+        sir = ", sir" if self._orchestrator.persona == "jarvis" else ""
+        draft = parse_job(text, now=datetime.fromtimestamp(self._clock() / 1000).astimezone())
+        if draft is None and looks_like_job(text) and not privacy and self._llm is not None:
+            draft = await self._parse_job_with_model(text)
+        if draft is None:
+            return None
+        if privacy:
+            return f"I don't schedule jobs in privacy mode{sir}."
+        stored = self._jobs.insert_pending(draft)
+        if stored is None:
+            return f"I can't keep another job until you remove one{sir}."
+        log.info("jobs: proposed %s", stored.resource_id)
+        when = datetime.fromtimestamp(stored.next_run_at_ms / 1000).astimezone()
+        stamp = when.strftime("%A %H:%M")
+        return f"I can schedule that for {stamp}. Approve it in Settings, Jobs{sir}."
+
+    async def _parse_job_with_model(self, text: str) -> JobDraft | None:
+        if self._llm is None:
+            return None
+        parts: list[str] = []
+        size = 0
+        try:
+            async for delta in self._llm.chat(
+                job_parse_messages(text),
+                max_tokens=200,
+                tools=None,
+                response_schema=None,
+                deadline=time.monotonic() + 30.0,
+            ):
+                if delta.tool_calls:
+                    return None
+                if delta.text:
+                    parts.append(delta.text)
+                    size += len(delta.text)
+                    if size > 2000:
+                        break
+        except Exception as exc:
+            log.info("jobs: fallback parse failed: %s", type(exc).__name__)
+            return None
+        return parse_model_json(
+            "".join(parts),
+            source_text=text,
+            now=datetime.fromtimestamp(self._clock() / 1000).astimezone(),
+        )
+
     async def _op_memory_review_reject(self, req: Json) -> Json:
         pending_id = self._pending_id(req)
         if not self._orchestrator.deps.memory.reject_pending(pending_id):
@@ -1516,6 +1683,13 @@ class ControlServer:
                 spoken += await self._say(f"a{self._utterance}", command, source)
                 self._remember(text, (TrustedText(command),))
                 self._record_turn(text, command, tainted=False)
+                self._last_trace = None
+                return
+            job_line = await self._maybe_propose_job(text, privacy=privacy)
+            if job_line is not None:
+                spoken += await self._say(f"a{self._utterance}", job_line, source)
+                self._remember(text, (TrustedText(job_line),))
+                self._record_turn(text, job_line, tainted=False)
                 self._last_trace = None
                 return
             if match_remember_how(text):

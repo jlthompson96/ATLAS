@@ -2,15 +2,15 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.20.0" as const;
+export const SCHEMA_REVISION = "1.21.0" as const;
 
-export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail","memory.exported","memory.listed","history.found","skill.listed","memory.review.listed"] as const;
+export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail","memory.exported","memory.listed","history.found","skill.listed","memory.review.listed","job.listed","job.notice"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
-export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","health.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke","task.trail.get","memory.export","memory.list","memory.forget","memory.pin","memory.edit","memory.settings","memory.wipe","history.search","history.forget","history.wipe","skill.list","skill.approve","skill.edit","skill.reject","skill.disable","skill.delete","memory.review.list","memory.review.approve","memory.review.reject"] as const;
+export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","health.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke","task.trail.get","memory.export","memory.list","memory.forget","memory.pin","memory.edit","memory.settings","memory.wipe","history.search","history.forget","history.wipe","skill.list","skill.approve","skill.edit","skill.reject","skill.disable","skill.delete","memory.review.list","memory.review.approve","memory.review.reject","job.list","job.approve","job.edit","job.pause","job.reject","job.delete"] as const;
 export type ClientType = (typeof CLIENT_TYPES)[number];
 
 /** Fields that must never be logged (x-atlas-sensitive). */
-export const SENSITIVE_KEYS: readonly string[] = ["assistant_text","csv","description","device_name","instruction","keywords","markdown","pairing_code","passphrase","pcm","pin","query","redirect_url","step_up_token","text","token","triggers","url","user_text"];
+export const SENSITIVE_KEYS: readonly string[] = ["assistant_text","csv","description","device_name","instruction","keywords","last_result","markdown","pairing_code","passphrase","pcm","pin","prompt","query","redirect_url","step_up_token","text","title","token","triggers","url","user_text"];
 
 export const STATE_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
   "idle": [
@@ -1078,6 +1078,79 @@ export type MemoryReviewListed = {
   truncated: boolean;
 };
 
+/** Since 1.21.0. One stored job. */
+export type JobId = string;
+
+/** Since 1.21.0. One job for the Jobs tab. Text is plain text, never Markdown or links. */
+export type Job = {
+  id: JobId;
+  kind: "reminder" | "briefing";
+  title: string;
+  prompt: string;
+  recurrence: "once" | "daily" | "weekdays" | "weekly";
+  hour: number;
+  minute: number;
+  weekday?: number;
+  next_run_at: number;
+  status: "pending" | "active" | "paused" | "done";
+  needs_model: boolean;
+  skill_id?: SkillId;
+  last_run_at?: number;
+  last_status?: string;
+  last_result?: string;
+  created_at: number;
+  updated_at: number;
+};
+
+/** Since 1.21.0. Approve a pending job so it becomes active. Remote device only; refused in privacy mode; PIN spent once. */
+export type JobApprove = {
+  id: JobId;
+  step_up_token: string;
+};
+
+/** Since 1.21.0. Edit a job. At least one field besides id and the token. Remote device only; refused in privacy mode; PIN spent once. Free text is sensitive. */
+export type JobEdit = {
+  id: JobId;
+  step_up_token: string;
+  title?: string;
+  prompt?: string;
+  hour?: number;
+  minute?: number;
+  skill_id?: SkillId;
+};
+
+/** Since 1.21.0. Pause an active job, or resume a paused one. Remote device only. Allowed in privacy mode. No PIN. */
+export type JobPause = {
+  id: JobId;
+  paused: boolean;
+};
+
+/** Since 1.21.0. Reject and delete a pending job. Remote device only. Allowed in privacy mode. No PIN. */
+export type JobReject = {
+  id: JobId;
+};
+
+/** Since 1.21.0. Delete a job. Remote device only; allowed in privacy mode; PIN spent once. */
+export type JobDelete = {
+  id: JobId;
+  step_up_token: string;
+};
+
+/** Since 1.21.0. Answers job.list. Pending first, then active, paused, done, at most 30. To the asking device only; never in sync.snapshot; withheld in privacy mode. */
+export type JobListed = {
+  jobs: Job[];
+  pending_count: number;
+  truncated: boolean;
+};
+
+/** Since 1.21.0. A job result for the HUD. Withheld in privacy mode. text is sensitive. */
+export type JobNotice = {
+  job_id: JobId;
+  kind: "reminder" | "briefing" | "failed" | "missed";
+  level: "info" | "warn";
+  text: string;
+};
+
 /** Payload type of each server -> client event. */
 export interface ServerPayloads {
   "state.changed": StateChanged;
@@ -1109,6 +1182,8 @@ export interface ServerPayloads {
   "history.found": HistoryFound;
   "skill.listed": SkillListed;
   "memory.review.listed": MemoryReviewListed;
+  "job.listed": JobListed;
+  "job.notice": JobNotice;
 }
 
 /** Payload type of each client -> server message. */
@@ -1157,4 +1232,10 @@ export interface ClientPayloads {
   "memory.review.list": Empty;
   "memory.review.approve": MemoryReviewApprove;
   "memory.review.reject": MemoryReviewReject;
+  "job.list": Empty;
+  "job.approve": JobApprove;
+  "job.edit": JobEdit;
+  "job.pause": JobPause;
+  "job.reject": JobReject;
+  "job.delete": JobDelete;
 }

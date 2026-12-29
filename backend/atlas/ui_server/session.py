@@ -40,6 +40,7 @@ MEMORY_WINDOW_S: Final = 60.0
 HISTORY_SEARCHES: Final = 30  # per device per minute (events.v1 1.18.0 history.search)
 SKILL_LISTS: Final = 30  # per device per minute (events.v1 1.19.0 skill.list)
 REVIEW_LISTS: Final = 30  # per device per minute (events.v1 1.20.0 memory.review.list)
+JOB_LISTS: Final = 30  # per device per minute (events.v1 1.21.0 job.list)
 REAUTH_POLL_S: Final = 2.0  # a flow that can finish on its own (same machine): check its state this often
 INACTIVITY_S: Final = {"remote": 300.0, "kiosk": 600.0}  # PLAN.md section 4.6
 NO_ACTIVITY: Final = frozenset({"clock.ping", "sync.request"})
@@ -196,6 +197,7 @@ class Session:
         self._history_searches: list[float] = []
         self._skill_lists: list[float] = []
         self._review_lists: list[float] = []
+        self._job_lists: list[float] = []
         self._reauth_watch: asyncio.Task[None] | None = None
 
     # --- outgoing -------------------------------------------------------------------------------
@@ -969,6 +971,72 @@ class Session:
     async def _on_memory_review_reject(self, seq: int, p: Json) -> None:
         if await self._review_device_ok(seq, private_ok=True):
             await self._forward(seq, "memory.review.reject", row=p["id"])
+
+    # --- jobs (events.v1 1.21.0) --------------------------------------------------------------------
+
+    async def _job_device_ok(self, seq: int, *, private_ok: bool) -> bool:
+        if self.device.role != "remote":
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "Jobs aren't managed on this device")
+            return False
+        if not private_ok and self.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_JOBS)
+            return False
+        return True
+
+    async def _on_job_list(self, seq: int, p: Json) -> None:
+        if not await self._job_device_ok(seq, private_ok=False):
+            return
+        now = self._mono()
+        self._job_lists = [t for t in self._job_lists if now - t < MEMORY_WINDOW_S]
+        if len(self._job_lists) >= JOB_LISTS:
+            await self._result(seq, False, "RATE_LIMITED", "Too many job requests; try again in a minute")
+            return
+        self._job_lists.append(now)
+        reply = await self._forward(seq, "job.list")
+        if reply is None:
+            return
+        jobs = reply.get("jobs")
+        if not isinstance(jobs, list):
+            log.error("job list reply was malformed")
+            return
+        await self.emit(
+            "job.listed",
+            {
+                "jobs": jobs[:30],
+                "pending_count": int(reply.get("pending_count") or 0),
+                "truncated": reply.get("truncated") is True,
+            },
+        )
+
+    async def _on_job_approve(self, seq: int, p: Json) -> None:
+        if not await self._job_device_ok(seq, private_ok=False):
+            return
+        if await self._skill_step_up(seq, p, "Enter your PIN to approve a job") is None:
+            return
+        await self._forward(seq, "job.approve", row=p["id"])
+
+    async def _on_job_edit(self, seq: int, p: Json) -> None:
+        if not await self._job_device_ok(seq, private_ok=False):
+            return
+        if await self._skill_step_up(seq, p, "Enter your PIN to edit a job") is None:
+            return
+        fields = {k: v for k, v in p.items() if k != "step_up_token" and k != "id"}
+        await self._forward(seq, "job.edit", row=p["id"], **fields)
+
+    async def _on_job_pause(self, seq: int, p: Json) -> None:
+        if await self._job_device_ok(seq, private_ok=True):
+            await self._forward(seq, "job.pause", row=p["id"], paused=p["paused"])
+
+    async def _on_job_reject(self, seq: int, p: Json) -> None:
+        if await self._job_device_ok(seq, private_ok=True):
+            await self._forward(seq, "job.reject", row=p["id"])
+
+    async def _on_job_delete(self, seq: int, p: Json) -> None:
+        if not await self._job_device_ok(seq, private_ok=True):
+            return
+        if await self._skill_step_up(seq, p, "Enter your PIN to delete a job") is None:
+            return
+        await self._forward(seq, "job.delete", row=p["id"])
 
     async def _on_task_trail_get(self, seq: int, p: Json) -> None:
         """events.v1 1.12.0 (contracts/README.md "Research trail"): a remote device, not in privacy mode."""

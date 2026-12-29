@@ -282,6 +282,7 @@ def build_control(
         state_dir=state_dir,
         memory_settings=memory_settings if memory_settings is not None else load_settings(state_dir),
         memory_settings_dir=state_dir,
+        jobs=runtime.jobs,
     )
     approvals.set_schedule_applier(control.queue_schedule_sync)
     return control

@@ -48,6 +48,7 @@ from atlas.core.pending import EventSink, ListEventSink
 from atlas.core.prompt import PromptPart, TrustedText
 from atlas.core.runtime import CoreRuntime, build_runtime
 from atlas.core.taint import Source, SourceKind, TaintedStr, UntrustedContent, VariableStore
+from atlas.jobs.parse import parse_job
 from atlas.memory.commands import apply_memory_command
 from atlas.memory.export import render_markdown
 from atlas.memory.extract import learn_from_utterance
@@ -227,6 +228,17 @@ async def run(args: argparse.Namespace, stdin: TextIO, stdout: TextIO) -> int:
             if command is not None:
                 print(command, file=stdout)
                 runtime.history.record(text, command, tainted=False, ttl_ms=90 * 24 * 3600 * 1000)
+                continue
+            draft = parse_job(text)
+            if draft is not None:
+                stored = runtime.jobs.insert_pending(draft)
+                line = (
+                    "Approve that job in the HUD (Settings, Jobs)."
+                    if stored is not None
+                    else "I can't keep another job until you remove one."
+                )
+                print(line, file=stdout)
+                runtime.history.record(text, line, tainted=False, ttl_ms=90 * 24 * 3600 * 1000)
                 continue
             if auto_extract:
                 learn_from_utterance(
