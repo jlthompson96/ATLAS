@@ -494,6 +494,27 @@ class MemoryStore:
         now = self._clock()
         return int(self._db.execute("SELECT count(*) FROM pending WHERE expires_at > ?", (now,)).fetchone()[0])
 
+    def pending_extract_adds_today(self) -> int:
+        """Pending extract ``add`` rows created in the last day (the automatic-learning cap)."""
+        since = self._clock() - 24 * 3600 * 1000
+        now = self._clock()
+        return int(
+            self._db.execute(
+                "SELECT count(*) FROM pending WHERE origin = 'extract' AND kind = 'add' "
+                "AND created_at >= ? AND expires_at > ?",
+                (since, now),
+            ).fetchone()[0]
+        )
+
+    def _pending_duplicate(self, kind: str, text: str, target_id: int | None, merge_id: int | None) -> bool:
+        now = self._clock()
+        row = self._db.execute(
+            "SELECT 1 FROM pending WHERE expires_at > ? AND kind = ? AND text = ? "
+            "AND target_id IS ? AND merge_id IS ? LIMIT 1",
+            (now, kind, text, target_id, merge_id),
+        ).fetchone()
+        return row is not None
+
     def list_pending(self, *, limit: int = 50) -> tuple[list[PendingItem], bool]:
         now = self._clock()
         rows = self._db.execute(
@@ -553,6 +574,8 @@ class MemoryStore:
             return None
         if kind == "expire" and not cleaned:
             cleaned = "expire this fact"
+        if self._pending_duplicate(kind, cleaned, target_id, merge_id):
+            return None
         if self.pending_count() >= MAX_PENDING:
             return None
         now = self._clock()

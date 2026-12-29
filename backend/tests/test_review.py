@@ -100,6 +100,42 @@ def test_extract_review_mode_queues_and_save_mode_writes() -> None:
     assert other.pending_count() == 0
 
 
+def test_review_input_keeps_the_newest_lines_when_over_the_cap() -> None:
+    clock = Clock()
+    history = HistoryStore(":memory:", clock)
+    memory = MemoryStore(":memory:", clock)
+    for i in range(20):
+        history.record(f"old line {i} " + ("a" * 400), "Noted.", tainted=False, ttl_ms=DAY_MS)
+        clock.now += 1
+    history.record("newest line about jasmine tea", "Noted.", tainted=False, ttl_ms=DAY_MS)
+    packed = review_input(history, memory)
+    assert packed is not None
+    lines, _facts = packed
+    assert lines[-1] == "newest line about jasmine tea"
+    assert sum(len(line) for line in lines) <= 6000
+
+
+def test_repeating_a_stored_fact_does_not_fill_the_queue() -> None:
+    mem = MemoryStore(":memory:", Clock())
+    mem.remember_user_fact("my name is Sam", utterance_id="u0")
+    assert (
+        learn_from_utterance(mem, "my name is Sam", utterance_id="u1", enabled=True, privacy=False, mode="review") == 0
+    )
+    assert mem.pending_count() == 0
+    assert learn_from_utterance(mem, "I like tea", utterance_id="u2", enabled=True, privacy=False, mode="review")
+    assert learn_from_utterance(mem, "I like tea", utterance_id="u3", enabled=True, privacy=False, mode="review") == 0
+    assert mem.pending_count() == 1
+
+
+def test_daily_cap_counts_pending_adds() -> None:
+    mem = MemoryStore(":memory:", Clock())
+    for i in range(12):
+        learn_from_utterance(
+            mem, f"I like tea{i:02d}", utterance_id=f"u{i}", enabled=True, privacy=False, mode="review"
+        )
+    assert mem.pending_count() == 10
+
+
 def test_review_input_skips_tainted_replies_and_never_uses_them() -> None:
     clock = Clock()
     history = HistoryStore(":memory:", clock)
@@ -143,14 +179,16 @@ def test_run_review_stores_pending_never_applies() -> None:
 def test_review_gates_on_model_privacy_quiet_and_rate_limit() -> None:
     async def go() -> None:
         clock = Clock()
-        backend = ScriptedBackend([text_turn("Noted."), text_turn(REVIEW_JSON), text_turn(REVIEW_JSON)])
+        extra = '{"proposals":[{"kind":"add","text":"I like quiet mornings"}],"skill":null}'
+        backend = ScriptedBackend([text_turn("Noted."), text_turn(extra), text_turn(extra)])
         core = build_core(peers=SameUserPeers(), backend=backend, clock_ms=clock)
         control = core.control
         await control._run_text("I prefer jasmine tea")
         await control._run_text("summarize that email", privacy=True)
-        clock.now += QUIET_MS
-        assert await control.maybe_run_review() == 0  # model not known to be up: no wake
+        clock.now += QUIET_MS - 1
         await core.hub.emit("host.status", {**_host(core), **READY})
+        assert await control.maybe_run_review() == 0  # privacy turn postponed the quiet stretch
+        clock.now += 1
         stored = await control.maybe_run_review()
         assert stored == 1
         prompt = backend.calls[-1]
@@ -164,6 +202,26 @@ def test_review_gates_on_model_privacy_quiet_and_rate_limit() -> None:
         control._review.note_turn(clock.now - QUIET_MS - 1)
         clock.now += 1
         assert await control.maybe_run_review() == 0  # rate limited
+
+    asyncio.run(go())
+
+
+def test_a_failed_review_does_not_consume_the_stretch() -> None:
+    async def go() -> None:
+        clock = Clock()
+        retry = '{"proposals":[{"kind":"add","text":"I like quiet mornings"}],"skill":null}'
+        backend = ScriptedBackend([text_turn("Noted."), text_turn("not json"), text_turn(retry)])
+        core = build_core(peers=SameUserPeers(), backend=backend, clock_ms=clock)
+        control = core.control
+        await control._run_text("I prefer jasmine tea")
+        clock.now += QUIET_MS
+        await core.hub.emit("host.status", {**_host(core), **READY})
+        assert await control.maybe_run_review() == 0
+        assert core.runtime.memory.pending_count() == 1  # extract queued the fact; review stored nothing
+        assert control._review.last_review_ms is None
+        stored = await control.maybe_run_review()
+        assert stored == 1
+        assert control._review.last_review_ms is not None
 
     asyncio.run(go())
 

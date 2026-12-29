@@ -160,25 +160,17 @@ def learn_from_utterance(
         if exact is not None:
             if not exact.pinned:
                 if review:
-                    if store.insert_pending(
-                        kind="edit",
-                        text=fact.text,
-                        origin="extract",
-                        ttl_ms=pending_ttl_ms,
-                        target_id=exact.row_id,
-                    ):
-                        written += 1
-                else:
-                    store.update_trusted(
-                        exact.row_id, fact.text, utterance_id=utterance_id, pinned=False, ttl_ms=ttl_ms
-                    )
-                    written += 1
+                    continue  # already stored; a no-op edit would fill the queue
+                store.update_trusted(exact.row_id, fact.text, utterance_id=utterance_id, pinned=False, ttl_ms=ttl_ms)
+                written += 1
             continue
         if fact.slot is not None:
             previous = store.find_trusted_prefix(_prefixes(fact.slot))
             if previous is not None:
                 if not previous.pinned:
                     if review:
+                        if " ".join(previous.text.casefold().split()) == " ".join(fact.text.casefold().split()):
+                            continue
                         if store.insert_pending(
                             kind="edit",
                             text=fact.text,
@@ -197,7 +189,10 @@ def learn_from_utterance(
                         )
                         written += 1
                 continue
-        if store.recent_unpinned_count() >= _MAX_NEW_PER_DAY:
+        learned_today = store.recent_unpinned_count()
+        if review:
+            learned_today += store.pending_extract_adds_today()
+        if learned_today >= _MAX_NEW_PER_DAY:
             continue
         if review:
             if store.insert_pending(kind="add", text=fact.text, origin="extract", ttl_ms=pending_ttl_ms):

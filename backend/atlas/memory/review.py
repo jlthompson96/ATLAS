@@ -88,11 +88,12 @@ def review_input(history: HistoryStore, memory: MemoryStore) -> tuple[list[str],
     lines = history.review_user_lines(limit=MAX_LINES)
     kept: list[str] = []
     used = 0
-    for line in lines:
+    for line in reversed(lines):
         if used + len(line) > MAX_INPUT_CHARS:
             break
         kept.append(line)
         used += len(line)
+    kept.reverse()
     facts = [(f"memory:row/{ref.row_id}", ref.text[:MAX_TEXT]) for ref in memory.trusted_refs()[:40]]
     if not kept:
         return None
@@ -214,8 +215,8 @@ async def run_review(
     *,
     ttl_ms: int,
     monotonic: Callable[[], float] = time.monotonic,
-) -> int:
-    """One review. Returns how many pending rows were stored. Zero when refused or the model failed."""
+) -> int | None:
+    """One review. Stored count on success, including zero. None when the model failed or JSON was unusable."""
     packed = review_input(history, memory)
     if packed is None:
         return 0
@@ -232,7 +233,7 @@ async def run_review(
         ):
             if delta.tool_calls:
                 log.info("memory: review refused (the model proposed a tool call)")
-                return 0
+                return None
             if delta.text:
                 parts.append(delta.text)
                 size += len(delta.text)
@@ -240,14 +241,14 @@ async def run_review(
                     break
     except LLMError as exc:
         log.info("memory: review not written: %s", type(exc).__name__)
-        return 0
+        return None
     except Exception as exc:
         log.error("memory: review failed: %s", type(exc).__name__)
-        return 0
+        return None
     parsed = parse_review_json("".join(parts), memory)
     if parsed is None:
         log.info("memory: review JSON was unusable")
-        return 0
+        return None
     proposals, skill_fields = parsed
     stored = 0
     for proposal in proposals:

@@ -810,6 +810,8 @@ class ControlServer:
             self._orchestrator.deps.skills,
             ttl_ms=settings.pending_ttl_ms,
         )
+        if stored is None:
+            return 0
         gate.mark(now)
         return stored
 
@@ -1505,8 +1507,7 @@ class ControlServer:
             memory = self._orchestrator.deps.memory
             command = apply_memory_command(memory, text, persona=self._orchestrator.persona, utterance_id=uid)
             self._episodes.last_turn_ms = self._clock()  # any turn keeps the stretch open
-            if not privacy:
-                self._review.note_turn(self._clock())
+            self._review.note_turn(self._clock())  # privacy turns postpone review; they are not reviewed
             if self._memory_settings.episodes and not privacy and command is None:
                 self._episodes.add(text, self._clock())  # the user's own line only; never in privacy mode
             if command is not None:
