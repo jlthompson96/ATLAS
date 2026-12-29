@@ -152,3 +152,87 @@ def test_existing_skill_db_migrates_status_check(tmp_path: Path) -> None:
     row = again.get(skill_id)
     assert row is not None and row.status == "stale"
     again.close()
+
+
+def test_memory_commands_record_the_matched_timeline_action() -> None:
+    core = build_core(peers=SameUserPeers())
+
+    async def go() -> None:
+        await core.control._run_text("remember that my sister is called Dana")
+        await core.control._run_text("don't forget that I like tea")
+        await core.control._run_text("what do you remember")
+        await core.control._run_text("forget that the moon is cheese")
+        await core.control._run_text("forget that Dana")
+
+    asyncio.run(go())
+    events, _truncated = core.runtime.learning.list_events("memory")
+    actions = [event.action for event in events]
+    assert actions.count("learned") == 2
+    assert actions.count("forgotten") == 1
+    assert "what do you remember" not in {event.text for event in events}
+
+
+def test_approve_restarts_idle_without_counting_a_use() -> None:
+    core = build_core(peers=SameUserPeers())
+    store = core.runtime.skills
+    draft = store.insert_draft(
+        name="check-weather",
+        description="Look up the weather.",
+        triggers=["what's the weather"],
+        keywords=["weather", "forecast"],
+        steps=_steps(),
+    )
+    assert draft is not None
+
+    async def go() -> None:
+        approved = await core.control._op_skill_approve({"row": draft.resource_id})
+        assert approved["ok"] is True
+
+    asyncio.run(go())
+    skill = store.get(draft.skill_id)
+    assert skill is not None
+    assert skill.status == "active"
+    assert skill.usage_count == 0
+    assert skill.last_used_at_ms is not None
+
+
+def test_dismissed_duplicates_do_not_hide_later_pairs() -> None:
+    clock = Clock()
+    store = SkillStore(":memory:", clock)
+    ids = [_active(store, f"weather-{index}", "what's the weather") for index in range(8)]
+    run_curator(store, now_ms=clock.now)
+    first = store.list_duplicates()
+    assert len(first) == 20
+    for row in first:
+        dup_id = int(str(row["id"]).removeprefix("skill:dup/"))
+        assert store.dismiss_duplicate(dup_id)
+    run_curator(store, now_ms=clock.now)
+    later = store.list_duplicates()
+    assert len(later) == 8
+    shown = {(row["left_id"], row["right_id"]) for row in later}
+    dismissed = {(row["left_id"], row["right_id"]) for row in first}
+    assert shown.isdisjoint(dismissed)
+    assert ids
+    store.close()
+
+
+def test_deleted_skill_ids_do_not_keep_old_dismissals() -> None:
+    clock = Clock()
+    store = SkillStore(":memory:", clock)
+    left = _active(store, "check-weather", "what's the weather")
+    right = _active(store, "weather-brief", "what's the weather")
+    run_curator(store, now_ms=clock.now)
+    dups = store.list_duplicates()
+    assert len(dups) == 1
+    assert store.dismiss_duplicate(int(str(dups[0]["id"]).removeprefix("skill:dup/")))
+    assert store.delete(left)
+    assert store.delete(right)
+    again_left = _active(store, "check-weather", "what's the weather")
+    again_right = _active(store, "weather-brief", "what's the weather")
+    run_curator(store, now_ms=clock.now)
+    fresh = store.list_duplicates()
+    assert len(fresh) == 1
+    left_skill, right_skill = store.get(again_left), store.get(again_right)
+    assert left_skill is not None and right_skill is not None
+    assert {fresh[0]["left_id"], fresh[0]["right_id"]} == {left_skill.resource_id, right_skill.resource_id}
+    store.close()

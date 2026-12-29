@@ -559,7 +559,10 @@ class SkillStore:
     def replace_duplicates(self, pairs: Sequence[tuple[int, int]], *, now_ms: int) -> None:
         with self._db:
             self._db.execute("DELETE FROM skill_duplicates")
-            for left_id, right_id in pairs[:MAX_DUPLICATES]:
+            stored = 0
+            for left_id, right_id in pairs:
+                if stored >= MAX_DUPLICATES:
+                    break
                 dismissed = self._db.execute(
                     "SELECT 1 FROM skill_duplicates_dismissed WHERE left_id = ? AND right_id = ?",
                     (left_id, right_id),
@@ -570,6 +573,7 @@ class SkillStore:
                     "INSERT OR IGNORE INTO skill_duplicates (left_id, right_id, created_at) VALUES (?, ?, ?)",
                     (left_id, right_id, now_ms),
                 )
+                stored += 1
 
     def list_duplicates(self) -> list[dict[str, object]]:
         rows = self._db.execute(
@@ -617,6 +621,15 @@ class SkillStore:
                 (now, skill_id),
             )
 
+    def touch_idle(self, skill_id: int) -> None:
+        """Restart the curator idle clock without counting a use."""
+        now = self._clock()
+        with self._db:
+            self._db.execute(
+                "UPDATE skills SET last_used_at = ?, updated_at = ? WHERE id = ?",
+                (now, now, skill_id),
+            )
+
     def delete(self, skill_id: int) -> bool:
         skill = self.get(skill_id)
         if skill is None:
@@ -626,6 +639,10 @@ class SkillStore:
                 self._fts_delete(skill)
             self._db.execute("DELETE FROM skills WHERE id = ?", (skill_id,))
             self._db.execute("DELETE FROM skill_duplicates WHERE left_id = ? OR right_id = ?", (skill_id, skill_id))
+            self._db.execute(
+                "DELETE FROM skill_duplicates_dismissed WHERE left_id = ? OR right_id = ?",
+                (skill_id, skill_id),
+            )
         self._scrub()
         return True
 
@@ -636,6 +653,7 @@ class SkillStore:
                 self._db.execute("INSERT INTO skills_fts (skills_fts) VALUES ('delete-all')")
             self._db.execute("DELETE FROM skills")
             self._db.execute("DELETE FROM skill_duplicates")
+            self._db.execute("DELETE FROM skill_duplicates_dismissed")
         if self.fts:
             with self._db:
                 self._db.execute("INSERT INTO skills_fts (skills_fts) VALUES ('optimize')")

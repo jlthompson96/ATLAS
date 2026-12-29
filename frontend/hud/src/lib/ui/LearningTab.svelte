@@ -16,8 +16,16 @@
   const listed = $derived(store.timeline);
   const events = $derived(listed?.events ?? []);
 
+  let privacyWasOn = $state(store.privacy.on);
+
   onMount(() => {
     void refresh();
+  });
+
+  $effect(() => {
+    const on = store.privacy.on;
+    if (privacyWasOn && !on) void refresh();
+    privacyWasOn = on;
   });
 
   async function refresh(): Promise<void> {

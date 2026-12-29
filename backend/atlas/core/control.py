@@ -156,7 +156,7 @@ from atlas.jobs.parse import JobDraft, looks_like_job, parse_job, parse_model_js
 from atlas.jobs.runner import JobRunner
 from atlas.jobs.store import JobStore, job_payload
 from atlas.llm.interface import LLMBackend
-from atlas.memory.commands import apply_memory_command
+from atlas.memory.commands import apply_memory_command, match_memory
 from atlas.memory.curator import CHECK_EVERY_S as CURATOR_EVERY_S
 from atlas.memory.curator import run_curator
 from atlas.memory.episodes import CHECK_EVERY_S, EpisodeBuffer, write_episode
@@ -1313,7 +1313,7 @@ class ControlServer:
         if skill.status != "draft":
             raise _Refuse("INVALID_MESSAGE")
         self._orchestrator.deps.skills.set_status(skill_id, "active")
-        self._orchestrator.deps.skills.mark_used(skill_id)
+        self._orchestrator.deps.skills.touch_idle(skill_id)
         self._learn(kind="skill", action="approved", resource_id=skill.resource_id, text=skill.description)
         log.info("skills: approved %s", skill.resource_id)
         return {"ok": True}
@@ -1802,11 +1802,11 @@ class ControlServer:
                 spoken += await self._say(f"a{self._utterance}", command, source)
                 self._remember(text, (TrustedText(command),))
                 self._record_turn(text, command, tainted=False)
-                lowered = text.casefold()
-                if "forget" in lowered:
-                    self._learn(kind="memory", action="forgotten", resource_id=uid, text=text[:200])
-                elif "remember" in lowered:
+                matched = match_memory(text)
+                if matched is not None and matched.kind == "remember":
                     self._learn(kind="memory", action="learned", resource_id=uid, text=text[:200])
+                elif matched is not None and matched.kind == "forget" and command.startswith("Forgotten"):
+                    self._learn(kind="memory", action="forgotten", resource_id=uid, text=text[:200])
                 self._last_trace = None
                 return
             job_line = await self._maybe_propose_job(text, privacy=privacy)

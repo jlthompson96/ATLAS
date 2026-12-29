@@ -54,6 +54,17 @@ describe('the learning timeline', () => {
     expect(store.timeline?.events[0]?.text).toBeUndefined();
   });
 
+  it('shows timeline text again after privacy mode ends and the tab reloads', async () => {
+    const { store } = rig();
+    await store.listTimeline();
+    expect(store.timeline?.events[0]?.text).toBe('unused weather');
+    store.apply(frame('privacy.mode', { on: true, reason: 'user' }));
+    expect(store.timeline?.events[0]?.text).toBeUndefined();
+    store.apply(frame('privacy.mode', { on: false, reason: 'user' }));
+    await store.listTimeline();
+    expect(store.timeline?.events[0]?.text).toBe('unused weather');
+  });
+
   it('is not offered on the kiosk', () => {
     const { store } = rig('kiosk');
     expect(store.canSeeTimeline).toBe(false);
