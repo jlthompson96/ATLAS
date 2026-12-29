@@ -228,6 +228,25 @@ async def _serve(args: argparse.Namespace) -> int:
     await bridge.start()
     reader = DiscordReader(store, bridge.publish_panel, bridge.publish_items)
 
+    async def publish_inbound(payload: dict[str, object]) -> bool:
+        reply = await bridge.call(
+            "discord.inbound",
+            message_id=payload.get("message_id"),
+            author_id=payload.get("author_id"),
+            channel_id=payload.get("channel_id"),
+            text=payload.get("text"),
+        )
+        if reply is None:
+            return False
+        if reply.get("ok"):
+            return True
+        # Busy and rate limits should be retried. Other refusals are final for this message.
+        return reply.get("code") not in {"BUSY", "RATE_LIMITED"}
+
+    from atlas.integrations.discord.inbound import DiscordInbound
+
+    inbound = DiscordInbound(store, publish_inbound)
+
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -235,9 +254,11 @@ async def _serve(args: argparse.Namespace) -> int:
             loop.add_signal_handler(sig, stop.set)
 
     reader_task = asyncio.create_task(reader.run(), name="discord-reader")
+    inbound_task = asyncio.create_task(inbound.run(), name="discord-inbound")
     try:
         return await until_stopped(stop, reader_task, service="atlas-discord", logger=log)
     finally:
+        inbound_task.cancel()
         await bridge.stop()
 
 

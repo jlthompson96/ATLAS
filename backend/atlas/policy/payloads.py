@@ -131,7 +131,7 @@ def _email_errors(p: dict[str, Any]) -> list[str]:
 
 
 def _discord_errors(p: dict[str, Any]) -> list[str]:
-    errors = _exact_keys(p, {"kind", "channel_id", "channel_label", "content"}, set())
+    errors = _exact_keys(p, {"kind", "channel_id", "channel_label", "content"}, {"recipient_id"})
     if errors:
         return errors
     if not isinstance(p["channel_id"], str) or DISCORD_ID_RE.fullmatch(p["channel_id"]) is None:
@@ -140,6 +140,10 @@ def _discord_errors(p: dict[str, Any]) -> list[str]:
         errors.append("channel_label: invalid")
     if not _text(p["content"], MAX_DISCORD_CONTENT, min_len=1):
         errors.append("content: invalid")
+    if "recipient_id" in p and (
+        not isinstance(p["recipient_id"], str) or DISCORD_ID_RE.fullmatch(p["recipient_id"]) is None
+    ):
+        errors.append("recipient_id: invalid")
     return errors
 
 

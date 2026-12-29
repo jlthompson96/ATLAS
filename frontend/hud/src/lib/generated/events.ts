@@ -2,7 +2,7 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.22.0" as const;
+export const SCHEMA_REVISION = "1.23.0" as const;
 
 export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail","memory.exported","memory.listed","history.found","skill.listed","memory.review.listed","job.listed","job.notice","learning.timeline.listed"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
@@ -898,9 +898,11 @@ export type MemorySettingsSet = {
   skill_stale_days?: 7 | 14 | 30 | 60 | 90;
   /** Since 1.22.0. Days without use before a skill is archived. Never deleted by the curator. */
   skill_archive_days?: 30 | 60 | 90 | 180;
+  /** Since 1.23.0. approve: Discord replies wait for HUD Approve + PIN. auto_safe: reply to the owner DM only when the reply has no sensitive data. */
+  discord_reply_mode?: "approve" | "auto_safe";
 };
 
-/** Since 1.15.0. The memory settings as atlas-core holds them. episodes and episode_retention_days since 1.16.0. history_retention_days since 1.18.0. auto_extract_mode, review_enabled, review_quiet_hours and pending_retention_days since 1.20.0. skill_stale_days and skill_archive_days since 1.22.0. */
+/** Since 1.15.0. The memory settings as atlas-core holds them. episodes and episode_retention_days since 1.16.0. history_retention_days since 1.18.0. auto_extract_mode, review_enabled, review_quiet_hours and pending_retention_days since 1.20.0. skill_stale_days and skill_archive_days since 1.22.0. discord_reply_mode since 1.23.0. */
 export type MemorySettings = {
   inject: boolean;
   auto_extract: boolean;
@@ -914,6 +916,7 @@ export type MemorySettings = {
   pending_retention_days: 7 | 30 | 90;
   skill_stale_days: 7 | 14 | 30 | 60 | 90;
   skill_archive_days: 30 | 60 | 90 | 180;
+  discord_reply_mode: "approve" | "auto_safe";
 };
 
 /** Since 1.15.0. Delete every row. Remote device only; allowed in privacy mode; a step-up token spent once (STEP_UP_REQUIRED). atlas-core logs the count only. Backups keep deleted rows for their retention window (PLAN §2.7). */

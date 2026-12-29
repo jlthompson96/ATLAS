@@ -195,10 +195,17 @@ class DiscordPoster(Sender):
         if cfg is None:
             return SendOutcome(False, "GRANT_MISSING")
         token, allowed_cid, _label = cfg
-        if channel_id != allowed_cid:
+        recipient = payload.get("recipient_id")
+        if isinstance(recipient, str) and recipient:
+            try:
+                channel_id = await asyncio.to_thread(api.open_dm, token, recipient)
+            except api.ApiError:
+                log.warning("discord dm refused: could not open the owner DM")
+                return SendOutcome(False, "SEND_FAILED")
+        elif channel_id != allowed_cid:
             log.warning("discord post refused: channel not in poster allowlist")
             return SendOutcome(False, "CHANNEL_NOT_ALLOWLISTED")
-        if len(content) > api.MAX_POST_CONTENT:
+        if not isinstance(channel_id, str) or len(content) > api.MAX_POST_CONTENT:
             return SendOutcome(False, "INVALID_PAYLOAD")  # never cut: the approval covers this exact text
         try:
             remote_id = await asyncio.to_thread(api.create_message, token, channel_id, content)

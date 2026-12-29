@@ -35,6 +35,7 @@ import socket
 import sys
 import time
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Final
@@ -46,6 +47,7 @@ from atlas.core.approvals import ApprovalService, DeviceDirectory, StepUpRegistr
 from atlas.core.audit_panel import AuditPanelPoller
 from atlas.core.auditing import AuditSink
 from atlas.core.control import ControlServer, EventHub, KernelPeers, PeerAuthenticator, Readiness, TextHooks
+from atlas.core.discord_channel import load_owner_channel
 from atlas.core.executor_link import SocketExecutorLink
 from atlas.core.fallback import LocalResponder, parse_intent
 from atlas.core.hoststatus import HostMetrics, HostStatusPublisher, PiMetrics
@@ -339,6 +341,9 @@ async def run(args: argparse.Namespace) -> int:
         log.info("no desktop linked: local answers only")
     allowlists, channel_labels = load_allowlists(Path(args.allowlists))
     state_dir = Path(args.state_dir)
+    owner = load_owner_channel(state_dir)
+    if owner is not None:
+        allowlists = replace(allowlists, discord_owner_id=owner.user_id)
     runtime = core_runtime(
         backend,
         hub,

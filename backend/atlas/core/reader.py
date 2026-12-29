@@ -41,10 +41,23 @@ class ReaderTask(StrEnum):
     SUMMARIZE = "summarize"
     CLASSIFY = "classify"
     ACTION_ITEMS = "action_items"
+    DISCORD_INTENT = "discord_intent"
 
 
 CATEGORIES: Final = ("personal", "work", "newsletter", "notification", "finance", "social", "event", "other")
 REQUEST_KINDS: Final = ("reply", "meeting", "payment", "login", "download", "forward", "share_data", "none")
+DISCORD_TOPICS: Final = (
+    "time",
+    "weather",
+    "health",
+    "portfolio",
+    "memory",
+    "history",
+    "mail",
+    "discord",
+    "calendar",
+    "other",
+)
 
 _SCHEMAS: Final[dict[ReaderTask, Obj]] = {
     ReaderTask.SUMMARIZE: Obj(
@@ -71,12 +84,26 @@ _SCHEMAS: Final[dict[ReaderTask, Obj]] = {
         {"items": Array(Obj({"text": Str(200, tainted=True)}, required=frozenset({"text"})), max_items=5)},
         required=frozenset({"items"}),
     ),
+    ReaderTask.DISCORD_INTENT: Obj(
+        {
+            "topic": Enum(DISCORD_TOPICS),
+            "asks_write": Bool(),
+            "asks_secret": Bool(),
+            "question": Str(400, tainted=True),
+        },
+        required=frozenset({"topic", "asks_write", "asks_secret", "question"}),
+    ),
 }
 
 _TASK_TEXT: Final[dict[ReaderTask, str]] = {
     ReaderTask.SUMMARIZE: "Summarize the item in at most two sentences and classify it.",
     ReaderTask.CLASSIFY: "Classify the item and list what kinds of requests it makes of the reader.",
     ReaderTask.ACTION_ITEMS: "List up to five action items the item asks of its recipient.",
+    ReaderTask.DISCORD_INTENT: (
+        "Classify the owner's Discord DM. topic is the subject. asks_write is true if it asks ATLAS "
+        "to send, post, approve, or change anything. asks_secret is true if it asks for a PIN, token, "
+        "password or other secret. question is a short restatement."
+    ),
 }
 
 READER_SYSTEM_PROMPT: Final = (
