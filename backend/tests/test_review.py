@@ -124,6 +124,7 @@ def test_repeating_a_stored_fact_does_not_fill_the_queue() -> None:
     assert mem.pending_count() == 0
     assert learn_from_utterance(mem, "I like tea", utterance_id="u2", enabled=True, privacy=False, mode="review")
     assert learn_from_utterance(mem, "I like tea", utterance_id="u3", enabled=True, privacy=False, mode="review") == 0
+    assert learn_from_utterance(mem, "I like Tea", utterance_id="u4", enabled=True, privacy=False, mode="review") == 0
     assert mem.pending_count() == 1
 
 
@@ -219,9 +220,30 @@ def test_a_failed_review_does_not_consume_the_stretch() -> None:
         assert await control.maybe_run_review() == 0
         assert core.runtime.memory.pending_count() == 1  # extract queued the fact; review stored nothing
         assert control._review.last_review_ms is None
+        assert control._review.reviews_today == 1
         stored = await control.maybe_run_review()
         assert stored == 1
         assert control._review.last_review_ms is not None
+
+    asyncio.run(go())
+
+
+def test_failed_reviews_stop_after_the_stretch_cap() -> None:
+    async def go() -> None:
+        clock = Clock()
+        backend = ScriptedBackend([text_turn("Noted.")] + [text_turn("not json")] * 6)
+        core = build_core(peers=SameUserPeers(), backend=backend, clock_ms=clock)
+        control = core.control
+        await control._run_text("I prefer jasmine tea")
+        clock.now += QUIET_MS
+        await core.hub.emit("host.status", {**_host(core), **READY})
+        for _ in range(4):
+            assert await control.maybe_run_review() == 0
+        assert control._review.reviews_today == 4
+        assert control._review.last_review_ms is not None
+        calls = len(backend.calls)
+        assert await control.maybe_run_review() == 0
+        assert len(backend.calls) == calls
 
     asyncio.run(go())
 
@@ -235,6 +257,7 @@ def test_review_gate_due_and_day_cap() -> None:
     gate.note_turn(T0)
     assert not gate.due(T0 + 1000, QUIET_MS)
     assert gate.due(T0 + QUIET_MS, QUIET_MS)
+    gate.note_attempt(T0 + QUIET_MS)
     gate.mark(T0 + QUIET_MS)
     assert not gate.due(T0 + QUIET_MS + 1, QUIET_MS)
     gate.reviews_today = 4

@@ -803,6 +803,7 @@ class ControlServer:
         if not gate.allow_today(now):
             log.info("memory: review rate-limited for today")
             return 0
+        gate.note_attempt(now)
         stored = await run_review(
             self._llm,
             self._orchestrator.deps.memory,
@@ -811,6 +812,7 @@ class ControlServer:
             ttl_ms=settings.pending_ttl_ms,
         )
         if stored is None:
+            gate.note_failure(now)
             return 0
         gate.mark(now)
         return stored

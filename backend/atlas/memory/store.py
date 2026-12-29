@@ -508,12 +508,12 @@ class MemoryStore:
 
     def _pending_duplicate(self, kind: str, text: str, target_id: int | None, merge_id: int | None) -> bool:
         now = self._clock()
-        row = self._db.execute(
-            "SELECT 1 FROM pending WHERE expires_at > ? AND kind = ? AND text = ? "
-            "AND target_id IS ? AND merge_id IS ? LIMIT 1",
-            (now, kind, text, target_id, merge_id),
-        ).fetchone()
-        return row is not None
+        want = " ".join(text.casefold().split())
+        rows = self._db.execute(
+            "SELECT text FROM pending WHERE expires_at > ? AND kind = ? AND target_id IS ? AND merge_id IS ?",
+            (now, kind, target_id, merge_id),
+        ).fetchall()
+        return any(" ".join(str(row[0]).casefold().split()) == want for row in rows)
 
     def list_pending(self, *, limit: int = 50) -> tuple[list[PendingItem], bool]:
         now = self._clock()

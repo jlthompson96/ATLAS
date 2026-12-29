@@ -53,9 +53,11 @@ class ReviewGate:
     last_review_ms: int | None = None
     day: str = ""
     reviews_today: int = 0
+    stretch_failures: int = 0
 
     def note_turn(self, at_ms: int) -> None:
         self.last_turn_ms = at_ms
+        self.stretch_failures = 0
 
     def due(self, now_ms: int, quiet_ms: int) -> bool:
         if self.last_turn_ms is None:
@@ -74,13 +76,23 @@ class ReviewGate:
             self.reviews_today = 0
         return self.reviews_today < MAX_REVIEWS_PER_DAY
 
-    def mark(self, now_ms: int) -> None:
-        self.last_review_ms = now_ms
+    def note_attempt(self, now_ms: int) -> None:
+        """Count one model call toward the daily cap, including a failed review."""
         day = datetime.fromtimestamp(now_ms / 1000, UTC).strftime("%Y-%m-%d")
         if day != self.day:
             self.day = day
             self.reviews_today = 0
         self.reviews_today += 1
+
+    def mark(self, now_ms: int) -> None:
+        self.last_review_ms = now_ms
+        self.stretch_failures = 0
+
+    def note_failure(self, now_ms: int) -> None:
+        """A failed review may retry, but not without bound on the same stretch."""
+        self.stretch_failures += 1
+        if self.stretch_failures >= MAX_REVIEWS_PER_DAY:
+            self.last_review_ms = now_ms
 
 
 def review_input(history: HistoryStore, memory: MemoryStore) -> tuple[list[str], list[tuple[str, str]]] | None:
