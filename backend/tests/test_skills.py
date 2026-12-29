@@ -172,7 +172,7 @@ def test_privacy_remember_how_writes_nothing() -> None:
     asyncio.run(go())
 
 
-def test_wait_for_draft_swallows_a_failed_task() -> None:
+def test_wait_for_draft_swallows_a_failed_or_cancelled_task() -> None:
     async def go() -> None:
         core = build_core(peers=SameUserPeers())
 
@@ -181,6 +181,16 @@ def test_wait_for_draft_swallows_a_failed_task() -> None:
 
         core.control._draft_task = asyncio.ensure_future(boom())
         await core.control._wait_for_draft()
+        await core.control._run_text("what do you remember")
+
+        async def hang() -> None:
+            await asyncio.sleep(30)
+
+        cancelled = asyncio.ensure_future(hang())
+        core.control._draft_task = cancelled
+        cancelled.cancel()
+        await core.control._wait_for_draft()
+        assert core.control._draft_task is None
         await core.control._run_text("what do you remember")
 
     asyncio.run(go())

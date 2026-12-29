@@ -1553,10 +1553,16 @@ class ControlServer:
         task = self._draft_task
         if task is None:
             return
-        try:
-            await task
-        except Exception as exc:  # a failed draft must not fail the next user request
-            log.error("skills: draft task failed: %s", type(exc).__name__)
+        # asyncio.wait does not raise the draft's CancelledError into this request.
+        await asyncio.wait({task})
+        if task.cancelled():
+            log.info("skills: draft task cancelled")
+        else:
+            failed = task.exception()
+            if failed is not None:
+                log.error("skills: draft task failed: %s", type(failed).__name__)
+        if self._draft_task is task:
+            self._draft_task = None
 
     async def _auto_draft(self, trace: TurnTrace) -> None:
         if self._llm is None or trace.privacy:
