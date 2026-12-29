@@ -1250,6 +1250,9 @@ class ControlServer:
 
     async def _op_memory_wipe(self, req: Json) -> Json:
         count = self._orchestrator.deps.memory.wipe()
+        learning = self._orchestrator.deps.learning
+        if learning is not None:
+            learning.wipe_kind("memory")
         log.info("memory: wiped %d row(s) from the HUD", count)
         return {"ok": True, "count": count}
 
@@ -1310,6 +1313,7 @@ class ControlServer:
         if skill.status != "draft":
             raise _Refuse("INVALID_MESSAGE")
         self._orchestrator.deps.skills.set_status(skill_id, "active")
+        self._orchestrator.deps.skills.mark_used(skill_id)
         self._learn(kind="skill", action="approved", resource_id=skill.resource_id, text=skill.description)
         log.info("skills: approved %s", skill.resource_id)
         return {"ok": True}
@@ -1798,6 +1802,11 @@ class ControlServer:
                 spoken += await self._say(f"a{self._utterance}", command, source)
                 self._remember(text, (TrustedText(command),))
                 self._record_turn(text, command, tainted=False)
+                lowered = text.casefold()
+                if "forget" in lowered:
+                    self._learn(kind="memory", action="forgotten", resource_id=uid, text=text[:200])
+                elif "remember" in lowered:
+                    self._learn(kind="memory", action="learned", resource_id=uid, text=text[:200])
                 self._last_trace = None
                 return
             job_line = await self._maybe_propose_job(text, privacy=privacy)
@@ -1991,6 +2000,7 @@ class ControlServer:
             if skill is None:
                 return f"I couldn't draft a skill from that{sir}."
             self._drafted_trace = trace
+            self._learn(kind="skill", action="drafted", resource_id=skill.resource_id, text=skill.description)
         return f"I drafted a skill for you to review in Settings, Skills{sir}."
 
     async def _say(self, aid: str, reply: str | Reply, source: str = "text") -> int:

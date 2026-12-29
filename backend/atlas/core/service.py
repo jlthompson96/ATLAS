@@ -372,7 +372,9 @@ async def run(args: argparse.Namespace) -> int:
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
     status = start_host_status(hub, link, stop, control=control)
-    retention = asyncio.ensure_future(run_retention(runtime.memory, stop, history=runtime.history))  # PT-12
+    retention = asyncio.ensure_future(
+        run_retention(runtime.memory, stop, history=runtime.history, learning=runtime.learning)
+    )  # PT-12
 
     async def check_audit() -> AuditStatus:
         return status_from_reply(await audit.status(), now_ms())

@@ -401,6 +401,12 @@ export class HudStore {
           this.pendingMemories = null;
           this.rememberJobCleanup();
           this.jobs = null;
+          if (this.timeline) {
+            this.timeline = {
+              ...this.timeline,
+              events: this.timeline.events.map(({ text: _text, ...event }) => event)
+            };
+          }
           this.trails = {};
           this.exportWait?.(null);
           this.exportWait = null;
@@ -460,7 +466,9 @@ export class HudStore {
         if (!this.privacy.on) this.history = msg.payload;
         break;
       case 'learning.timeline.listed':
-        this.timeline = msg.payload;
+        this.timeline = this.privacy.on
+          ? { ...msg.payload, events: msg.payload.events.map(({ text: _text, ...event }) => event) }
+          : msg.payload;
         break;
       case 'skill.listed':
         if (this.privacy.on) {

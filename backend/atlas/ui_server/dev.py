@@ -985,7 +985,7 @@ async def run(args: argparse.Namespace) -> int:
         )
     stop = asyncio.Event()
     retention = asyncio.ensure_future(
-        run_retention(core.runtime.memory, stop, history=core.runtime.history)
+        run_retention(core.runtime.memory, stop, history=core.runtime.history, learning=core.runtime.learning)
     )  # PT-12, as atlas-core
     overnight_task = None
     if schedule_store is not None:

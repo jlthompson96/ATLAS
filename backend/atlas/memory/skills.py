@@ -268,18 +268,40 @@ class SkillStore:
         self._db.close()
 
     def _migrate_status_check(self) -> None:
+        old = self._db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'skills_old'").fetchone()
         row = self._db.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'skills'").fetchone()
         sql = "" if row is None or row[0] is None else str(row[0])
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS skill_duplicates ("
+            "id INTEGER PRIMARY KEY, left_id INTEGER NOT NULL, right_id INTEGER NOT NULL, "
+            "created_at INTEGER NOT NULL, UNIQUE (left_id, right_id))"
+        )
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS skill_duplicates_dismissed ("
+            "left_id INTEGER NOT NULL, right_id INTEGER NOT NULL, PRIMARY KEY (left_id, right_id))"
+        )
+        if old is not None:
+            if row is None or "archived" not in sql:
+                self._db.execute("DROP TABLE IF EXISTS skills")
+                self._db.execute("ALTER TABLE skills_old RENAME TO skills")
+                row = self._db.execute(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'skills'"
+                ).fetchone()
+                sql = "" if row is None or row[0] is None else str(row[0])
+            else:
+                self._db.execute(
+                    "INSERT OR IGNORE INTO skills (id, name, description, triggers, keywords, steps, parameters, status, "
+                    "usage_count, last_used_at, created_at, updated_at) "
+                    "SELECT id, name, description, triggers, keywords, steps, parameters, status, "
+                    "usage_count, last_used_at, created_at, updated_at FROM skills_old"
+                )
+                self._db.execute("DROP TABLE skills_old")
+                return
         if "archived" in sql:
-            self._db.execute(
-                "CREATE TABLE IF NOT EXISTS skill_duplicates ("
-                "id INTEGER PRIMARY KEY, left_id INTEGER NOT NULL, right_id INTEGER NOT NULL, "
-                "created_at INTEGER NOT NULL, UNIQUE (left_id, right_id))"
-            )
             return
         with self._db:
             self._db.execute("ALTER TABLE skills RENAME TO skills_old")
-            self._db.executescript(
+            self._db.execute(
                 """
                 CREATE TABLE skills (
                     id INTEGER PRIMARY KEY,
@@ -294,7 +316,7 @@ class SkillStore:
                     last_used_at INTEGER,
                     created_at INTEGER NOT NULL,
                     updated_at INTEGER NOT NULL
-                );
+                )
                 """
             )
             self._db.execute(
@@ -304,11 +326,6 @@ class SkillStore:
                 "usage_count, last_used_at, created_at, updated_at FROM skills_old"
             )
             self._db.execute("DROP TABLE skills_old")
-            self._db.execute(
-                "CREATE TABLE IF NOT EXISTS skill_duplicates ("
-                "id INTEGER PRIMARY KEY, left_id INTEGER NOT NULL, right_id INTEGER NOT NULL, "
-                "created_at INTEGER NOT NULL, UNIQUE (left_id, right_id))"
-            )
 
     def count(self) -> int:
         return int(self._db.execute("SELECT count(*) FROM skills WHERE status != 'archived'").fetchone()[0])
@@ -533,8 +550,8 @@ class SkillStore:
         now = self._clock()
         with self._db:
             self._db.execute(
-                "UPDATE skills SET status = 'active', updated_at = ? WHERE id = ?",
-                (now, skill_id),
+                "UPDATE skills SET status = 'active', last_used_at = ?, updated_at = ? WHERE id = ?",
+                (now, now, skill_id),
             )
             self._fts_insert(skill.skill_id, skill.name, skill.description, skill.triggers, skill.keywords)
         return True
@@ -543,6 +560,12 @@ class SkillStore:
         with self._db:
             self._db.execute("DELETE FROM skill_duplicates")
             for left_id, right_id in pairs[:MAX_DUPLICATES]:
+                dismissed = self._db.execute(
+                    "SELECT 1 FROM skill_duplicates_dismissed WHERE left_id = ? AND right_id = ?",
+                    (left_id, right_id),
+                ).fetchone()
+                if dismissed is not None:
+                    continue
                 self._db.execute(
                     "INSERT OR IGNORE INTO skill_duplicates (left_id, right_id, created_at) VALUES (?, ?, ?)",
                     (left_id, right_id, now_ms),
@@ -573,9 +596,16 @@ class SkillStore:
         return out
 
     def dismiss_duplicate(self, dup_id: int) -> bool:
+        row = self._db.execute("SELECT left_id, right_id FROM skill_duplicates WHERE id = ?", (dup_id,)).fetchone()
+        if row is None:
+            return False
         with self._db:
-            cur = self._db.execute("DELETE FROM skill_duplicates WHERE id = ?", (dup_id,))
-        return cur.rowcount == 1
+            self._db.execute(
+                "INSERT OR IGNORE INTO skill_duplicates_dismissed (left_id, right_id) VALUES (?, ?)",
+                (int(row[0]), int(row[1])),
+            )
+            self._db.execute("DELETE FROM skill_duplicates WHERE id = ?", (dup_id,))
+        return True
 
     def mark_used(self, skill_id: int) -> None:
         now = self._clock()

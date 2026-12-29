@@ -70,6 +70,8 @@ def test_restore_puts_an_archived_skill_back_on_matching() -> None:
     assert store.restore(skill_id)
     hit = match_skill(store, "what's the weather")
     assert hit is not None and hit.status == "active"
+    restored = store.get(skill_id)
+    assert restored is not None and restored.last_used_at_ms == T0
     store.close()
 
 

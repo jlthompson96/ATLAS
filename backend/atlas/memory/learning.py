@@ -141,6 +141,11 @@ class LearningLog:
             return None
         return LearningEvent(int(event_id), now, kind, action, resource_id, clean)
 
+    def wipe_kind(self, kind: Kind) -> int:
+        with self._db:
+            cur = self._db.execute("DELETE FROM events WHERE kind = ?", (kind,))
+        return int(cur.rowcount)
+
     def list_events(self, kind: str | None = None) -> tuple[list[LearningEvent], bool]:
         if kind is not None and kind not in KINDS:
             return [], False

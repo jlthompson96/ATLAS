@@ -20,7 +20,7 @@ Deterministic rules in `atlas.memory.curator`. No model call. No desktop wake.
 | Archive | 60 days without use | A `stale` or unused `active` skill becomes `archived`. It drops out of matching and the FTS index. |
 | Never delete | — | Archive keeps the row. Joey restores (no PIN) or deletes (PIN). |
 
-Idle time is `last_used_at`, or `created_at` if the skill was never used. Status changes do not reset the idle clock. Thresholds are `skill_stale_days` (7/14/30/60/90, default 30) and `skill_archive_days` (30/60/90/180, default 60) in `memory-settings.json`. Archive days must be at least stale days; a bad pair is ignored.
+Idle time is `last_used_at`, or `created_at` if the skill was never used. Approving or restoring a skill sets `last_used_at` so the idle clock restarts. Thresholds are `skill_stale_days` (7/14/30/60/90, default 30) and `skill_archive_days` (30/60/90/180, default 60) in `memory-settings.json`. Archive days must be at least stale days; a bad pair is ignored.
 
 atlas-core runs the curator once a UTC day on a light loop. It does not wake the desktop.
 
