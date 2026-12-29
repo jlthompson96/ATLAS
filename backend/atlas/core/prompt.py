@@ -230,3 +230,26 @@ def episode_messages(utterances: Sequence[str]) -> list[Message]:
         raise ValueError("an episode note needs at least one line the user said")
     body = "\n".join(f"- {line}" for line in lines)
     return [Message(Role.SYSTEM, EPISODE_SYSTEM), Message(Role.USER, body)]
+
+
+# --- skill drafts (proposal 2026-12-29-skills) -------------------------------------------------------
+
+SKILL_SYSTEM: Final = (
+    "You draft one reusable skill for a home assistant. You are given the user's own words and the names of "
+    "the tools that already ran, in order. Reply with one JSON object and nothing else: "
+    '{"name":"short-slug","description":"...","triggers":["..."],"keywords":["..."],'
+    '"steps":[{"tool":"tool_name","instruction":"..."}],"parameters":[]}. '
+    "Use only those tool names, in that order. Do not add tools. Do not copy mail, calendar, Discord, web, "
+    "or reader text. Do not include $. Keep the description under 200 characters and each instruction under "
+    "160. Triggers are short phrases the user might say again."
+)
+
+
+def skill_messages(user_text: str, tools: Sequence[str]) -> list[Message]:
+    """The model call for a skill draft: the user's words and the tool names that ran, nothing else."""
+    line = " ".join(user_text.split())
+    names = [name for name in tools if isinstance(name, str) and name]
+    if not line or len(names) < 2:
+        raise ValueError("a skill draft needs the user's words and at least two tools that ran")
+    body = f"User said: {line}\nTools that ran: {', '.join(names)}"
+    return [Message(Role.SYSTEM, SKILL_SYSTEM), Message(Role.USER, body)]

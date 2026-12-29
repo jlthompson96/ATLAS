@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { useHud } from '../ctx';
   import {
     applySpeakTextReplies,
@@ -16,6 +17,7 @@
   import DevicesDialog from './DevicesDialog.svelte';
   import LayoutEditor from './LayoutEditor.svelte';
   import MemoryTab from './MemoryTab.svelte';
+  import SkillsTab from './SkillsTab.svelte';
   import { downloadMarkdown } from './download';
   import Modal from './Modal.svelte';
   import PinDialog from './PinDialog.svelte';
@@ -25,7 +27,12 @@
 
   let editing = $state(false);
   let devicesOpen = $state(false);
-  let tab = $state<'display' | 'activity' | 'memory'>('display');
+  let tab = $state<'display' | 'activity' | 'memory' | 'skills'>('display');
+  const pendingSkills = $derived(store.skills?.pending_count ?? 0);
+
+  onMount(() => {
+    if (store.canManageSkills && !store.privacy.on) void store.listSkills();
+  });
   let voiceNote = $state<string | null>(null);
   let exportPin = $state(false);
   let exporting = $state(false);
@@ -119,6 +126,18 @@
           Memory
         </button>
       {/if}
+      {#if store.canManageSkills}
+        <button
+          type="button"
+          class="tab"
+          class:on={tab === 'skills'}
+          role="tab"
+          aria-selected={tab === 'skills'}
+          onclick={() => (tab = 'skills')}
+        >
+          Skills{#if pendingSkills}<span class="badge">{pendingSkills}</span>{/if}
+        </button>
+      {/if}
     </div>
 
     {#if tab === 'display'}
@@ -206,6 +225,8 @@
       </dl>
     {:else if tab === 'memory'}
       <MemoryTab />
+    {:else if tab === 'skills'}
+      <SkillsTab />
     {:else}
       <p class="lead">Parsed interaction journal — chat, research, approvals, and alerts from this ATLAS.</p>
       <ActivityJournal />
@@ -248,6 +269,11 @@
   .tab.on {
     color: var(--accent);
     border-bottom-color: var(--accent);
+  }
+  .badge {
+    margin-left: 6px;
+    color: var(--warn, #e0a040);
+    font-variant-numeric: tabular-nums;
   }
   .lead {
     margin: 0 0 4px;

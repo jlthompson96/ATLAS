@@ -24,6 +24,7 @@ from atlas.core.tools import ResearchQueue, ToolDeps
 from atlas.egress.research_api import ResearchGateway
 from atlas.llm.interface import LLMBackend
 from atlas.memory.history import HistoryStore, history_path_for
+from atlas.memory.skills import SkillStore, skills_path_for
 from atlas.memory.store import MemoryStore
 from atlas.policy.engine import Allowlists
 from atlas.policy.types import Context
@@ -37,6 +38,7 @@ class CoreRuntime:
     index: ItemIndex
     memory: MemoryStore
     history: HistoryStore
+    skills: SkillStore
     pending: PendingActionStore
     research: ResearchQueue
     proposer: ActionProposer
@@ -69,6 +71,7 @@ def build_runtime(
     index = ItemIndex(contacts)
     memory = MemoryStore(memory_path, clock_ms)
     history = HistoryStore(history_path_for(memory_path), clock_ms)
+    skills = SkillStore(skills_path_for(memory_path), clock_ms)
     pending = PendingActionStore()
     research = ResearchQueue(
         events,
@@ -88,6 +91,7 @@ def build_runtime(
         index=index,
         memory=memory,
         history=history,
+        skills=skills,
         research=research,
         proposer=proposer,
         reader=reader,
@@ -96,4 +100,4 @@ def build_runtime(
         mcp=mcp,
     )
     orchestrator = Orchestrator(backend, deps, audit, budgets=budgets, monotonic=monotonic, persona=persona)
-    return CoreRuntime(store, index, memory, history, pending, research, proposer, reader, deps, orchestrator)
+    return CoreRuntime(store, index, memory, history, skills, pending, research, proposer, reader, deps, orchestrator)

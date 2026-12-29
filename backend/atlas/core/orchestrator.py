@@ -53,6 +53,8 @@ from atlas.llm.interface import (
     ToolSpec,
 )
 from atlas.memory.inject import injection_parts
+from atlas.memory.skill_inject import skill_parts
+from atlas.memory.skill_match import match_skill
 from atlas.policy.engine import ArgTaint, PolicyInput, Verdict, decide
 from atlas.policy.types import Context
 
@@ -119,6 +121,7 @@ class Outcome:
     tokens: int = 0
     pending_actions: list[str] = field(default_factory=list)
     refusals: list[str] = field(default_factory=list)
+    ran_tools: list[str] = field(default_factory=list)
 
     def go(self, phase: Phase) -> None:
         if phase not in TRANSITIONS[self.phase]:
@@ -238,6 +241,13 @@ class Orchestrator:
         )
         if remembered is not None:
             planner.add_user_parts(remembered)
+        if context is Context.INTERACTIVE:
+            matched = match_skill(self._deps.skills, text)
+            if matched is not None:
+                guided = skill_parts(matched)
+                if guided is not None:
+                    planner.add_user_parts(guided)
+                    self._deps.skills.mark_used(matched.skill_id)
         for earlier, reply in tuple(history)[-MAX_HISTORY_TURNS:]:
             if isinstance(earlier, str) and earlier:
                 planner.add_exchange(earlier, reply)
@@ -332,6 +342,8 @@ class Orchestrator:
                     if rc.steps >= budget.max_steps:  # reader calls are steps too
                         raise _Stop(Phase.BUDGET_EXHAUSTED, "STEP_BUDGET")
                     out = await self._dispatch(call, registry, rc)
+                    if out.status == "ok":
+                        outcome.ran_tools.append(call.name)
                     if out.status != "ok" and out.code is not None:
                         outcome.refusals.append(out.code)
                     malformed_streak = malformed_streak + 1 if out.code in MALFORMED_CODES else 0

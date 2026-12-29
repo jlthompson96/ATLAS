@@ -58,6 +58,7 @@ from atlas.core.taint import (
 from atlas.egress.research_api import BUDGET_INTERACTIVE, BUDGET_UNATTENDED, ResearchGateway
 from atlas.llm.interface import LLMBackend, ToolSpec
 from atlas.memory.history import HistoryStore, clip
+from atlas.memory.skills import SkillStore
 from atlas.memory.store import MemoryStore
 from atlas.policy.engine import Allowlists, ArgTaint, Decision, ProposedAction
 from atlas.policy.types import Context, ToolTag
@@ -1289,6 +1290,7 @@ class ToolDeps:
     index: ItemIndex
     memory: MemoryStore
     history: HistoryStore
+    skills: SkillStore
     research: ResearchQueue
     proposer: ActionProposer
     reader: QuarantinedReader

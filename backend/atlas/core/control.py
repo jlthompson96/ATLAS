@@ -48,6 +48,15 @@ Operations for atlas-ui::
     history.forget   {row}                 one turn, by ``history:turn/<n>`` (UNKNOWN_HISTORY if there is none)
     history.wipe     {}                    every turn -> {count}
 
+    Skills (proposal 2026-12-29). atlas-ui has checked the device, privacy mode, and for approve/edit/delete the PIN:
+
+    skill.list       {}                    pending, active and disabled skills -> {skills, pending_count, truncated}
+    skill.approve    {row}                 a draft becomes active (UNKNOWN_SKILL if there is none)
+    skill.edit       {row, ...}            replace fields the owner sent
+    skill.reject     {row}                 delete a draft
+    skill.disable    {row, disabled}       take an active skill offline, or put a disabled one back
+    skill.delete     {row}                 delete any skill
+
 A voice turn runs listening -> thinking -> speaking -> idle. Core never sees audio: atlas-ui records, has
 atlas-voice transcribe, and speaks every assistant ``transcript.final`` with ``source: "voice"`` to the device that
 asked. ``voice.start`` during ``speaking`` is barge-in. If ``voice.spoken`` never comes, core leaves ``speaking`` on
@@ -128,6 +137,8 @@ from atlas.memory.export import FILENAME, FORMAT, render_markdown
 from atlas.memory.extract import learn_from_utterance
 from atlas.memory.history import turn_payload
 from atlas.memory.settings import MemorySettings, save_settings
+from atlas.memory.skill_draft import TurnTrace, draft_skill, match_remember_how
+from atlas.memory.skills import skill_payload
 from atlas.memory.store import MAX_EDIT_CHARS, row_payload
 from atlas.policy.payloads import display_clean
 from atlas.policy.types import DecisionChannel
@@ -189,6 +200,12 @@ UI_OPS: Final = frozenset(
         "history.search",
         "history.forget",
         "history.wipe",
+        "skill.list",
+        "skill.approve",
+        "skill.edit",
+        "skill.reject",
+        "skill.disable",
+        "skill.delete",
         "killswitch.all",
         "voice.start",
         "voice.input",
@@ -570,6 +587,10 @@ class ControlServer:
         self._orchestrator.inject_memory = self._memory_settings.inject
         self._chat: list[tuple[str, tuple[PromptPart, ...]]] = []  # recent turns, parts only (not revealed text)
         self._turn_privacy = False  # the turn now running: privacy mode skips history
+        self._last_trace: TurnTrace | None = None  # last planner turn, for skill drafts (RAM only)
+        self._drafted_trace: TurnTrace | None = None  # the trace a draft was already stored for
+        self._draft_lock = asyncio.Lock()
+        self._draft_task: asyncio.Task[None] | None = None
         self._listening: str | None = None  # device recording right now (voice.start .. voice.input/cancel)
         self._voice_rest: Json | None = None  # the resting state a voice turn returns to
         self._speaking: asyncio.Task[None] | None = None  # leaves `speaking` if voice.spoken never comes
@@ -1099,6 +1120,80 @@ class ControlServer:
         log.info("history: wiped %d turn(s) from the HUD", count)
         return {"ok": True, "count": count}
 
+    def _skill_id(self, req: Json) -> int:
+        value = req.get("row")
+        if not isinstance(value, str) or not value.startswith("skill:row/"):
+            raise _Refuse("INVALID_MESSAGE")
+        digits = value.removeprefix("skill:row/")
+        if not digits.isascii() or not digits.isdigit() or len(digits) > 12:
+            raise _Refuse("INVALID_MESSAGE")
+        return int(digits)
+
+    async def _op_skill_list(self, req: Json) -> Json:
+        skills, truncated = self._orchestrator.deps.skills.list_skills()
+        return {
+            "ok": True,
+            "skills": [skill_payload(skill) for skill in skills],
+            "pending_count": self._orchestrator.deps.skills.pending_count(),
+            "truncated": truncated,
+        }
+
+    async def _op_skill_approve(self, req: Json) -> Json:
+        skill_id = self._skill_id(req)
+        skill = self._orchestrator.deps.skills.get(skill_id)
+        if skill is None:
+            raise _Refuse("UNKNOWN_SKILL")
+        if skill.status != "draft":
+            raise _Refuse("INVALID_MESSAGE")
+        self._orchestrator.deps.skills.set_status(skill_id, "active")
+        log.info("skills: approved %s", skill.resource_id)
+        return {"ok": True}
+
+    async def _op_skill_edit(self, req: Json) -> Json:
+        skill_id = self._skill_id(req)
+        if self._orchestrator.deps.skills.get(skill_id) is None:
+            raise _Refuse("UNKNOWN_SKILL")
+        fields = {
+            k: v for k, v in req.items() if k in ("name", "description", "triggers", "keywords", "steps", "parameters")
+        }
+        if not fields:
+            raise _Refuse("INVALID_MESSAGE")
+        edited = self._orchestrator.deps.skills.edit(skill_id, fields)
+        if edited is None:
+            raise _Refuse("INVALID_MESSAGE")
+        log.info("skills: edited %s", edited.resource_id)
+        return {"ok": True}
+
+    async def _op_skill_reject(self, req: Json) -> Json:
+        skill_id = self._skill_id(req)
+        skill = self._orchestrator.deps.skills.get(skill_id)
+        if skill is None:
+            raise _Refuse("UNKNOWN_SKILL")
+        if skill.status != "draft":
+            raise _Refuse("INVALID_MESSAGE")
+        self._orchestrator.deps.skills.delete(skill_id)
+        log.info("skills: rejected %s", skill.resource_id)
+        return {"ok": True}
+
+    async def _op_skill_disable(self, req: Json) -> Json:
+        skill_id = self._skill_id(req)
+        disabled = req.get("disabled")
+        skill = self._orchestrator.deps.skills.get(skill_id)
+        if skill is None:
+            raise _Refuse("UNKNOWN_SKILL")
+        if not isinstance(disabled, bool) or skill.status == "draft":
+            raise _Refuse("INVALID_MESSAGE")
+        self._orchestrator.deps.skills.set_status(skill_id, "disabled" if disabled else "active")
+        log.info("skills: %s %s", "disabled" if disabled else "enabled", skill.resource_id)
+        return {"ok": True}
+
+    async def _op_skill_delete(self, req: Json) -> Json:
+        skill_id = self._skill_id(req)
+        if not self._orchestrator.deps.skills.delete(skill_id):
+            raise _Refuse("UNKNOWN_SKILL")
+        log.info("skills: deleted skill:row/%d from the HUD", skill_id)
+        return {"ok": True}
+
     async def _op_task_trail_get(self, req: Json) -> Json:
         """events.v1 1.12.0: the trail of a research task, for the device atlas-ui checked (remote, not private)."""
         task_id = _id(req, "task_id")
@@ -1310,6 +1405,7 @@ class ControlServer:
         resting: dict[str, Any] | None = dict(rest if rest is not None else self._hub.model.state)
         spoken = 0
         try:
+            await self._wait_for_draft()
             emit = self._hub.emit
             await emit("transcript.final", {"utterance_id": uid, "role": "user", "text": text, "source": source})
             if talking:  # -> thinking first: listening -> speaking is not legal, and idle -> speaking isn't either
@@ -1323,6 +1419,13 @@ class ControlServer:
                 spoken += await self._say(f"a{self._utterance}", command, source)
                 self._remember(text, (TrustedText(command),))
                 self._record_turn(text, command, tainted=False)
+                self._last_trace = None
+                return
+            if match_remember_how(text):
+                line = await self._draft_from_last(privacy=privacy)
+                spoken += await self._say(f"a{self._utterance}", line, source)
+                self._remember(text, (TrustedText(line),))
+                self._record_turn(text, line, tainted=False)
                 return
             settings = self._memory_settings
             if settings.auto_extract and not privacy:
@@ -1342,6 +1445,7 @@ class ControlServer:
                 spoken += await self._say(f"a{self._utterance}", local, source)
                 self._remember(text, (TrustedText(local),))
                 self._record_turn(text, local, tainted=False)
+                self._last_trace = None
                 return
             if self._hub.model.state["state"] != "thinking":
                 await emit("state.changed", {"state": "thinking"})
@@ -1352,6 +1456,7 @@ class ControlServer:
                 spoken += await self._say(f"a{self._utterance}", ready.line, source)
                 self._remember(text, (TrustedText(ready.line),))
                 self._record_turn(text, ready.line, tainted=False)
+                self._last_trace = None
                 return
             if hooks is not None:
                 resting = {"state": "idle"}  # the model answered, so whatever was wrong before is over
@@ -1407,6 +1512,7 @@ class ControlServer:
         log.info("writing request routed to queue_research: %s", out.code or "queued")
         self._remember(text, (TrustedText(line),))
         self._record_turn(text, line, tainted=False)
+        self._last_trace = None
         return line
 
     async def _ask(self, text: str, units: str = "metric", pin: str | None = None) -> Reply:
@@ -1426,7 +1532,71 @@ class ControlServer:
         self._remember(text, parts)
         tainted = bool(reply.provenance and reply.provenance.get("tainted"))
         self._record_turn(text, reply.text, tainted=tainted)
+        ran = tuple(outcome.ran_tools)
+        self._last_trace = TurnTrace(
+            user_text=text,
+            tools=ran,
+            tainted=tainted,
+            privacy=self._turn_privacy,
+            used_reader="ask_reader" in ran,
+            succeeded=outcome.phase is Phase.DONE,
+        )
+        self._drafted_trace = None
+        if self._last_trace.eligible and self._llm is not None:
+            task = asyncio.ensure_future(self._auto_draft(self._last_trace))
+            self._draft_task = task
+            self._background.add(task)
+            task.add_done_callback(self._background.discard)
         return reply
+
+    async def _wait_for_draft(self) -> None:
+        task = self._draft_task
+        if task is None:
+            return
+        # asyncio.wait does not raise the draft's CancelledError into this request.
+        await asyncio.wait({task})
+        if task.cancelled():
+            log.info("skills: draft task cancelled")
+        else:
+            failed = task.exception()
+            if failed is not None:
+                log.error("skills: draft task failed: %s", type(failed).__name__)
+        if self._draft_task is task:
+            self._draft_task = None
+
+    async def _auto_draft(self, trace: TurnTrace) -> None:
+        if self._llm is None or trace.privacy:
+            return
+        try:
+            async with self._draft_lock:
+                if self._drafted_trace is trace:
+                    return
+                skill = await draft_skill(self._llm, self._orchestrator.deps.skills, trace)
+                if skill is not None:
+                    self._drafted_trace = trace
+        except Exception as exc:
+            log.error("skills: auto-draft failed: %s", type(exc).__name__)
+
+    async def _draft_from_last(self, *, privacy: bool) -> str:
+        sir = ", sir" if self._orchestrator.persona == "jarvis" else ""
+        if privacy:
+            return f"I don't draft skills in privacy mode{sir}."
+        await self._wait_for_draft()
+        trace = self._last_trace
+        if trace is None or not trace.eligible:
+            return f"I don't have a recent procedure I can save{sir}."
+        if self._drafted_trace is trace:
+            return f"That procedure is already waiting in Settings, Skills{sir}."
+        if self._llm is None:
+            return f"The desktop isn't ready, so I can't draft a skill yet{sir}."
+        async with self._draft_lock:
+            if self._drafted_trace is trace:
+                return f"That procedure is already waiting in Settings, Skills{sir}."
+            skill = await draft_skill(self._llm, self._orchestrator.deps.skills, trace)
+            if skill is None:
+                return f"I couldn't draft a skill from that{sir}."
+            self._drafted_trace = trace
+        return f"I drafted a skill for you to review in Settings, Skills{sir}."
 
     async def _say(self, aid: str, reply: str | Reply, source: str = "text") -> int:
         """One assistant message: streamed deltas, then the final transcript entry. Returns its length."""
