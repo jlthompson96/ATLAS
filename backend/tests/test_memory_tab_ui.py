@@ -36,6 +36,7 @@ _SETTINGS: Json = {
     "extracted_retention_days": 30,
     "episodes": False,
     "episode_retention_days": 30,
+    "history_retention_days": 90,
 }
 
 

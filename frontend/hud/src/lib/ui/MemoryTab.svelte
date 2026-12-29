@@ -7,10 +7,11 @@
   import PinDialog from './PinDialog.svelte';
 
   /**
-   * Settings → Memory (events.v1 1.16.0): what ATLAS has stored, with forget, pin, and edit; the settings; wipe.
+   * Settings → Memory (events.v1 1.18.0): what ATLAS has stored, with forget, pin, and edit; the settings; wipe.
    * Episode notes (category "episode") are ATLAS's own notes of a quiet stretch: forget only.
-   * Remote devices only. List, pin and edit are refused in privacy mode; forget, the toggles and wipe are not.
-   * Row text is plain text (never Markdown or links) and is not logged or kept beyond this store.
+   * Conversation history: search, forget one turn, wipe with the PIN.
+   * Remote devices only. List, pin, edit and history search are refused in privacy mode; forget, the toggles and wipe are not.
+   * Row and turn text is plain text (never Markdown or links) and is not logged or kept beyond this store.
    */
   const { store } = useHud();
 
@@ -20,10 +21,14 @@
   let note = $state('');
   let wipeConfirm = $state(false);
   let wipePin = $state(false);
+  let historyQuery = $state('');
+  let historyWipeConfirm = $state(false);
+  let historyWipePin = $state(false);
 
   const listed = $derived(store.memories);
   const rows = $derived(listed?.rows ?? []);
   const settings = $derived(listed?.settings ?? null);
+  const turns = $derived(store.history?.turns ?? []);
 
   onMount(() => {
     if (!store.privacy.on) void refresh();
@@ -33,6 +38,8 @@
     note = '';
     const r = await store.listMemories();
     if (!r.ok) note = r.message;
+    const h = await store.searchHistory(historyQuery);
+    if (!h.ok && !note) note = h.message;
   }
 
   async function run(work: () => Promise<{ ok: boolean; message: string }>): Promise<void> {
@@ -69,6 +76,13 @@
     wipeConfirm = false;
     await run(() => store.wipeMemories());
     if (!note) note = 'Every memory was deleted.';
+  }
+
+  async function finishHistoryWipe(): Promise<void> {
+    historyWipePin = false;
+    historyWipeConfirm = false;
+    await run(() => store.wipeHistory());
+    if (!note) note = 'Every stored conversation was deleted.';
   }
 </script>
 
@@ -134,6 +148,24 @@
       <p class="hint">
         Only from your own words, and only while the desktop is already awake. Notes are never used when answering.
       </p>
+      <label for="mem-history-retention">Keep conversation history for</label>
+      <select
+        id="mem-history-retention"
+        class="input"
+        value={String(settings.history_retention_days)}
+        disabled={busy}
+        onchange={(e) =>
+          void run(() =>
+            store.setMemorySettings({
+              history_retention_days: Number(e.currentTarget.value) as 7 | 30 | 90 | 365
+            })
+          )}
+      >
+        <option value="7">7 days</option>
+        <option value="30">30 days</option>
+        <option value="90">90 days</option>
+        <option value="365">1 year</option>
+      </select>
       <label for="mem-episode-retention">Keep notes for</label>
       <select
         id="mem-episode-retention"
@@ -186,6 +218,52 @@
     {/each}
   </ul>
   {#if listed?.truncated}<p class="hint">Showing the first {rows.length}. Export the file to see every memory.</p>{/if}
+
+  <h3 class="lead">Conversation history</h3>
+  <p class="hint">What you asked and what ATLAS answered. Turns from privacy mode are not stored. History is not included in the memories export.</p>
+  <div class="form">
+    <label for="hist-query">Search past conversations</label>
+    <input
+      id="hist-query"
+      class="input"
+      maxlength="200"
+      bind:value={historyQuery}
+      disabled={busy}
+      onkeydown={(e) => {
+        if (e.key === 'Enter') void run(() => store.searchHistory(historyQuery));
+      }}
+    />
+    <button class="btn" type="button" disabled={busy} onclick={() => void run(() => store.searchHistory(historyQuery))}>Search history</button>
+  </div>
+  {#if store.history && turns.length === 0}
+    <p class="hint empty">No stored conversations match.</p>
+  {/if}
+  <ul class="rows" aria-label="Conversation history">
+    {#each turns as turn (turn.id)}
+      <li class="row" class:tainted={turn.tainted}>
+        <div class="meta">
+          <span class="badge">{turn.tainted ? 'Untrusted reply' : 'Turn'}</span>
+          <span>{day(turn.created_at)}</span>
+          <span>· expires {day(turn.expires_at)}</span>
+        </div>
+        <p class="text">{safeText(turn.user_text, 2000)}</p>
+        <p class="text">{safeText(turn.assistant_text, 4000)}</p>
+        <div class="row-actions">
+          <button class="btn" type="button" disabled={busy} onclick={() => void run(() => store.forgetHistory(turn.id))}>Forget</button>
+        </div>
+      </li>
+    {/each}
+  </ul>
+  {#if store.history?.truncated}<p class="hint">Showing the first {turns.length} turns.</p>{/if}
+  <div class="actions">
+    {#if historyWipeConfirm}
+      <span class="hint">Delete every stored conversation? Backups still hold them for a few weeks.</span>
+      <button class="btn danger" type="button" disabled={busy} onclick={() => (historyWipePin = true)}>Wipe history…</button>
+      <button class="btn" type="button" onclick={() => (historyWipeConfirm = false)}>Cancel</button>
+    {:else}
+      <button class="btn" type="button" disabled={busy} onclick={() => (historyWipeConfirm = true)}>Wipe history…</button>
+    {/if}
+  </div>
 {/if}
 
 {#if note}<p class="hint" role="status">{note}</p>{/if}
@@ -209,6 +287,15 @@
     hint="Every stored memory is deleted from the Pi. This can't be undone here."
     ongranted={() => void finishWipe()}
     oncancel={() => (wipePin = false)}
+  />
+{/if}
+
+{#if historyWipePin}
+  <PinDialog
+    title="PIN to wipe conversation history"
+    hint="Every stored conversation is deleted from the Pi. This can't be undone here."
+    ongranted={() => void finishHistoryWipe()}
+    oncancel={() => (historyWipePin = false)}
   />
 {/if}
 

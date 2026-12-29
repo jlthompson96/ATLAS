@@ -8,7 +8,7 @@ Secrets never enter chat or the repo. Store Pi credentials with `store-credentia
 
 ## Baseline
 
-**Live on Pi (release 28, 2026-12-14, overlay on):** `atlas-audit`, `atlas-egress`, `atlas-core`, `atlas-ui`, `atlas-voice`, `atlas-panels`, `atlas-google`, `atlas-discord`, `atlas-market`, `atlas-executor`, `atlas-search`, `atlas-research` (interactive), `atlas-mcp`, `atlas-health`. Durable memory and the Memory tab (since release 17). Contracts: events.v1 1.17.0, services.md 1.16.0.
+**Live on Pi (release 28, 2026-12-14, overlay on):** `atlas-audit`, `atlas-egress`, `atlas-core`, `atlas-ui`, `atlas-voice`, `atlas-panels`, `atlas-google`, `atlas-discord`, `atlas-market`, `atlas-executor`, `atlas-search`, `atlas-research` (interactive), `atlas-mcp`, `atlas-health`. Durable memory and the Memory tab (since release 17). Contracts: events.v1 1.18.0, services.md 1.17.0.
 
 **On main, waiting for a provisioning window:** `atlas-market.service` `RuntimeDirectoryPreserve=restart` (the quote cache survives restarts). Releases do not install unit files.
 
@@ -112,7 +112,7 @@ Default layouts now include `digest`. **Guide:** [forward-ops-guide.md](runbooks
 From [known-issues.md](known-issues.md). Done since 2026-12-08: PC-5, PC-7, DR-N7, PR-N8 (closed in known-issues).
 
 - Deploy/egress: D4 socket-activate the proxy listeners (security-critical: review); PC-8 open TCP 80 only if needed.
-- Core/integrations: DR-N6 index eviction (proposal on branch `proposal/index-retain`, now services.md 1.17.0; an alternative to the 2026-12-08 index-eviction draft, pick one); DR-N10 allowlist check in core if the allowlist moves there; PR-F11 step-up `action_id` (draft proposal 2026-12-08-stepup-action-id).
+- Core/integrations: DR-N6 index eviction (proposal on branch `proposal/index-retain`, now services.md 1.18.0; an alternative to the 2026-12-08 index-eviction draft, pick one); DR-N10 allowlist check in core if the allowlist moves there; PR-F11 step-up `action_id` (draft proposal 2026-12-08-stepup-action-id).
 - Audit: N6 year-scale resume marker only if Pi measure says so.
 - Accept/document: PC-3, PC-4, PR-F5b.
 - Done 2026-12-14: background loops survive their own errors and a service whose loop ends exits for a restart (market, Google, Discord, panels, health); `PORTFOLIO_LOCKED` alert before the close (services.md 1.16.0); market quote cache kept across restarts (unit change, waits for provisioning).

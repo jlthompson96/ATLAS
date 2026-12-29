@@ -2,15 +2,15 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.17.0" as const;
+export const SCHEMA_REVISION = "1.18.0" as const;
 
-export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail","memory.exported","memory.listed"] as const;
+export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail","memory.exported","memory.listed","history.found"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
-export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","health.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke","task.trail.get","memory.export","memory.list","memory.forget","memory.pin","memory.edit","memory.settings","memory.wipe"] as const;
+export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","health.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke","task.trail.get","memory.export","memory.list","memory.forget","memory.pin","memory.edit","memory.settings","memory.wipe","history.search","history.forget","history.wipe"] as const;
 export type ClientType = (typeof CLIENT_TYPES)[number];
 
 /** Fields that must never be logged (x-atlas-sensitive). */
-export const SENSITIVE_KEYS: readonly string[] = ["csv","device_name","markdown","pairing_code","passphrase","pcm","pin","query","redirect_url","step_up_token","text","token","url"];
+export const SENSITIVE_KEYS: readonly string[] = ["assistant_text","csv","device_name","markdown","pairing_code","passphrase","pcm","pin","query","redirect_url","step_up_token","text","token","url","user_text"];
 
 export const STATE_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
   "idle": [
@@ -884,15 +884,18 @@ export type MemorySettingsSet = {
   episodes?: boolean;
   /** Since 1.16.0. How long an episode note lives. Applies to notes written from now on. */
   episode_retention_days?: 7 | 30 | 90;
+  /** Since 1.18.0. How long a conversation turn lives. Applies to turns recorded from now on. */
+  history_retention_days?: 7 | 30 | 90 | 365;
 };
 
-/** Since 1.15.0. The memory settings as atlas-core holds them. episodes and episode_retention_days since 1.16.0. */
+/** Since 1.15.0. The memory settings as atlas-core holds them. episodes and episode_retention_days since 1.16.0. history_retention_days since 1.18.0. */
 export type MemorySettings = {
   inject: boolean;
   auto_extract: boolean;
   extracted_retention_days: 7 | 30 | 90 | 365;
   episodes: boolean;
   episode_retention_days: 7 | 30 | 90;
+  history_retention_days: 7 | 30 | 90 | 365;
 };
 
 /** Since 1.15.0. Delete every row. Remote device only; allowed in privacy mode; a step-up token spent once (STEP_UP_REQUIRED). atlas-core logs the count only. Backups keep deleted rows for their retention window (PLAN §2.7). */
@@ -920,6 +923,41 @@ export type MemoryRow = {
 export type MemoryListed = {
   rows: MemoryRow[];
   settings: MemorySettings;
+  truncated: boolean;
+};
+
+/** Since 1.18.0. One stored conversation turn. */
+export type HistoryId = string;
+
+/** Since 1.18.0 (proposal 2026-12-29-history). Search or list conversation history. Empty or absent query lists recent turns. Remote device only (FORBIDDEN_DEVICE on the kiosk). Refused in privacy mode (PRIVACY_MODE). At most 30 a minute (RATE_LIMITED). query is sensitive. */
+export type HistorySearch = {
+  query?: string;
+};
+
+/** Since 1.18.0. Forget one turn. Remote device only. Allowed in privacy mode: it only deletes. No PIN. UNKNOWN_HISTORY if the turn does not exist or has expired. */
+export type HistoryForget = {
+  id: HistoryId;
+};
+
+/** Since 1.18.0. Delete every stored turn. Remote device only; allowed in privacy mode; a step-up token spent once (STEP_UP_REQUIRED). atlas-core logs the count only. */
+export type HistoryWipe = {
+  step_up_token: string;
+};
+
+/** Since 1.18.0. One stored turn for the Memory tab. Text is plain text, never Markdown or links. */
+export type HistoryTurn = {
+  id: HistoryId;
+  user_text: string;
+  assistant_text: string;
+  /** The reply quoted untrusted content. The HUD shows it as such. */
+  tainted: boolean;
+  created_at: number;
+  expires_at: number;
+};
+
+/** Since 1.18.0. Answers history.search. Newest first, at most 50; truncated when more were left out. To the asking device only; never in sync.snapshot; withheld in privacy mode. */
+export type HistoryFound = {
+  turns: HistoryTurn[];
   truncated: boolean;
 };
 
@@ -951,6 +989,7 @@ export interface ServerPayloads {
   "task.trail": TaskTrail;
   "memory.exported": MemoryExported;
   "memory.listed": MemoryListed;
+  "history.found": HistoryFound;
 }
 
 /** Payload type of each client -> server message. */
@@ -987,4 +1026,7 @@ export interface ClientPayloads {
   "memory.edit": MemoryEdit;
   "memory.settings": MemorySettingsSet;
   "memory.wipe": MemoryWipe;
+  "history.search": HistorySearch;
+  "history.forget": HistoryForget;
+  "history.wipe": HistoryWipe;
 }

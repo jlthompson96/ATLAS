@@ -37,6 +37,7 @@ TRAIL_GETS: Final = 60  # per device per minute (events.v1 1.12.0 TaskTrailGet)
 TRAIL_WINDOW_S: Final = 60.0
 MEMORY_LISTS: Final = 30  # per device per minute (events.v1 1.15.0 memory.list)
 MEMORY_WINDOW_S: Final = 60.0
+HISTORY_SEARCHES: Final = 30  # per device per minute (events.v1 1.18.0 history.search)
 REAUTH_POLL_S: Final = 2.0  # a flow that can finish on its own (same machine): check its state this often
 INACTIVITY_S: Final = {"remote": 300.0, "kiosk": 600.0}  # PLAN.md section 4.6
 NO_ACTIVITY: Final = frozenset({"clock.ping", "sync.request"})
@@ -190,6 +191,7 @@ class Session:
         self._reauth_starts: list[float] = []
         self._trail_gets: list[float] = []
         self._memory_lists: list[float] = []
+        self._history_searches: list[float] = []
         self._reauth_watch: asyncio.Task[None] | None = None
 
     # --- outgoing -------------------------------------------------------------------------------
@@ -795,6 +797,50 @@ class Session:
             return
         await self._spend(token)
         await self._forward(seq, "memory.wipe")
+
+    # --- conversation history (events.v1 1.18.0) ----------------------------------------------------
+
+    async def _history_device_ok(self, seq: int, *, private_ok: bool) -> bool:
+        if self.device.role != "remote":
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "Conversation history isn't shown on this device")
+            return False
+        if not private_ok and self.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_HISTORY)
+            return False
+        return True
+
+    async def _on_history_search(self, seq: int, p: Json) -> None:
+        if not await self._history_device_ok(seq, private_ok=False):
+            return
+        now = self._mono()
+        self._history_searches = [t for t in self._history_searches if now - t < MEMORY_WINDOW_S]
+        if len(self._history_searches) >= HISTORY_SEARCHES:
+            await self._result(seq, False, "RATE_LIMITED", "Too many history requests; try again in a minute")
+            return
+        self._history_searches.append(now)
+        query = p.get("query", "")
+        reply = await self._forward(seq, "history.search", query=query if isinstance(query, str) else "")
+        if reply is None:
+            return
+        turns = reply.get("turns")
+        if not isinstance(turns, list):
+            log.error("history search reply was malformed")
+            return
+        await self.emit("history.found", {"turns": turns[:50], "truncated": reply.get("truncated") is True})
+
+    async def _on_history_forget(self, seq: int, p: Json) -> None:
+        if await self._history_device_ok(seq, private_ok=True):
+            await self._forward(seq, "history.forget", row=p["id"])
+
+    async def _on_history_wipe(self, seq: int, p: Json) -> None:
+        if not await self._history_device_ok(seq, private_ok=True):
+            return
+        token = p.get("step_up_token")
+        if not isinstance(token, str) or not self._step_up_ok(token):
+            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to wipe conversation history")
+            return
+        await self._spend(token)
+        await self._forward(seq, "history.wipe")
 
     async def _on_task_trail_get(self, seq: int, p: Json) -> None:
         """events.v1 1.12.0 (contracts/README.md "Research trail"): a remote device, not in privacy mode."""

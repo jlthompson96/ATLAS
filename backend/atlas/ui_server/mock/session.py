@@ -19,6 +19,7 @@ from typing import Any, Final
 
 from atlas.core.taint import Provenance, Source, SourceKind, TaintedStr
 from atlas.memory.export import FILENAME, render_markdown
+from atlas.memory.history import HistoryStore, turn_payload
 from atlas.memory.settings import MemorySettings
 from atlas.memory.store import DAY_MS, MemoryRow, MemoryStore, row_payload
 from atlas.ui_server import privacy
@@ -147,8 +148,28 @@ def mock_memory(clock_ms: Callable[[], int]) -> MemoryStore:
     return store
 
 
+def mock_history(clock_ms: Callable[[], int]) -> HistoryStore:
+    """A RAM history with two made-up turns (events.v1 1.18.0)."""
+    store = HistoryStore(":memory:", clock_ms)
+    ttl = 90 * DAY_MS
+    store.record(
+        "What did we say about the car?", "You asked about the registration last week.", tainted=False, ttl_ms=ttl
+    )
+    store.record(
+        "Summarize that email",
+        "Dana wrote about Saturday plans.",
+        tainted=True,
+        ttl_ms=ttl,
+    )
+    return store
+
+
 def _memory_row(memory_id: str) -> int:
     return int(memory_id.removeprefix("memory:row/"))
+
+
+def _history_row(history_id: str) -> int:
+    return int(history_id.removeprefix("history:turn/"))
 
 
 class Session:
@@ -190,6 +211,7 @@ class Session:
         ]  # fmt: skip
         self._codes: dict[str, Json] = {}  # code_id -> the pairing.code payload, while it waits
         self._memory, self._memory_settings = mock_memory(self.clock.now), MemorySettings()
+        self._history = mock_history(self.clock.now)
         self._pair_creates: list[int] = []
         self._failures = {"pin": 0, "passphrase": 0}
         self._client_seq = -1
@@ -796,6 +818,44 @@ class Session:
             return
         self._tokens.pop(str(p["step_up_token"]), None)
         self._memory.wipe()
+        await self._result(seq, True)
+
+    async def _history_ok(self, seq: int, *, private_ok: bool) -> bool:
+        if self.device["role"] != "remote":
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "Conversation history isn't shown on this device")
+            return False
+        if not private_ok and self.model.privacy["on"]:
+            await self._result(seq, False, "PRIVACY_MODE", privacy.PRIVACY_HISTORY)
+            return False
+        return True
+
+    async def _on_history_search(self, seq: int, p: Json) -> None:
+        if not await self._history_ok(seq, private_ok=False):
+            return
+        query = p.get("query", "")
+        turns, truncated = self._history.list_turns(query if isinstance(query, str) else "")
+        await self._result(seq, True)
+        await self.emit(
+            "history.found",
+            {"turns": [turn_payload(turn) for turn in turns], "truncated": truncated},
+        )
+
+    async def _on_history_forget(self, seq: int, p: Json) -> None:
+        if not await self._history_ok(seq, private_ok=True):
+            return
+        if self._history.forget(_history_row(p["id"])):
+            await self._result(seq, True)
+        else:
+            await self._result(seq, False, "UNKNOWN_HISTORY")
+
+    async def _on_history_wipe(self, seq: int, p: Json) -> None:
+        if not await self._history_ok(seq, private_ok=True):
+            return
+        if not self._step_up_ok(p.get("step_up_token")):
+            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to wipe conversation history")
+            return
+        self._tokens.pop(str(p["step_up_token"]), None)
+        self._history.wipe()
         await self._result(seq, True)
 
     async def _on_task_trail_get(self, seq: int, p: Json) -> None:

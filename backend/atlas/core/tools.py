@@ -57,6 +57,7 @@ from atlas.core.taint import (
 )
 from atlas.egress.research_api import BUDGET_INTERACTIVE, BUDGET_UNATTENDED, ResearchGateway
 from atlas.llm.interface import LLMBackend, ToolSpec
+from atlas.memory.history import HistoryStore, clip
 from atlas.memory.store import MemoryStore
 from atlas.policy.engine import Allowlists, ArgTaint, Decision, ProposedAction
 from atlas.policy.types import Context, ToolTag
@@ -398,6 +399,44 @@ class SearchMemory(Tool):
                 accessed.append(DataRef(hit.resource_id, len(raw), hashlib.sha256(raw).hexdigest(), False))
         if not lines:
             lines.append((t("no matching memories"),))
+        return ToolOutput(tuple(lines), tuple(accessed), influence)
+
+
+class SearchHistory(Tool):
+    name = "search_history"
+    tag = ToolTag.READ
+    description = (
+        "Keyword search of past conversations with the user. Returns short snippets of what the user said "
+        "and what ATLAS answered. A reply that quoted untrusted content comes back as a tainted $HIST reference."
+    )
+    args = Obj(
+        {"query": PlainText(200, min_len=1, single_line=True), "limit": Int(1, 5)}, required=frozenset({"query"})
+    )
+
+    def __init__(self, history: HistoryStore) -> None:
+        self._history = history
+
+    async def run(self, args: Mapping[str, Any], prepared: Prepared, decision: Decision, rc: RequestCtx) -> ToolOutput:
+        hits = self._history.search(args["query"], args.get("limit", 3))
+        lines: list[tuple[PromptPart, ...]] = []
+        accessed: list[DataRef] = []
+        influence = EMPTY_PROVENANCE
+        for hit in hits:
+            turn = hit.turn
+            user = clip(turn.user_text)
+            lines.append((gen("{rid} (the user said): ", rid=turn.resource_id), TrustedText(user)))
+            raw = user.encode("utf-8")
+            accessed.append(DataRef(turn.resource_id, len(raw), hashlib.sha256(raw).hexdigest(), False))
+            if hit.tainted_reply is not None:
+                ref = rc.store.bind_text("HIST", hit.tainted_reply, "a past reply that quoted untrusted content")
+                lines.append((t("ATLAS answered with untrusted content: "), ref))
+                accessed.append(DataRef(turn.resource_id, hit.tainted_reply.byte_len, hit.tainted_reply.sha256(), True))
+                influence = influence.union(hit.tainted_reply.provenance)
+            else:
+                reply = clip(turn.assistant_text)
+                lines.append((t("ATLAS answered: "), TrustedText(reply)))
+        if not lines:
+            lines.append((t("no matching history"),))
         return ToolOutput(tuple(lines), tuple(accessed), influence)
 
 
@@ -1249,6 +1288,7 @@ class ToolDeps:
     clock_ms: Callable[[], int]
     index: ItemIndex
     memory: MemoryStore
+    history: HistoryStore
     research: ResearchQueue
     proposer: ActionProposer
     reader: QuarantinedReader
@@ -1265,6 +1305,7 @@ def all_tool_types() -> Sequence[type[Tool]]:
         GetPortfolio,
         ReadIndex,
         SearchMemory,
+        SearchHistory,
         AskReader,
         QueueResearch,
         McpWeather,

@@ -11,13 +11,20 @@ import contextlib
 import logging
 from typing import Final
 
+from atlas.memory.history import HistoryStore
 from atlas.memory.store import MemoryStore
 
 log = logging.getLogger("atlas.memory")
 PURGE_EVERY_S: Final = 3600.0
 
 
-async def run_retention(memory: MemoryStore, stop: asyncio.Event, *, every_s: float = PURGE_EVERY_S) -> None:
+async def run_retention(
+    memory: MemoryStore,
+    stop: asyncio.Event,
+    *,
+    every_s: float = PURGE_EVERY_S,
+    history: HistoryStore | None = None,
+) -> None:
     while not stop.is_set():
         try:
             purged = memory.purge_expired()
@@ -25,5 +32,12 @@ async def run_retention(memory: MemoryStore, stop: asyncio.Event, *, every_s: fl
                 log.info("memory: purged %d expired rows", purged)
         except Exception as exc:  # a locked or broken database: say so, try again next time
             log.error("memory: retention purge failed: %s", type(exc).__name__)
+        if history is not None:
+            try:
+                dropped = history.purge_expired()
+                if dropped:
+                    log.info("history: purged %d expired turns", dropped)
+            except Exception as exc:
+                log.error("history: retention purge failed: %s", type(exc).__name__)
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(stop.wait(), timeout=every_s)
