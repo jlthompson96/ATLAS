@@ -659,6 +659,7 @@ class ControlServer:
         self._discord_inflight: set[str] = set()
         self._discord_attempts: dict[str, int] = {}
         self._discord_stopping = False
+        self._discord_resume_task: asyncio.Task[None] | None = None
         self._discord_privacy = True  # fail closed until a HUD announces
         self._discord_privacy_by_device: dict[str, bool] = {}
         self._discord_privacy_seen = False
@@ -837,6 +838,10 @@ class ControlServer:
             self._server = None
         self._stop_speaking_timer()
         self._discord_stopping = True
+        if self._discord_resume_task is not None:
+            self._discord_resume_task.cancel()
+            await asyncio.gather(self._discord_resume_task, return_exceptions=True)
+            self._discord_resume_task = None
         discord_tasks = [task for task in self._background if task.get_name().startswith("discord-turn-")]
         if discord_tasks:
             _done, pending = await asyncio.wait(discord_tasks, timeout=2)
@@ -1136,7 +1141,7 @@ class ControlServer:
         self._discord_privacy_by_device[key] = on
         self._discord_privacy_seen = True
         self._discord_privacy = any(self._discord_privacy_by_device.values())
-        self._resume_discord_pending()
+        self._schedule_discord_resume()
         return {"ok": True}
 
     async def _send_owner_dm(self, text: str, *, notice: bool) -> None:
@@ -1216,11 +1221,26 @@ class ControlServer:
         self._discord_seen.remember(message_id)
         self._discord_attempts.pop(message_id, None)
 
+    def _schedule_discord_resume(self) -> None:
+        """Wait until a burst of privacy announces has landed, then resume pending DMs."""
+        if self._discord_resume_task is not None:
+            self._discord_resume_task.cancel()
+        self._discord_resume_task = asyncio.ensure_future(self._resume_discord_later())
+
+    async def _resume_discord_later(self) -> None:
+        await asyncio.sleep(0.2)
+        self._resume_discord_pending()
+
     def _resume_discord_pending(self) -> None:
         if not self._discord_privacy_seen or self._discord_stopping:
             return
         for row in self._discord_pending.rows():
-            if self._discord_seen.contains(row.message_id) or row.message_id in self._discord_inflight:
+            if row.message_id in self._discord_inflight:
+                continue
+            if self._discord_seen.contains(row.message_id):
+                self._finish_discord(row.message_id)
+                continue
+            if self._discord_attempts.get(row.message_id, 0) >= 3:
                 self._finish_discord(row.message_id)
                 continue
             if row.started:
@@ -1351,6 +1371,11 @@ class ControlServer:
             if not reply:
                 reply = CHECK_HUD
                 tainted = False
+            if self._discord_is_private():
+                self._discord_pending.mark_started(message_id)
+                await self._send_owner_dm(PRIVACY_NOTICE, notice=True)
+                finished = True
+                return
             self._discord_pending.mark_started(message_id)
             await self._hub.emit(
                 "transcript.final",
@@ -1379,6 +1404,9 @@ class ControlServer:
             attempts = self._discord_attempts.get(message_id, 0) + 1
             self._discord_attempts[message_id] = attempts
             retry = attempts < 3 and not self._discord_pending.started(message_id) and not self._discord_stopping
+            if not retry and not self._discord_pending.started(message_id):
+                await self._send_owner_dm(CHECK_HUD, notice=True)
+                finished = True
         finally:
             if held:
                 self._busy = False

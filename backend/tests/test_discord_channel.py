@@ -506,6 +506,7 @@ def test_resumed_dm_respects_privacy_mode(tmp_path: Path) -> None:
         core.control._resume_discord_pending()
         assert core.control._background == set()
         await core.control._op_privacy_announce({"on": True, "device_id": "phone"})
+        await asyncio.sleep(0.3)
         await core.control.drain()
         assert _assistant_replies(core) == []
         assert sent == [PRIVACY_NOTICE]
@@ -522,6 +523,7 @@ def test_started_pending_dm_is_not_replayed(tmp_path: Path) -> None:
 
     async def go() -> None:
         await core.control._op_privacy_announce({"on": False, "device_id": "dev-a"})
+        await asyncio.sleep(0.3)
         await core.control.drain()
         assert _assistant_replies(core) == []
         assert core.control._discord_seen.contains(MSG)
@@ -540,6 +542,98 @@ def test_stop_does_not_wait_forever_on_a_busy_discord_turn() -> None:
         assert result["handled"] == "accepted"
         await asyncio.wait_for(core.control.stop(), 4)
         assert not core.control._discord_seen.contains(MSG)
+
+    asyncio.run(go())
+
+
+def test_privacy_announce_does_not_finish_an_inflight_dm() -> None:
+    core = build_core(peers=SameUserPeers())
+    core.control._discord_owner = OwnerChannel(OWNER)
+    core.control._sync_owner_allowlist()
+    gate = asyncio.Event()
+    started = asyncio.Event()
+    original = core.control._orchestrator.handle
+
+    async def slow(*args: object, **kwargs: object) -> object:
+        started.set()
+        await gate.wait()
+        return await original(*args, **kwargs)  # type: ignore[misc]
+
+    core.control._orchestrator.handle = slow  # type: ignore[method-assign]
+    sent: list[str] = []
+
+    async def capture(text: str) -> None:
+        sent.append(text)
+
+    core.control.owner_dm_send = capture
+
+    async def go() -> None:
+        await core.control._op_privacy_announce({"on": False, "device_id": "dev-a"})
+        result = await core.control._op_discord_inbound(_payload())
+        assert result["handled"] == "accepted"
+        await asyncio.wait_for(started.wait(), 2)
+        await core.control._op_privacy_announce({"on": False, "device_id": "desk"})
+        await asyncio.sleep(0.3)
+        assert not core.control._discord_seen.contains(MSG)
+        gate.set()
+        await core.control.drain()
+        assert len(_assistant_replies(core)) == 1
+        assert core.control._discord_seen.contains(MSG)
+
+    asyncio.run(go())
+
+
+def test_pending_dm_waits_for_every_privacy_announce(tmp_path: Path) -> None:
+    from atlas.core.discord_channel import PendingDm
+
+    save_owner_channel(tmp_path, OwnerChannel(OWNER))
+    core = build_core(peers=SameUserPeers(), memory_settings_dir=tmp_path)
+    core.control._discord_pending.add(PendingDm(MSG, DM, OWNER, "what's the weather"))
+    sent: list[str] = []
+
+    async def capture(text: str) -> None:
+        sent.append(text)
+
+    core.control.owner_dm_send = capture
+
+    async def go() -> None:
+        await core.control._op_privacy_announce({"on": False, "device_id": "desk"})
+        await core.control._op_privacy_announce({"on": True, "device_id": "phone"})
+        await asyncio.sleep(0.3)
+        await core.control.drain()
+        assert _assistant_replies(core) == []
+        assert sent == [PRIVACY_NOTICE]
+
+    asyncio.run(go())
+
+
+def test_exhausted_discord_retries_are_not_resumed() -> None:
+    core = build_core(peers=SameUserPeers())
+    core.control._discord_owner = OwnerChannel(OWNER)
+    core.control._sync_owner_allowlist()
+
+    async def boom(*args: object, **kwargs: object) -> object:
+        raise RuntimeError("planner down")
+
+    core.control._orchestrator.handle = boom  # type: ignore[method-assign]
+    sent: list[str] = []
+
+    async def capture(text: str) -> None:
+        sent.append(text)
+
+    core.control.owner_dm_send = capture
+
+    async def go() -> None:
+        await core.control._op_privacy_announce({"on": False, "device_id": "dev-a"})
+        result = await core.control._op_discord_inbound(_payload())
+        assert result["handled"] == "accepted"
+        await core.control.drain()
+        assert core.control._discord_seen.contains(MSG)
+        assert core.control._discord_pending.rows() == ()
+        await core.control._op_privacy_announce({"on": False, "device_id": "desk"})
+        await asyncio.sleep(0.3)
+        await core.control.drain()
+        assert sent == ["Check the HUD for that reply."]
 
     asyncio.run(go())
 
