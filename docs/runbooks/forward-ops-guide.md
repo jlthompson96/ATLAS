@@ -1,6 +1,6 @@
 # Forward ops guide (R1 → R3)
 
-Detailed owner walkthrough for [ROADMAP.md](../ROADMAP.md) after `9debb1e` (Hevy + health reauth + mcp/health enable flags). Shorter checklists: [r1-ops-hygiene.md](r1-ops-hygiene.md), [r2-health-enable.md](r2-health-enable.md), [r3-phase56-close.md](r3-phase56-close.md).
+Detailed owner walkthrough for [ROADMAP.md](../ROADMAP.md). Use current `main` (`cfd7319` or later). Hevy, health reauth, and the mcp/health enable flags landed at `9debb1e`. Shorter checklists: [r1-ops-hygiene.md](r1-ops-hygiene.md), [r2-health-enable.md](r2-health-enable.md), [r3-phase56-close.md](r3-phase56-close.md).
 
 **Rules**
 
@@ -16,7 +16,7 @@ Detailed owner walkthrough for [ROADMAP.md](../ROADMAP.md) after `9debb1e` (Hevy
 
 | Need | Check |
 |---|---|
-| Mac with this repo on `main` (`9debb1e` or later) | `git log -1 --oneline` |
+| Mac with this repo on `main` (`cfd7319` or later) | `git log -1 --oneline` |
 | SSH to the Pi as admin | `ssh atlas-pi` (or your host alias) |
 | Windows desktop on WireGuard + LM Studio + hostd | HUD can reach the model when awake |
 | Paired HUD browser (remote role, can Approve) | Settings → Approvals: allowed |

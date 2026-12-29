@@ -56,7 +56,7 @@ Forward track: [docs/ROADMAP.md](docs/ROADMAP.md). Owner steps: [docs/runbooks/f
 
 | Branch | State |
 | --- | --- |
-| `main` | `df25fb1` = Pi release 28 |
+| `main` | `cfd7319` (2026-12-23). The Pi is still release 28, `df25fb1`. |
 | `feat/kiosk` | Parked until a display exists (2 known test failures) |
 | `proposal/index-retain` | Proposal only, awaits approval |
 
