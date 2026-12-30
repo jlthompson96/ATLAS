@@ -16,6 +16,8 @@ from atlas.core.health.collect import (
     expected_up,
     job_given_up,
     pi_is_hot,
+    power_of,
+    wg_interface,
 )
 from atlas.core.health.incidents import RECOVERED, IncidentStore
 from atlas.core.health.latency import LatencyWindow
@@ -31,7 +33,7 @@ HOUR_MS: Final = 3_600_000
 MAX_DMS_PER_HOUR: Final = 6
 KIND_COOLDOWN_MS: Final = 15 * 60_000
 
-SendDm = Callable[[str], Awaitable[None]]
+SendDm = Callable[[str], Awaitable[bool | None]]
 HostFn = Callable[[], Mapping[str, Any]]
 
 
@@ -46,6 +48,7 @@ class HealthMonitor:
         discord_configured: Callable[[], bool],
         send_dm: SendDm | None = None,
         persist: bool = True,
+        wg: Path = Path("/sys/class/net/wg0"),
     ) -> None:
         self._clock = clock_ms
         self._host = host
@@ -53,6 +56,7 @@ class HealthMonitor:
         self._state_dir = state_dir if persist else None
         self._discord_configured = discord_configured
         self._send_dm = send_dm
+        self._wg = wg
         db = ":memory:" if self._state_dir is None else str(self._state_dir / "health-incidents.sqlite3")
         self.incidents = IncidentStore(db, clock_ms)
         self.settings = load_health_settings(self._state_dir, discord_configured=discord_configured())
@@ -61,7 +65,10 @@ class HealthMonitor:
         self._ok_streak: dict[str, int] = {}
         self._dm_times: deque[int] = deque()
         self._last_dm: dict[str, int] = {}
+        self._pending_dm: dict[str, bool] = {}  # kind -> recover?
         self._discord_last_ok: bool | None = None
+        self._last_power: str | None = None
+        self._saw_wg = False
         self._stop = asyncio.Event()
         self.probes = 0  # tests assert this stays 0: the monitor never probes the desktop
 
@@ -71,9 +78,11 @@ class HealthMonitor:
         return self.settings
 
     def snapshot(self, *, reduced: bool) -> Json:
+        host = self._host()
+        self._remember(host)
         return collect_snapshot(
             now_ms=self._clock(),
-            host=self._host(),
+            host=host,
             jobs=self._jobs,
             incidents=self.incidents.list_recent(),
             settings=self.settings,
@@ -82,19 +91,30 @@ class HealthMonitor:
             state_dir=self._state_dir,
             reduced=reduced,
             latency=self.latency,
+            wg=self._wg,
+            last_power=self._last_power,
         )
+
+    def _remember(self, host: Mapping[str, Any]) -> None:
+        power = power_of(host)
+        if power in ("up", "asleep", "waking"):
+            self._last_power = power
+        if wg_interface(self._wg) == "up":
+            self._saw_wg = True
 
     def checks(self) -> dict[str, bool]:
         host = self._host()
+        self._remember(host)
         llm = host.get("llm") if isinstance(host.get("llm"), dict) else {}
-        up = expected_up(host)
-        power = llm.get("power") if isinstance(llm, dict) else None
+        up = expected_up(host, self._last_power)
+        power = power_of(host)
         service = llm.get("service") if isinstance(llm, dict) else None
-        link = llm.get("link") if isinstance(llm, dict) else None
+        iface = wg_interface(self._wg)
+        watch_wg = self._saw_wg or self._state_dir is not None
         return {
-            "hostd_unreachable": bool(up and power != "up"),
-            "wireguard_down": bool(up and link == "down"),
-            "llm_failing": bool(up and service == "down"),
+            "hostd_unreachable": bool(up and power not in ("up", "waking")),
+            "wireguard_down": bool(up and watch_wg and iface == "down"),
+            "llm_failing": bool(up and power == "up" and service == "down"),
             "job_given_up": job_given_up(self._jobs),
             "disk_low": disk_is_low(self._state_dir),
             "pi_overheat": pi_is_hot(host),
@@ -110,18 +130,19 @@ class HealthMonitor:
                 needed = 1 if kind == "job_given_up" else DEBOUNCE
                 if self._streak[kind] >= needed and self.incidents.current(kind) is None:
                     self.incidents.open_incident(kind)
-                    text = await self._maybe_dm(kind, recover=False)
-                    if text:
-                        sent.append(text)
+                    self._pending_dm[kind] = False
             else:
                 self._streak[kind] = 0
                 self._ok_streak[kind] = self._ok_streak.get(kind, 0) + 1
                 needed = 1 if kind == "job_given_up" else DEBOUNCE
                 if self._ok_streak[kind] >= needed and self.incidents.current(kind) is not None:
                     self.incidents.recover(kind)
-                    text = await self._maybe_dm(kind, recover=True)
-                    if text:
-                        sent.append(text)
+                    self._pending_dm[kind] = True
+        for kind, recover in list(self._pending_dm.items()):
+            text = await self._maybe_dm(kind, recover=recover)
+            if text:
+                sent.append(text)
+                self._pending_dm.pop(kind, None)
         return sent
 
     async def run(self, stop: asyncio.Event) -> None:
@@ -148,10 +169,14 @@ class HealthMonitor:
 
         text = RECOVERED[kind] if recover else MESSAGES[kind]
         try:
-            await self._send_dm(text)
+            ok = await self._send_dm(text)
         except Exception as exc:
             self._discord_last_ok = False
             log.error("health: owner DM failed: %s", type(exc).__name__)
+            return None
+        if ok is False:
+            self._discord_last_ok = False
+            log.error("health: owner DM refused")
             return None
         self._discord_last_ok = True
         self._dm_times.append(now)

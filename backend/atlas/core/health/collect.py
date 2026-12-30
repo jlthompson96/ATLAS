@@ -89,10 +89,24 @@ def _job_failures(jobs: JobStore | None) -> tuple[int, int, list[Json]]:
     return failed, given_up, recent
 
 
-def expected_up(host: Mapping[str, Any]) -> bool:
+def power_of(host: Mapping[str, Any]) -> str:
     llm = host.get("llm") if isinstance(host.get("llm"), dict) else {}
     power = llm.get("power") if isinstance(llm, dict) else None
-    return power in ("up", "waking")
+    return str(power) if power in POWER else "unknown"
+
+
+def expected_up(host: Mapping[str, Any], last_power: str | None = None) -> bool:
+    """True when the desktop is up, waking, or was up and has not been seen asleep."""
+    power = power_of(host)
+    if power in ("up", "waking"):
+        return True
+    if power == "asleep":
+        return False
+    return last_power == "up"
+
+
+def wg_interface(wg: Path = Path("/sys/class/net/wg0")) -> str:
+    return _wg_interface_up(wg)
 
 
 def collect_snapshot(
@@ -110,6 +124,7 @@ def collect_snapshot(
     proc: Path = Path("/proc"),
     wg: Path = Path("/sys/class/net/wg0"),
     disk_path: Path | None = None,
+    last_power: str | None = None,
 ) -> Json:
     pi_host = host.get("pi") if isinstance(host.get("pi"), dict) else {}
     llm_host = host.get("llm") if isinstance(host.get("llm"), dict) else {}
@@ -117,11 +132,12 @@ def collect_snapshot(
     ram = float(pi_host.get("ram_pct") or 0.0) if isinstance(pi_host, dict) else 0.0
     temp = pi_host.get("temp_c") if isinstance(pi_host, dict) else None
     uptime = _read_uptime_s(proc)
-    free_b, total_b = _disk_usage(disk_path or state_dir or Path("/"))
-    power = str(llm_host.get("power") or "unknown") if isinstance(llm_host, dict) else "unknown"
+    measure = disk_path or state_dir
+    free_b, total_b = _disk_usage(measure) if measure is not None else (None, None)
+    power = power_of(host)
     link = str(llm_host.get("link") or "down") if isinstance(llm_host, dict) else "down"
     service = str(llm_host.get("service") or "unknown") if isinstance(llm_host, dict) else "unknown"
-    up = expected_up(host)
+    up = expected_up(host, last_power)
     if power == "up":
         hostd = "reachable"
     elif up or power == "asleep":
@@ -130,7 +146,9 @@ def collect_snapshot(
         hostd = "unknown"
     p50, p95, samples = (latency or LatencyWindow()).snapshot()
     failed, given_up, recent = _job_failures(jobs)
-    iface = "up" if link == "up" else _wg_interface_up(wg)
+    iface = _wg_interface_up(wg)
+    if iface != "up" and link == "up":
+        iface = "up"
 
     pi: Json = {"cpu_pct": cpu, "ram_pct": ram}
     if uptime is not None:
@@ -174,7 +192,7 @@ def collect_snapshot(
             discord["last_ok"] = discord_last_ok
 
     overall = "ok"
-    if given_up or (up and (hostd == "unreachable" or service == "down" or link == "down")):
+    if given_up or (up and (hostd == "unreachable" or (power == "up" and service == "down"))):
         overall = "bad"
     elif (
         failed
@@ -206,7 +224,10 @@ def collect_snapshot(
 
 
 def disk_is_low(state_dir: Path | None, disk_path: Path | None = None) -> bool:
-    free_b, total_b = _disk_usage(disk_path or state_dir or Path("/"))
+    path = disk_path or state_dir
+    if path is None:
+        return False
+    free_b, total_b = _disk_usage(path)
     if free_b is None or not total_b:
         return False
     return free_b < DISK_LOW_BYTES or (100.0 * free_b / total_b) < DISK_LOW_PCT

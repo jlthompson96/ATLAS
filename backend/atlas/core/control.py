@@ -1171,18 +1171,19 @@ class ControlServer:
         self._schedule_discord_resume()
         return {"ok": True}
 
-    async def _send_owner_dm(self, text: str, *, notice: bool) -> None:
+    async def _send_owner_dm(self, text: str, *, notice: bool) -> bool:
         if self.owner_dm_send is not None:
             try:
                 await self.owner_dm_send(text)
             except Exception as exc:
                 log.error("discord: owner DM send failed: %s", type(exc).__name__)
-            return
+                return False
+            return True
         owner = self._discord_owner
         if owner is None:
-            return
+            return False
         try:
-            await self._executor.submit(
+            reply = await self._executor.submit(
                 {
                     "op": "owner.dm",
                     "recipient_id": owner.user_id,
@@ -1192,6 +1193,8 @@ class ControlServer:
             )
         except Exception as exc:
             log.error("discord: owner DM send failed: %s", type(exc).__name__)
+            return False
+        return isinstance(reply, dict) and reply.get("ok") is True
 
     async def _propose_owner_dm(self, *, channel_id: str, content: str, owner_id: str) -> bool:
         if DISCORD_ID_RE.fullmatch(channel_id) is None or not content.strip():
@@ -1844,8 +1847,8 @@ class ControlServer:
             raise _Refuse("INVALID_MESSAGE")
         return int(digits)
 
-    async def _health_dm(self, text: str) -> None:
-        await self._send_owner_dm(text, notice=True)
+    async def _health_dm(self, text: str) -> bool:
+        return await self._send_owner_dm(text, notice=True)
 
     async def _op_health_get(self, req: Json) -> Json:
         reduced = req.get("reduced") is True
