@@ -2,6 +2,8 @@
 
 | Date | Contract | Revision | Change |
 |---|---|---|---|
+| 2026-12-30 | events.v1 | 1.24.0 | Proposal 2026-12-30-system-health: client `health.get`, `health.settings`; server `health.listed`. Kiosk may `health.get` a reduced snapshot. `health.settings` is remote only, allowed in privacy mode, PIN spent once. Alerts default on only when Discord is configured. |
+| 2026-12-30 | services.md | 1.24.0 | Same proposal: `core.sock` gains `health.get` and `health.settings` for `atlas-ui` only. atlas-core keeps `health-settings.json` and `health-incidents.sqlite3` in its `StateDirectory`. Checks never wake the desktop. |
 | 2026-12-29 | events.v1 | 1.23.0 | Proposal 2026-12-29-discord-channel: `MemorySettings.discord_reply_mode` (`approve` default, `auto_safe` opt-in). |
 | 2026-12-29 | services.md | 1.22.0 | Same proposal: `atlas-discord` may call `discord.inbound`; `atlas-ui` may call `privacy.announce`. Poster may DM the allowlisted owner. |
 | 2026-12-29 | services.md | 1.23.0 | Discord channel follow-up: `executor.sock` gains `owner.dm` for fixed notices and auto-safe owner replies. `privacy.announce` carries `device_id`. Discord stays private until a HUD announces after a core restart. |

@@ -42,6 +42,7 @@ SKILL_LISTS: Final = 30  # per device per minute (events.v1 1.19.0 skill.list)
 REVIEW_LISTS: Final = 30  # per device per minute (events.v1 1.20.0 memory.review.list)
 JOB_LISTS: Final = 30  # per device per minute (events.v1 1.21.0 job.list)
 TIMELINE_LISTS: Final = 30  # per device per minute (events.v1 1.22.0 learning.timeline)
+HEALTH_GETS: Final = 30  # per device per minute (events.v1 1.24.0 health.get)
 REAUTH_POLL_S: Final = 2.0  # a flow that can finish on its own (same machine): check its state this often
 INACTIVITY_S: Final = {"remote": 300.0, "kiosk": 600.0}  # PLAN.md section 4.6
 NO_ACTIVITY: Final = frozenset({"clock.ping", "sync.request"})
@@ -200,6 +201,7 @@ class Session:
         self._review_lists: list[float] = []
         self._job_lists: list[float] = []
         self._timeline_lists: list[float] = []
+        self._health_gets: list[float] = []
         self._reauth_watch: asyncio.Task[None] | None = None
 
     # --- outgoing -------------------------------------------------------------------------------
@@ -1167,6 +1169,38 @@ class Session:
             return
         out = await desk.stop(self.device.device_id, cancel=bool(p.get("cancel")))
         await self._result(seq, out.ok, out.code, out.message)
+
+    # --- system health (events.v1 1.24.0) -----------------------------------------------------------
+
+    async def _on_health_get(self, seq: int, p: Json) -> None:
+        now = self._mono()
+        self._health_gets = [t for t in self._health_gets if now - t < MEMORY_WINDOW_S]
+        if len(self._health_gets) >= HEALTH_GETS:
+            await self._result(seq, False, "RATE_LIMITED", "Too many health requests; try again in a minute")
+            return
+        self._health_gets.append(now)
+        reply = await self._forward(seq, "health.get")
+        if reply is None:
+            return
+        from atlas.core.health.collect import reduce_snapshot
+
+        snap = {k: v for k, v in reply.items() if k != "ok"}
+        if self.device.role != "remote":
+            snap = reduce_snapshot(snap)
+        await self.emit("health.listed", snap)
+
+    async def _on_health_settings(self, seq: int, p: Json) -> None:
+        if self.device.role != "remote":
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "Health settings aren't changed on this device")
+            return
+        if await self._skill_step_up(seq, p, "Enter your PIN to change health alerts") is None:
+            return
+        reply = await self._forward(seq, "health.settings", alerts_enabled=p["alerts_enabled"])
+        if reply is None:
+            return
+        listed = await self._backend.core_call("health.get")
+        if listed is not None and listed.get("ok"):
+            await self.emit("health.listed", {k: v for k, v in listed.items() if k != "ok"})
 
     async def closed(self) -> None:
         """The connection ended: a recording it held is dropped; a reconnect watch stops (the flow runs out)."""
