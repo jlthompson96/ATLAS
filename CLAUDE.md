@@ -118,7 +118,7 @@ cd backend
 .venv/bin/python -m atlas.ui_server.mock --validate                     # check all scenarios against events.v1
 ```
 
-`wake_timeout` is the 60-second desktop-wake deadline, not a wake word. Mock credentials: step-up PIN `0000`, portfolio passphrase `atlas-mock`. Every frame the mock sends is validated against `events.v1` and the state machine, so if the HUD and the mock disagree, the HUD is wrong or the contract needs a proposal. Scenarios live in `backend/atlas/ui_server/mock/scenarios/` (format in `scenario.py`). Adding scenarios is fine; they don't change the contract.
+`wake_timeout` is the 120-second desktop-wake deadline ([ADR 0006](docs/adr/0006-wake-deadline.md)), not a wake word. Mock credentials: step-up PIN `0000`, portfolio passphrase `atlas-mock`. Every frame the mock sends is validated against `events.v1` and the state machine, so if the HUD and the mock disagree, the HUD is wrong or the contract needs a proposal. Scenarios live in `backend/atlas/ui_server/mock/scenarios/` (format in `scenario.py`). Adding scenarios is fine; they don't change the contract.
 
 ## Frontend (`frontend/hud`, `@atlas/hud`, Svelte + TypeScript + Vite)
 
