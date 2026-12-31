@@ -4,14 +4,29 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 
 ## Read this first
 
-- **The Pi runs release 29** (`23ff4d2`, shipped 2026-12-30 20:52 ET; previous: 28, `df25fb1`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
+- **The Pi runs release 30** (`e50e59f`, shipped 2026-12-30 21:11 ET; previous: 29, `23ff4d2`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
 - **The read-only root overlay is ON** (since 2026-12-11, `pi-verify.sh` 49 PASS). A code release does not need it off; unit files, credentials and site config do (forward-ops guide A1/A2).
 - **Contracts:** events.v1 1.24.0, services.md 1.24.0, audit-record.v1 1.4.0, hostd.v1 1.1.0.
 - **Every deploy locks the portfolio** (it restarts `atlas-market`; the key lives only in RAM). Unlock it in the HUD afterwards. The value history records a close only while unlocked. Since release 27, unlocking after a missed close still records it, provided a price round ran after that close. Since release 28, a locked portfolio raises a yellow `PORTFOLIO_LOCKED` alert in the 30 minutes before each trading day's close.
 
+## Release 30 (2026-12-30)
+
+Two fixes, code only:
+
+- **Settings → Health loads again.** Release 29 dropped every `health.listed` frame on the Pi (atlas-ui passed on the core.sock reply's `id`, which the contract refuses).
+- **Plain questions about the weather at home are answered from the `mcp_weather` figures**, in the asking HUD's unit, without the model and without waking the desktop (`atlas/core/weather_route.py`). This followed a Celsius reply to a HUD set to Fahrenheit; the likely cause, not confirmed, is that the model skipped the tool. Briefings and Discord replies carry no unit, so weather there is still in Celsius.
+
+Neither has been confirmed in the HUD on the Pi yet. All 14 services were active with no restarts after the ship. Warnings in the service logs that need the owner:
+
+- **Google:** the read grant expired or was revoked (logged since at least 2026-12-21), so Gmail and Calendar are not updating. Reconnect Google in the HUD.
+- **Withings and Oura:** refresh fails; waits for the callback endpoint (item 1 below).
+- **Discord owner channel:** `/etc/atlas/discord-owner.json` is missing (needs an overlay-off window), so no owner DM or health alert can be sent. Whether `/var/lib/atlas/core/discord-owner.json` exists is not checked (needs sudo).
+
+To look for warnings, search the text (`journalctl -u 'atlas-*' | grep -E 'WARN|ERROR'`). `journalctl -p warning`, which `ship-to-pi.sh` uses, does not show what the Python services log.
+
 ## What release 29 brought (2026-12-30)
 
-Everything merged since release 28. Code only: no unit file, lock or provisioning change. After the ship all 14 services were active with no restarts and no warnings, and the HUD answered. **The features below have not been tried on the Pi yet.**
+Everything merged since release 28. Code only: no unit file, lock or provisioning change. **Apart from the Health page, which failed (fixed in release 30), the features below have not been tried on the Pi yet.**
 
 | Change | Where to look | Contract |
 | --- | --- | --- |
@@ -21,7 +36,7 @@ Everything merged since release 28. Code only: no unit file, lock or provisionin
 | Learning review (#30); learned facts now wait for approval by default (`auto_extract_mode`: `review`) | Settings → Memory | 1.20.0 |
 | Jobs: reminders and briefings (#31) | Settings → Jobs | 1.21.0 |
 | Skill curation and the learning timeline (#32) | Settings → Skills, Settings → Learning | 1.22.0 |
-| Private Discord owner channel (#33, #34). Needs `discord-owner.json` on the Pi; whether it is there has not been checked | [discord-channel.md](docs/runbooks/discord-channel.md) | 1.23.0 |
+| Private Discord owner channel (#33, #34). Needs `discord-owner.json` in two places on the Pi; the `/etc/atlas` copy is missing (see release 30) | [discord-channel.md](docs/runbooks/discord-channel.md) | 1.23.0 |
 | System health and Discord alerts (#35). Alerts are on by default only when the owner channel is configured | Settings → Health, [system-health.md](docs/runbooks/system-health.md) | 1.24.0 |
 
 **Still not live:** the market quote cache (with the day's credit count) surviving restarts, `RuntimeDirectoryPreserve=restart` in `deploy/systemd/atlas-market.service` (merged 2026-12-14). Unit files are installed only by `provision-pi.sh`; until that window every deploy spends one round of credits at start.
@@ -64,7 +79,7 @@ Forward track: [docs/ROADMAP.md](docs/ROADMAP.md). Owner steps: [docs/runbooks/f
 
 | Branch | State |
 | --- | --- |
-| `main` | `23ff4d2` (2026-12-30) is what the Pi runs, as release 29. Later commits that only change docs need no ship. |
+| `main` | `e50e59f` (2026-12-30) is what the Pi runs, as release 30. Later commits that only change docs need no ship. |
 | `feat/kiosk` | Parked until a display exists (2 known test failures) |
 | `proposal/index-retain` | Proposal only, awaits approval |
 

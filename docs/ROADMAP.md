@@ -8,11 +8,11 @@ Secrets never enter chat or the repo. Store Pi credentials with `store-credentia
 
 ## Baseline
 
-**Live on Pi (release 29, 2026-12-30, overlay on):** `atlas-audit`, `atlas-egress`, `atlas-core`, `atlas-ui`, `atlas-voice`, `atlas-panels`, `atlas-google`, `atlas-discord`, `atlas-market`, `atlas-executor`, `atlas-search`, `atlas-research` (interactive), `atlas-mcp`, `atlas-health`. Durable memory and the Memory tab (since release 17). Contracts: events.v1 1.24.0, services.md 1.24.0.
+**Live on Pi (release 30, 2026-12-30, overlay on):** `atlas-audit`, `atlas-egress`, `atlas-core`, `atlas-ui`, `atlas-voice`, `atlas-panels`, `atlas-google`, `atlas-discord`, `atlas-market`, `atlas-executor`, `atlas-search`, `atlas-research` (interactive), `atlas-mcp`, `atlas-health`. Durable memory and the Memory tab (since release 17). Contracts: events.v1 1.24.0, services.md 1.24.0.
 
-**Hermes-style memory:** Phases 1–5 are deployed (release 29), not yet tried on the Pi. Phase 1 history (#28), Phase 2 skills (#29), Phase 3 learning review (#30), Phase 4 jobs (#31), Phase 5.1 skill curation and 5.2 learning timeline (#32), Phase 5.3 private Discord channel (#33, #34; needs `discord-owner.json` on the Pi, not checked).
+**Hermes-style memory:** Phases 1–5 are deployed (release 29), not yet tried on the Pi. Phase 1 history (#28), Phase 2 skills (#29), Phase 3 learning review (#30), Phase 4 jobs (#31), Phase 5.1 skill curation and 5.2 learning timeline (#32), Phase 5.3 private Discord channel (#33, #34; needs `discord-owner.json` on the Pi; the `/etc/atlas` copy is missing).
 
-**System health:** deployed (release 29), not yet tried on the Pi. Settings → Health and Discord break/recover alerts (proposal `2026-12-30-system-health`, events.v1 1.24.0). Checks never wake the desktop. Runbook: [system-health.md](runbooks/system-health.md).
+**System health:** deployed (release 29; the page loads since the release 30 fix, not yet confirmed on the Pi). Settings → Health and Discord break/recover alerts (proposal `2026-12-30-system-health`, events.v1 1.24.0). Checks never wake the desktop. Runbook: [system-health.md](runbooks/system-health.md).
 
 **On main, waiting for a provisioning window:** `atlas-market.service` `RuntimeDirectoryPreserve=restart` (the quote cache survives restarts). Releases do not install unit files.
 
