@@ -239,9 +239,10 @@ def news_tickers(task: str) -> tuple[str, ...] | None:
     match = next((m for m in (pattern.match(task) for pattern in _NEWS) if m is not None), None)
     if match is None:
         return None
-    words = re.split(
-        r"\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*|\s+", _MY_STOCKS.sub("", match.group("tickers")).strip(" ,")
-    )
+    if not any(ch.islower() for ch in task):
+        return None  # all capitals: a company name cannot be told from a ticker
+    named = _MY_STOCKS.sub("", match.group("tickers")).strip(" ,")
+    words = re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*|\s+", named, flags=re.IGNORECASE)
     tickers = tuple(dict.fromkeys(words))
     return tickers if 1 <= len(tickers) <= MAX_TICKERS and all(valid_ticker(t) for t in tickers) else None
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sqlite3
+import threading
 from datetime import datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
@@ -67,6 +68,7 @@ def test_tickers_and_schedule(text: str, want: tuple[tuple[str, ...], str, int, 
         "every day at 9, post news about aapl to Discord",
         "every day at 9, post news about AAPL, MSFT, KO, IBM, GE and F to Discord",
         "every day at 9, post news about AAPL",
+        "EVERY DAY AT 9, POST NEWS ABOUT APPLE TO DISCORD",
         "every day at 9, tell me the news about AAPL",
         "every day at 9, post news about AAPL to Discord and email it to Dana",
     ],
@@ -272,6 +274,10 @@ def test_links_and_titles() -> None:
         None,
     ):
         assert link_host(bad) is None, bad
+    assert (
+        clean_title("\u3164\u3164") is None and clean_title("...") is None and clean_title("e" + "\u0301" * 9) is None
+    )
+    assert clean_title("Cafe\u0301 sales up 5%") == "Cafe\u0301 sales up 5%"
     assert clean_title("zero\u200bwidth") is None and clean_title("") is None and clean_title(5) is None
 
 
@@ -311,6 +317,52 @@ def test_a_network_error_is_a_news_error(monkeypatch: pytest.MonkeyPatch) -> Non
     with pytest.raises(NewsError) as caught:
         asyncio.run(news_tool.call_news("AAPL"))
     assert "secret" not in str(caught.value)
+
+
+def test_a_trickling_feed_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Slow:
+        status = 200
+
+        def __enter__(self) -> Slow:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def read1(self, _n: int) -> bytes:
+            now[0] += 5.0
+            return b"x"
+
+    class Opener:
+        def open(self, *_: object, **__: object) -> Slow:
+            return Slow()
+
+    now = [0.0]
+    monkeypatch.setattr(news_tool.urllib.request, "build_opener", lambda *_: Opener())
+    monkeypatch.setattr(news_tool.time, "monotonic", lambda: now[0])
+    with pytest.raises(NewsError, match="too slow"):
+        news_tool._fetch_blocking(feed_url("AAPL"), 1.0)
+    assert now[0] == 20.0
+
+
+def test_slow_headers_free_atlas_mcp(monkeypatch: pytest.MonkeyPatch) -> None:
+    done = threading.Event()
+
+    def stuck(_url: str, _timeout: float) -> bytes:
+        done.wait(5)
+        return b""
+
+    monkeypatch.setattr(news_tool, "_fetch_blocking", stuck)
+    monkeypatch.setattr(news_tool, "TOTAL_TIMEOUT_S", -1.95)
+
+    async def go() -> None:
+        try:
+            with pytest.raises(NewsError, match="TimeoutError"):
+                await news_tool.call_news("AAPL")
+        finally:
+            done.set()
+
+    asyncio.run(go())
 
 
 # --- the post -------------------------------------------------------------------------------------------------
@@ -374,6 +426,12 @@ def test_the_template() -> None:
     )
 
 
+def test_a_shared_article_is_said_to_be_shared() -> None:
+    found = {t: pick(_reply(t, _item("Both rise")), t, now_ms=NOW_MS, since_ms=DAY_AGO) for t in ("AAPL", "MSFT")}
+    post = format_post(found, now=NOW)
+    assert post.count("Both rise") == 1 and "**MSFT**\n- Same headlines as another ticker here" in post
+
+
 def test_a_long_post_fits_and_cuts_no_title() -> None:
     found = {}
     for i, ticker in enumerate(("AAPL", "MSFT", "KO", "IBM", "GE")):
@@ -385,7 +443,7 @@ def test_a_long_post_fits_and_cuts_no_title() -> None:
     assert post.count("<https://") == len(set(post.split("<https://")[1:]))
     huge = {
         "KO": pick(
-            _reply("KO", _item("*" * 300, link="https://example.com/" + "a" * 380)),
+            _reply("KO", _item("a" + "*" * 299, link="https://example.com/" + "a" * 380)),
             "KO",
             now_ms=NOW_MS,
             since_ms=DAY_AGO,

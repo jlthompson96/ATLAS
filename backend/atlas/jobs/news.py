@@ -32,6 +32,7 @@ MAX_FUTURE_MS: Final = HOUR_MS  # a slightly fast clock at the publisher; anythi
 ATTRIBUTION: Final = "Headlines from Yahoo Finance."
 NONE_RECENT: Final = "No recent headlines"
 UNREADABLE: Final = "Couldn't read the feed"
+SHARED: Final = "Same headlines as another ticker here"
 TOO_LONG: Final = "The headlines are too long to fit"
 _MARKDOWN: Final = re.compile(r"([\\*_~`|<>\[\]])")
 _LINE_MARK: Final = re.compile(r"^([#+-])")
@@ -105,15 +106,20 @@ def format_post(found: Mapping[str, Sequence[Headline] | None], *, now: datetime
     """The fixed template. One headline for every ticker comes before a second for any, and all within Discord's limit."""
     now_ms = int(now.timestamp() * 1000)
     lines: dict[str, list[str]] = {ticker: [] for ticker in found}
+    used: set[str] = set()
 
     def render() -> str:
         parts = [f"**Stock news: {now:%A %Y-%m-%d}**"]
         for ticker, items in found.items():
-            empty = UNREADABLE if items is None else TOO_LONG if items else NONE_RECENT
+            if items is None:
+                empty = UNREADABLE
+            elif not items:
+                empty = NONE_RECENT
+            else:
+                empty = SHARED if all(item.link in used for item in items) else TOO_LONG
             parts += ["", f"**{ticker}**", *(lines[ticker] or [f"- {empty}"])]
         return "\n".join([*parts, "", ATTRIBUTION])
 
-    used: set[str] = set()
     for _ in range(PER_TICKER):
         for ticker, items in found.items():
             for item in items or ():

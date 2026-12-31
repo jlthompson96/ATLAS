@@ -95,3 +95,5 @@ Two differences from the approved text:
 - **Titles are not cut.** The terms also ask that feed content is not modified. A title that is too long, or that contains a link or control characters, is dropped. Markdown is escaped, so a title reads as Yahoo wrote it. The post ends with "Headlines from Yahoo Finance."
 
 Yahoo's general terms separately bar collecting data "using any automated means" without permission. How that applies to its RSS feeds is not stated, and only part of the terms could be read.
+
+**Rolling back.** An older release opens the new table without losing a job, but its Jobs tab stays empty while a `news` job exists, and it would treat an active one as a reminder. Delete news jobs before going back to release 36 or earlier.

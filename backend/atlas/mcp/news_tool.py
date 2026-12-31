@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -24,10 +25,13 @@ from atlas.tickers import valid_ticker
 TOOL_NAME: Final = "news.headlines"
 HOST: Final = "feeds.finance.yahoo.com"
 MAX_RESPONSE_BYTES: Final = 512 * 1024
-FETCH_TIMEOUT_S: Final = 15.0
+FETCH_TIMEOUT_S: Final = 10.0  # each socket operation
+TOTAL_TIMEOUT_S: Final = 20.0  # the whole request, under atlas-core's 30 s: atlas-mcp answers one call at a time
 MAX_ITEMS: Final = 10
 MAX_TITLE: Final = 300
 MAX_LINK: Final = 400
+#: Letters that draw nothing (Hangul fillers, the blank Braille cell).
+_BLANK: Final = re.compile("[\u115f\u1160\u2800\u3164\uffa0]")
 #: https, a dotted host name (so no address, port or user name), and only characters that cannot end a <link>.
 _LINK: Final = re.compile(
     r"https://((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24})(?:[/?][A-Za-z0-9._~:/?#@!$&'()*+,;=%-]*)?",
@@ -58,6 +62,13 @@ def clean_title(value: object) -> str | None:
         return None
     if any(unicodedata.category(ch)[0] == "C" for ch in title):
         return None  # control, format (bidi, zero width) or private-use characters
+    if _BLANK.search(title) or not any(ch.isalnum() for ch in title):
+        return None
+    marks = 0
+    for ch in title:
+        marks = marks + 1 if unicodedata.category(ch) in ("Mn", "Me") else 0
+        if marks > 3:
+            return None  # stacked accents that would draw over the lines around them
     return title
 
 
@@ -124,18 +135,25 @@ def _fetch_blocking(url: str, timeout: float) -> bytes:
     opener = urllib.request.build_opener(_NoRedirect)
     headers = {"User-Agent": "atlas-mcp", "Accept": "application/rss+xml, application/xml"}
     request = urllib.request.Request(url, headers=headers)  # noqa: S310 (scheme and host checked above)
+    deadline = time.monotonic() + TOTAL_TIMEOUT_S
+    body = bytearray()
     with opener.open(request, timeout=timeout) as resp:
         if resp.status != 200:
             raise NewsError(f"HTTP {resp.status}")
-        body: bytes = resp.read(MAX_RESPONSE_BYTES + 1)
-    if len(body) > MAX_RESPONSE_BYTES:
-        raise NewsError("feed too large")
-    return body
+        while chunk := resp.read1(65_536):
+            body += chunk
+            if len(body) > MAX_RESPONSE_BYTES:
+                raise NewsError("feed too large")
+            if time.monotonic() >= deadline:
+                raise NewsError("feed too slow")
+    return bytes(body)
 
 
 async def call_news(ticker: str) -> dict[str, Any]:
     try:
-        body = await asyncio.to_thread(_fetch_blocking, feed_url(ticker), FETCH_TIMEOUT_S)
+        # The outer limit also covers slow headers, which urllib reads itself.
+        async with asyncio.timeout(TOTAL_TIMEOUT_S + 2):
+            body = await asyncio.to_thread(_fetch_blocking, feed_url(ticker), FETCH_TIMEOUT_S)
     except (OSError, HTTPException) as exc:  # URLError and HTTPError are OSErrors
         raise NewsError(type(exc).__name__) from None
     return {"ticker": ticker, "items": parse_feed(body)}
