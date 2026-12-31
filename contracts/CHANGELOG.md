@@ -2,6 +2,8 @@
 
 | Date | Contract | Revision | Change |
 |---|---|---|---|
+| 2026-12-31 | events.v1 | 1.25.1 | Proposal 2026-12-31-wake-deadline-wording, approved by the owner as proposed. PATCH, wording only: the `deadline_ms` description says 120000 for every wake (ADR 0006). |
+| 2026-12-31 | PowerController | 1.0.1 | Same proposal: the `deadline_monotonic` comment says 120 s. |
 | 2026-12-31 | events.v1 | 1.25.0 | Proposal 2026-12-31-stock-news-jobs, approved by the owner: `Job.kind` and `JobNotice.kind` gain `news`; `Job` gains `tickers`. |
 | 2026-12-31 | services.md | 1.25.0 | Same proposal: `mcp.sock` gains `news.headlines` for `atlas-core`; the `atlas-mcp` egress row gains `feeds.finance.yahoo.com`. |
 | 2026-12-30 | services.md | 1.24.1 | Proposal 2026-12-30-units-without-a-hud, approved by the owner as proposed. PATCH, wording only: atlas-core keeps the last `units` a HUD sent in `reply-units.json` (`StateDirectory`, 0600) and uses it for Discord DMs and scheduled jobs; the README's reply-units rule says so. The planner's `unattended` registry gains the read-only `mcp_weather`. No operation, listener, user, socket, credential or egress change. events.v1 unchanged. |

@@ -3,7 +3,7 @@
   "$id": "urn:atlas:contracts:events:v1",
   "title": "ATLAS backend <-> HUD event stream, v1",
   "description": "Every WebSocket text frame on /ws/events is one JSON envelope. Validate server->client frames against #/$defs/ServerMessage and client->server frames against #/$defs/ClientMessage. Source: PLAN.md §4.5. Versioning rules: contracts/README.md.",
-  "x-atlas-schema-revision": "1.25.0",
+  "x-atlas-schema-revision": "1.25.1",
   "oneOf": [
     { "$ref": "#/$defs/ServerMessage" },
     { "$ref": "#/$defs/ClientMessage" }
@@ -233,7 +233,7 @@
       "properties": {
         "stage": { "$ref": "#/$defs/WakeStage" },
         "elapsed_ms": { "type": "integer", "minimum": 0 },
-        "deadline_ms": { "type": "integer", "minimum": 1000, "maximum": 300000, "description": "60000 for interactive wakes, 120000 for unattended (§5.4, §5.5)." }
+        "deadline_ms": { "type": "integer", "minimum": 1000, "maximum": 300000, "description": "120000 (ADR 0006)." }
       }
     },
 

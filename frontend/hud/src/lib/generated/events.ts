@@ -2,7 +2,7 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.25.0" as const;
+export const SCHEMA_REVISION = "1.25.1" as const;
 
 export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail","memory.exported","memory.listed","history.found","skill.listed","memory.review.listed","job.listed","job.notice","learning.timeline.listed","health.listed"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
@@ -102,7 +102,7 @@ export type StateChanged = {
 export type WakeProgress = {
   stage: WakeStage;
   elapsed_ms: number;
-  /** 60000 for interactive wakes, 120000 for unattended (§5.4, §5.5). */
+  /** 120000 (ADR 0006). */
   deadline_ms: number;
 };
 
