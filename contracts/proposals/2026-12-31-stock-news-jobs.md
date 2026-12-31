@@ -1,89 +1,88 @@
-# Proposal: stock news jobs, and plain refusals for jobs ATLAS cannot do
+# Proposal: stock news jobs
 
-- **Date:** 2026-12-31
-- **Contracts:** events.v1 MINOR **1.25.0** (from 1.24.0), services.md MINOR **1.25.0** (from 1.24.1), the Jobs rule in `contracts/README.md`, and an amendment to [ADR 0001](../../docs/adr/0001-privilege-model.md) (research exception).
-- **Affected:** atlas-core, atlas-research, atlas-egress, atlas-ui and the HUD. No change to atlas-executor, atlas-discord or atlas-market. No new service, credential or egress host.
-- **Status:** Draft. Needs the owner's approval before any code. The atlas-egress part also needs the reviewer agent.
+- **Date:** 2026-12-31 (revision 2, same day)
+- **Contracts:** events.v1 MINOR **1.25.0** (from 1.24.0), services.md MINOR **1.25.0** (from 1.24.1), and the Jobs rule in `contracts/README.md`.
+- **Affected:** atlas-core, atlas-mcp, the atlas-egress allowlist, atlas-ui and the HUD. No change to atlas-research, atlas-search, atlas-executor, atlas-discord or atlas-market. No new service or credential. **One new egress host.**
+- **Status:** Draft. Revision 1 was approved by the owner on the condition that a date limit works in our search. It does not (below), so this revision needs a new approval before any code. The egress change also needs the reviewer agent.
 
 ## Why
 
-On 2026-12-31 the owner asked twice for a daily 9:00 job that posts news about their stocks to Discord:
+The owner asked for a daily 9:00 job that posts news about their stocks to Discord. Jobs have no news source and no portfolio access, and an approval card expires after 60 minutes.
 
-- "create a job every morning to post news…" got the generic "tell me what and when" help, although both were given.
-- Without "create a job", the request reached the model, which answered that schedules need an interval of 60 minutes or more. That is wrong for a daily job.
+## Why not web search
 
-Accepting the wording would not have been enough. A scheduled job has no web search and no portfolio access, search has no date limit, and an approval card expires after 60 minutes.
+Revision 1 used web search with a date limit. It was tested on 2026-12-31, on the Mac over the home connection, with the pinned SearXNG image and the example tickers AAPL, MSFT and KO:
+
+| Source | Result |
+|---|---|
+| Current engines, limit of a day or a week | Only Google CSE answered. It returned mostly quote pages, which change daily. No result carried a date. |
+| Bing News | Connection error |
+| Brave News | Too many requests |
+| Reuters | HTTP error |
+| Google News | Results without dates; none with the limit on |
+| Yahoo Finance ticker feed (RSS) | 20 dated items per ticker, all under 7 days old. Under 24 hours: 20, 20 and 9. |
+| Nasdaq ticker feed (RSS) | Timed out |
 
 ## What the owner gets
 
 "Every weekday at 9, post news about AAPL and MSFT to Discord."
 
 1. ATLAS repeats the tickers, the schedule and the destination. The owner approves the job once, with the PIN, in Settings → Jobs.
-2. At 9:00 ATLAS wakes the desktop if needed and researches each ticker. The post is ready some minutes later, not at 9:00 exactly.
+2. At 9:00 ATLAS reads each ticker's feed and builds a post of recent headlines with their source, age and link. It uses no model and does not wake the desktop.
 3. A card shows the exact post. **Nothing is sent until the owner approves that card with the PIN, every time.**
 
 ## Decisions for the owner
 
 | # | Question | Recommendation |
 |---|---|---|
-| 1 | The tickers go to the search engines (Brave, Bing, Google CSE, Wikipedia) from the home address on every run. The market-data watchlist hides holdings among decoys (D22); these searches do not. Accept that for tickers named in a job? | Yes. Only tickers the owner names are searched, and the job never reads the portfolio. |
-| 2 | How long should a news card wait for approval? Today every card lasts 60 minutes. | 4 hours, for news cards only, so a 9:00 post can be approved until about 13:00. |
+| 1 | Allow the Pi to contact `feeds.finance.yahoo.com`? Yahoo would see the tickers named in the job, from the home address, on every run. The search engines would not. | Yes |
+| 2 | News cards wait 4 hours for approval instead of 60 minutes. | Yes (approved in revision 1) |
 
 ## Change
 
-**1. A `news` job.**
+**1. A `news` job.** It has 1 to 5 tickers and a destination: `discord` (the one allowlisted channel) or `hud` (a notice, no card). Code parses it from the owner's words; the model fallback cannot create one. Tickers are written as symbols (`AAPL`, `BRK.B`). "My stocks" gets a line asking for tickers, and company names are not guessed. Approval, pause, caps, kiosk and privacy rules are those of the other jobs. An edit is parsed again, and refused if it no longer parses.
 
-- It has 1 to 5 tickers and a destination: `discord` (the one allowlisted channel) or `hud` (a notice, no card).
-- Code parses it from the owner's words. The model fallback cannot create one.
-- Tickers must be written as symbols (`AAPL`, `BRK.B`). "My stocks" is refused with a line asking for tickers. Company names are not guessed.
-- Approval, PIN, pause, caps, kiosk and privacy rules are those of the other jobs. Editing the text parses it again; an edit that no longer parses is refused.
+**2. The feed.** atlas-core asks atlas-mcp for `news.headlines` with one ticker. atlas-mcp fetches one fixed URL on `feeds.finance.yahoo.com` through atlas-egress. Only the ticker varies, and both services check it against the same pattern. No redirects, a size limit, and any feed with a DTD or entity is refused. atlas-mcp returns at most 10 items: title, link, source host and time.
 
-**2. The run is code, not the planner.**
+**3. The post is a fixed template in atlas-core.**
 
-- atlas-core queues one unattended research task per ticker, one at a time, with the fixed question "`<TICKER>` stock news". The whole run is stopped after 30 minutes. Wake and retry rules are those of briefings.
-- The planner is not called and the `unattended` registry does not change: no search tool, no portfolio, no write tool (UW-1).
-
-**3. Only recent results.**
-
-- `research.enqueue` on `core.sock` and the search call on `egress-research.sock` gain an optional `recency` (`day` or `week`). atlas-egress passes it to SearXNG as `time_range`. Without it, search behaves as today.
-- News jobs use `day`, then `week` once if `day` finds nothing. The post says which was used.
-
-**4. The post is a fixed template.**
-
-- For each ticker: the cited summary, cut at a sentence, and one source link. Links do not unfurl, and mentions stay disabled. The post fits Discord's 2,000 characters.
-- A ticker with no usable result says "No recent news found". If no ticker has any, there is no card, only a HUD notice.
+- Up to 3 headlines per ticker from the last 24 hours, or since Friday's run on a Monday weekday job. Headlines that name the ticker come first. Items without a valid date are dropped.
+- Titles are untrusted text: cleaned, cut to length, with Markdown and mentions made inert. Links are `https` only and do not unfurl. The post fits Discord's 2,000 characters.
+- A ticker with nothing recent says "No recent headlines". If no ticker has any, there is no card, only a HUD notice.
 - The card is marked as untrusted content from an unattended run (`tainted_args`, `unattended_origin`).
-- **ADR 0001 amendment:** a research summary may be placed in a `discord.post` payload by this template. It still never enters the planner, memory or history.
-
-**5. Plain refusals.**
-
-- A request with a schedule and a task ATLAS cannot run gets a direct answer, without the model: "I can't schedule that. I can do reminders, briefings, and news about tickers you name."
+- Headlines never reach the planner, memory or history. The planner is not called and the `unattended` registry does not change (UW-1).
 
 ## Contract edits
 
-- **events.v1 1.25.0:** `Job.kind` and `JobNotice.kind` gain `news`. `Job` gains optional `tickers` and `deliver`, required when `kind` is `news`. The longer card uses the existing `expires_at`.
-- **services.md 1.25.0:** the optional `recency` on `research.enqueue` and on the research search call.
+- **events.v1 1.25.0:** `Job.kind` and `JobNotice.kind` gain `news`. `Job` gains `tickers` and `deliver`, present when `kind` is `news`. The longer card uses the existing `expires_at`.
+- **services.md 1.25.0:** `mcp.sock` gains `news.headlines` for atlas-core. The atlas-mcp egress row gains `feeds.finance.yahoo.com`.
 - **README:** the Jobs rule describes `news`.
+
+## Implementation notes
+
+- The jobs table on the Pi has a `CHECK` that allows only `reminder` and `briefing`. It must be rebuilt in one transaction that keeps every existing job.
+- Verify on the Pi that the feed answers through atlas-egress before relying on it.
+- The egress allowlist may need more than a normal release to apply. Check that first and tell the owner if it needs a maintenance window.
 
 ## Tests
 
-- Parsing: tickers, schedules and destinations; "my stocks", company names and six tickers are refused; both of the owner's original phrases get a useful answer without the model.
-- The unattended tool list is unchanged. A news run makes no planner call and reads no portfolio figures.
-- Page text containing instructions, mentions or links cannot change the channel, the tickers or the template, and nothing is sent without an approval.
-- Search queries contain only the approved tickers and the fixed words (PT-14).
-- `recency` accepts only its two values at both sockets.
-- The card lasts 4 hours; other cards still last 60 minutes. A failed wake, no results and the 30-minute stop each give a notice.
+- Parsing of tickers, schedules and destinations. "My stocks", company names and six tickers are refused.
+- The migration keeps existing jobs, and running it twice is harmless.
+- Hostile feeds: mentions, Markdown links, control characters, entities, huge bodies, redirects, bad and future dates.
+- A feed cannot change the channel, the tickers or the template, and nothing is sent without an approval.
+- Requests carry only an approved ticker. The unattended tool list is unchanged, and a run makes no model call, no wake and no portfolio read.
+- News cards last 4 hours; other cards still last 60 minutes.
 
 ## Limits
 
-- **Check first:** whether the engines honour the date limit through our SearXNG. If they do not, stop and choose a news source instead, because old articles would look like today's news.
-- Summaries come from a small model. Citations are checked, but the owner should read the post before approving it.
-- Cards are kept in memory, so a restart or deploy drops a waiting card. The next run makes a new one.
-- Market holidays are not skipped.
+- The feed is a public Yahoo service with no promise that it stays available. If it stops, the job says it could not run. Its terms should be read before the code is merged.
+- Yahoo includes loosely related articles, and code can only prefer headlines that name the ticker.
+- These are headlines, not summaries.
+- Cards are kept in memory, so a restart or deploy drops a waiting card. Market holidays are not skipped.
 
 ## Alternatives considered
 
-- **Give unattended jobs a search tool.** More flexible, but the model would write its own queries with nobody watching, next to mail and memory tools.
-- **Read the tickers from the portfolio.** Convenient, but it sends the real holdings to search engines and fails while the portfolio is locked, which is the case after every deploy.
+- **A financial news API with a key.** Clearer terms, but a new account and credential.
+- **Summaries by the model.** Needs the desktop awake and page fetches that news sites often block. Could be added later.
+- **Read the tickers from the portfolio.** It would send the real holdings out, and it fails while the portfolio is locked, as after every deploy.
 - **Post without approval.** Breaks the rule that nothing is sent without a person approving it.
-- **A financial news API.** Better dates and coverage, but needs a new provider, credential and egress host. This is the fallback if the date limit does not work.
