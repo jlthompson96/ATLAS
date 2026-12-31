@@ -4,17 +4,22 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 
 ## Read this first
 
-- **The Pi runs release 33** (`9c4ce3a`, shipped 2026-12-30 22:00 ET; previous: 32, `9401921`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
+- **The Pi runs release 34** (`160cc84`, shipped 2026-12-31 10:01 ET; previous: 33, `9c4ce3a`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
 - **The read-only root overlay is ON** (since 2026-12-11, `pi-verify.sh` 49 PASS). A code release does not need it off; unit files, credentials and site config do (forward-ops guide A1/A2).
 - **Contracts:** events.v1 1.24.0, services.md 1.24.1, audit-record.v1 1.4.0, hostd.v1 1.1.0.
 - **Every deploy locks the portfolio** (it restarts `atlas-market`; the key lives only in RAM). Unlock it in the HUD afterwards. The value history records a close only while unlocked. Since release 27, unlocking after a missed close still records it, provided a price round ran after that close. Since release 28, a locked portfolio raises a yellow `PORTFOLIO_LOCKED` alert in the 30 minutes before each trading day's close.
 
-## Releases 30 to 33 (2026-12-30)
+## Releases 30 to 34 (2026-12-30 and 2026-12-31)
+
+Release 34, code only:
+
+- **One-off reminders take the day after the task, or after "on"** ("Remind me to call mom tomorrow at 9", "Remind me on Friday to…"), parsed in code. Phrases where the date could be wrong ("by Friday", "next Friday", "the day after tomorrow") create no job.
+- **"9 p.m." is read as 21:00** in reminders and briefings. Before, it became 09:00 with "p.m." in the reminder text.
+- **Gaps:** a reminder with only a time at the end ("remind me to call mom at 9") and "tonight" are not parsed in code. "Tomorrow at 3" means 03:00. A repeating reminder that falls due while the Pi is off is skipped without a notice.
 
 Release 33, code only:
 
 - **Repeating reminders are parsed in code** ("Remind me every day at 9 to take my vitamins"), without the model. It takes daily, weekday and weekly repeats, says which it understood, and refuses others such as monthly. Settings → Jobs shows the repeat and the next run. Approval with the PIN is unchanged.
-- **Gaps:** "remind me to call mom tomorrow at 9" and "remind me on Friday to…" are not parsed in code. Fixed after release 33; needs a ship. A repeating reminder that falls due while the Pi is off is skipped without a notice.
 
 Release 32, code only:
 
@@ -93,7 +98,7 @@ Forward track: [docs/ROADMAP.md](docs/ROADMAP.md). Owner steps: [docs/runbooks/f
 
 | Branch | State |
 | --- | --- |
-| `main` | `9c4ce3a` (2026-12-30) is what the Pi runs, as release 33. Later commits that only change docs need no ship. |
+| `main` | `160cc84` (2026-12-31) is what the Pi runs, as release 34. Later commits that only change docs need no ship. |
 | `feat/kiosk` | Parked until a display exists (2 known test failures) |
 | `proposal/index-retain` | Proposal only, awaits approval |
 
