@@ -4,19 +4,23 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 
 ## Read this first
 
-- **The Pi runs release 37** (`0ae309a`, shipped 2026-12-31 12:02 ET; previous: 36, `f2f262a`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
+- **The Pi runs release 38** (`08472c9`, shipped 2026-12-31 12:16 ET; previous: 37, `0ae309a`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
 - **The read-only root overlay is ON** (since 2026-12-11, `pi-verify.sh` 49 PASS). A code release does not need it off; unit files, credentials and site config do (forward-ops guide A1/A2).
 - **Contracts:** events.v1 1.25.0, services.md 1.25.0, audit-record.v1 1.4.0, hostd.v1 1.1.0.
 - **Every deploy locks the portfolio** (it restarts `atlas-market`; the key lives only in RAM). Unlock it in the HUD afterwards. The value history records a close only while unlocked. Since release 27, unlocking after a missed close still records it, provided a price round ran after that close. Since release 28, a locked portfolio raises a yellow `PORTFOLIO_LOCKED` alert in the 30 minutes before each trading day's close.
 
-## Releases 30 to 37 (2026-12-30 and 2026-12-31)
+## Releases 30 to 38 (2026-12-30 and 2026-12-31)
+
+Release 38, code only:
+
+- **A wake asks the model server directly**, at the same time as `atlas-hostd` (`backend/atlas/power/flow.py`). Before, it asked only after hostd had answered, so a core that was up could be reported only once the wake had timed out. A stuck warm-up request is cut off and tried again. **Not yet confirmed with a real wake.** atlas-core now logs how each wake that polls the desktop ended (`journalctl -u atlas-core | grep wake:`): ready, or the stage it gave up at and whether hostd answered.
+- **The first Gmail sync after a restart is paced** below the atlas-egress limit, which is unchanged. Confirmed on the Pi: 50 messages were back 60 seconds after the restart, where it took about 5 minutes before. Reconnecting Google now answers at once and refreshes the panels in the background.
 
 Release 37, code only. The jobs table was upgraded on the Pi without errors (it held no jobs):
 
 - **Stock news jobs** ("Every weekday at 9, post news about AAPL and MSFT to Discord"; [proposal](contracts/proposals/2026-12-31-stock-news-jobs.md), events.v1 and services.md 1.25.0). Each run reads Yahoo Finance's feed through atlas-mcp and proposes one Discord post, which waits 4 hours for Approve + PIN. **Not yet run on the Pi**, so the feed has not been read through atlas-egress there. Before rolling back to release 36 or earlier, delete news jobs. Whether Yahoo's general terms allow automated reading of the feed is unclear (see the proposal).
 - **Plain questions about unread mail are answered in one step** without the model or a wake (`atlas/core/inbox_route.py`): the count and the newest three, then "Shall I summarise them?". The listing has worked on the Pi (12:07 ET); the summaries are not confirmed.
 - **A desktop wake may take 120 seconds** instead of 60 ([ADR 0006](docs/adr/0006-wake-deadline.md)).
-- **Two faults seen after the ship:** a wake asked the model server only after `atlas-hostd` answered, so a core that was up could be reported only once the wake had timed out (`fix/wake-checks-model`); and the first Gmail sync after a restart exceeds the egress limit, so mail takes about 5 minutes to come back (`fix/gmail-first-sync`). Both fixes need a ship.
 
 Release 36, code only:
 
@@ -114,7 +118,7 @@ Forward track: [docs/ROADMAP.md](docs/ROADMAP.md). Owner steps: [docs/runbooks/f
 
 | Branch | State |
 | --- | --- |
-| `main` | `0ae309a` (2026-12-31) is what the Pi runs, as release 37. Later commits that only change docs need no ship. |
+| `main` | `08472c9` (2026-12-31) is what the Pi runs, as release 38. Later commits that only change docs need no ship. |
 | `feat/kiosk` | Parked until a display exists (2 known test failures) |
 | `proposal/index-retain` | Proposal only, awaits approval |
 
