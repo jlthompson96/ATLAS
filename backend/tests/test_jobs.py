@@ -215,6 +215,7 @@ def test_repeating_reminders(text: str, want: tuple[str, str, int, int, int | No
         "remind me every day",
         "remind me at 9 to take my vitamins every day at 10",
         "remind me every morning at 9pm to take my vitamins",
+        "remind me every morning at 9 p.m. to take my vitamins",
         "remind me every day at 9 to read $EMAIL_1",
         "remind me at 9 to pay the rent every month",
         "remind me every other day to water the plants",
@@ -230,6 +231,95 @@ def test_a_one_off_reminder_is_still_a_one_off() -> None:
     for text in ("set a reminder for Friday to call the bank", "Remind me Friday to call the bank"):
         draft = parse_job(text, now=NOW)
         assert draft is not None and (draft.prompt, draft.recurrence) == ("call the bank", "once")
+
+
+MOM = "call mom"
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),  # NOW is Tuesday 2026-12-29, 10:00
+    [
+        ("remind me to call mom tomorrow at 9", (MOM, datetime(2026, 12, 30, 9, 0, tzinfo=LOCAL))),
+        ("Remind me to call mom at 9 tomorrow.", (MOM, datetime(2026, 12, 30, 9, 0, tzinfo=LOCAL))),
+        ("remind me to call mom tomorrow", (MOM, datetime(2026, 12, 30, 9, 0, tzinfo=LOCAL))),
+        ("remind me to call mom today at 5pm", (MOM, datetime(2026, 12, 29, 17, 0, tzinfo=LOCAL))),
+        ("can you remind me to call mom on Friday at 5pm", (MOM, datetime(2027, 1, 1, 17, 0, tzinfo=LOCAL))),
+        ("remind me to call mom this friday evening", (MOM, datetime(2027, 1, 1, 18, 0, tzinfo=LOCAL))),
+        ("remind me to call mom on Tuesday at 9", (MOM, datetime(2027, 1, 5, 9, 0, tzinfo=LOCAL))),
+        ("remind me on Friday to call mom", (MOM, datetime(2027, 1, 1, 9, 0, tzinfo=LOCAL))),
+        ("remind me on Friday at 5pm to call mom", (MOM, datetime(2027, 1, 1, 17, 0, tzinfo=LOCAL))),
+        ("remind me at 5pm on Friday to call mom", (MOM, datetime(2027, 1, 1, 17, 0, tzinfo=LOCAL))),
+        ("remind me tomorrow evening at 7 to call mom", (MOM, datetime(2026, 12, 30, 19, 0, tzinfo=LOCAL))),
+        ("remind me on Friday about the bins", ("the bins", datetime(2027, 1, 1, 9, 0, tzinfo=LOCAL))),
+        ("create a reminder to call mom tomorrow at 9", (MOM, datetime(2026, 12, 30, 9, 0, tzinfo=LOCAL))),
+        # The day before the task wins; a day inside the task stays in it.
+        (
+            "remind me tomorrow to pack for Friday",
+            ("pack for Friday", datetime(2026, 12, 30, 9, 0, tzinfo=LOCAL)),
+        ),
+    ],
+)
+def test_one_off_reminders_with_the_day_first_or_last(text: str, want: tuple[str, datetime]) -> None:
+    draft = parse_job(text, now=NOW)
+    assert draft is not None
+    assert (draft.prompt, draft.next_run_at_ms) == (want[0], int(want[1].timestamp() * 1000))
+    assert (draft.kind, draft.recurrence, draft.needs_model) == ("reminder", "once", False)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "remind me to pay the rent by Friday",
+        "remind me to pack for tomorrow",
+        "remind me to call mom next Friday",
+        "remind me to call mom the day after tomorrow",
+        "remind me to call mom a week from Friday",
+        "remind me to call mom on Fridays",
+        "remind me to call mom on Friday the 13th",
+        "remind me to pay the rent on the 5th at 9",
+        "remind me to call mom today at 9",  # already past
+        "remind me at 9 on Friday at 10 to call mom",
+        "remind me what we said on Friday",
+        "remind me of what we said on Friday",
+        "remind me to read $EMAIL_1 tomorrow at 9",
+        "remind me on Friday",
+    ],
+)
+def test_never_the_wrong_day(text: str) -> None:
+    assert parse_job(text, now=NOW) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("remind me tomorrow at 9 p.m. to call mom", (MOM, "once", 21, 0)),
+        ("remind me tomorrow at 9 a.m. to call mom", (MOM, "once", 9, 0)),
+        ("Remind me to call mom tomorrow at 9:30 P.M.", (MOM, "once", 21, 30)),
+        ("remind me to call mom at 9 p.m. tomorrow", (MOM, "once", 21, 0)),
+        ("remind me at 12 a.m. to call mom", (MOM, "once", 0, 0)),
+        ("remind me every day at 9 p.m. to call mom", (MOM, "daily", 21, 0)),
+        ("remind me every evening at 7 p.m. to call mom", (MOM, "daily", 19, 0)),
+        ("remind me to call mom every Friday at 5 p.m.", (MOM, "weekly", 17, 0)),
+        ("Every weekday at 6 p.m., tell me the weather", ("tell me the weather", "weekdays", 18, 0)),
+        ("every day at 6 p.m. give me a briefing", ("Give me a briefing", "daily", 18, 0)),
+        # A time inside the task keeps the words as said.
+        ("remind me tomorrow to catch the 9 p.m. train", ("catch the 9 p.m. train", "once", 9, 0)),
+    ],
+)
+def test_a_m_and_p_m_with_periods(text: str, want: tuple[str, str, int, int]) -> None:
+    draft = parse_job(text, now=NOW)
+    assert draft is not None
+    assert (draft.prompt, draft.recurrence, draft.hour, draft.minute) == want
+
+
+def test_a_one_off_reminder_needs_no_model() -> None:
+    for text, slot in (
+        ("remind me to call mom tomorrow at 9", " 09:00."),
+        ("remind me on Friday to call mom", " Friday 09:00."),
+    ):
+        replies, model, stored = _said(text)
+        assert replies[0].startswith("I can schedule that for ") and slot in replies[0]
+        assert (model, stored) == (0, 1)
 
 
 def test_the_reply_says_that_and_how_it_repeats() -> None:

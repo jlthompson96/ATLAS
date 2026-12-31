@@ -13,7 +13,16 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Final, Literal
 
-from atlas.jobs.schedule import DEFAULT_HOUR, DEFAULT_MINUTE, WEEKDAYS, Recurrence, local_now, next_run_at, to_ms
+from atlas.jobs.schedule import (
+    DEFAULT_HOUR,
+    DEFAULT_MINUTE,
+    WEEKDAYS,
+    Recurrence,
+    at_local,
+    local_now,
+    next_run_at,
+    to_ms,
+)
 
 Kind = Literal["reminder", "briefing"]
 
@@ -26,7 +35,7 @@ _LEAD: Final = re.compile(
 )
 _TRAIL: Final = re.compile(r"[\s.!?]+$")
 _LOOKS: Final = re.compile(
-    r"\b(?:remind me\s+(?:today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|at\s+\d)|"
+    r"\b(?:remind me\s+(?:on\s+)?(?:today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|at\s+\d)|"
     r"every weekday|every day|every monday|every tuesday|every wednesday|"
     r"every thursday|every friday|every saturday|every sunday|give me a briefing)\b",
     re.IGNORECASE,
@@ -37,7 +46,7 @@ _REMIND: Final = re.compile(
 )
 _BRIEF: Final = re.compile(
     r"^(?:every\s+(?P<rec>weekday|day|monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
-    r"(?:\s+at\s+(?P<time>\d{1,2}(?::\d{2})?\s*(?:am|pm)?))?"
+    r"(?:\s+at\s+(?P<time>\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?))?"
     r"\s*[,:]?\s*(?:give me a briefing|brief me|a briefing)(?:\s+(?:on|about)\s+(?P<topic>.+))?)$",
     re.IGNORECASE,
 )
@@ -54,7 +63,7 @@ _CREATE_LINK: Final = re.compile(r"^\s*[,:]?\s*(?:for\s+me\b\s*)?(?:(?:to|that|f
 _EVERY: Final = (
     r"every\s+(?P<rec>weekday|day|monday|tuesday|wednesday|thursday|friday|saturday|sunday|morning|evening|night)"
     r"(?:\s+(?P<part>morning|evening|night))?"
-    r"(?:\s+at\s+(?P<time>\d{1,2}(?::\d{2})?\s*(?:am|pm)?))?"
+    r"(?:\s+at\s+(?P<time>\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?))?"
 )
 _TASK: Final = r"(?P<task>(?:(?:tell|give|show|read)\s+me|brief\s+me|a\s+briefing)\b.*?)"
 _EVERY_FIRST: Final = re.compile(rf"^{_EVERY}\s*[,:]?\s+{_TASK}$", re.IGNORECASE)
@@ -65,12 +74,29 @@ _BRIEFING_TASK: Final = re.compile(
 # Repeating reminders. "to" (or "about") is required: "remind me what we do every day" is recall, not a job.
 _LINK: Final = r"(?:to|that|about|of)\s+"
 _REMIND_EVERY: Final = re.compile(
-    rf"^remind\s+me\s+(?:at\s+(?P<early>\d{{1,2}}(?::\d{{2}})?\s*(?:am|pm)?)\s+)?{_EVERY}\s*,?\s+{_LINK}(?P<task>.+)$",
+    rf"^remind\s+me\s+(?:at\s+(?P<early>\d{{1,2}}(?::\d{{2}})?\s*(?:[ap]\.?m\.?)?)\s+)?{_EVERY}\s*,?\s+{_LINK}(?P<task>.+)$",
     re.IGNORECASE,
 )
 _EVERY_REMIND: Final = re.compile(rf"^{_EVERY}\s*,?\s+remind\s+me\s+{_LINK}(?P<task>.+)$", re.IGNORECASE)
 _REMIND_LAST: Final = re.compile(
-    rf"^remind\s+me\s+(?:at\s+(?P<early>\d{{1,2}}(?::\d{{2}})?\s*(?:am|pm)?)\s+)?{_LINK}(?P<task>.+?)\s*,?\s+{_EVERY}$",
+    rf"^remind\s+me\s+(?:at\s+(?P<early>\d{{1,2}}(?::\d{{2}})?\s*(?:[ap]\.?m\.?)?)\s+)?{_LINK}(?P<task>.+?)\s*,?\s+{_EVERY}$",
+    re.IGNORECASE,
+)
+# One-off reminders with the day before or after the task. A day is required: "at 9" alone at the end could belong
+# to a date this grammar does not read ("on the 5th at 9").
+_ONCE: Final = (
+    r"(?:at\s+(?P<early>\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?)\s+)?(?:(?:on|this)\s+)?"
+    r"(?P<day>today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
+    r"(?:\s+(?P<part>morning|evening|night))?"
+    r"(?:\s+at\s+(?P<time>\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?))?"
+)
+_REMIND_ONCE: Final = re.compile(rf"^remind\s+me\s+{_ONCE}\s*,?\s+{_LINK}(?P<task>.+)$", re.IGNORECASE)
+_ONCE_LAST: Final = re.compile(rf"^remind\s+me\s+to\s+(?P<task>.+?)\s*,?\s+{_ONCE}$", re.IGNORECASE)
+# The day belongs to the task, or means another date: "pay rent by Friday", "call mom next Friday", "the day after
+# tomorrow", "in two weeks on Friday".
+_NOT_THE_DAY: Final = re.compile(
+    r"\b(?:for|by|before|until|till|since|from|after|about|of|to|with|between|and|or|than|through|"
+    r"next|last|every|each|the|a|black|good|weeks?|months?)$",
     re.IGNORECASE,
 )
 _OTHER_REPEAT: Final = re.compile(
@@ -79,13 +105,13 @@ _OTHER_REPEAT: Final = re.compile(
 _PART_HOUR: Final = {"morning": 8, "evening": 18, "night": 21}
 _WHEN: Final = re.compile(
     r"^(?:(?P<day>today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
-    r"(?:\s+at\s+(?P<time1>\d{1,2}(?::\d{2})?\s*(?:am|pm)?))?"
-    r"|at\s+(?P<time2>\d{1,2}(?::\d{2})?\s*(?:am|pm)?))"
+    r"(?:\s+at\s+(?P<time1>\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?))?"
+    r"|at\s+(?P<time2>\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?))"
     r"(?:\s+to\s+|\s+)(?P<text>.+)$",
     re.IGNORECASE,
 )
 _TIME: Final = re.compile(
-    r"^(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<ampm>am|pm)?$",
+    r"^(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<ampm>[ap]\.?m\.?)?$",
     re.IGNORECASE,
 )
 
@@ -169,6 +195,13 @@ def parse_job(text: str, *, now: datetime | None = None) -> JobDraft | None:
     repeat = _REMIND_EVERY.match(body) or _EVERY_REMIND.match(body) or _REMIND_LAST.match(body)
     if repeat is not None:
         return _repeating_reminder(repeat, source=text, now=stamp)
+    once = _REMIND_ONCE.match(body)
+    if once is None:
+        once = _ONCE_LAST.match(body)
+        if once is not None and _NOT_THE_DAY.search(once.group("task")):
+            return None
+    if once is not None:
+        return _one_off(once, source=text, now=stamp)
     remind = _REMIND.match(body)
     if remind is not None:
         return _reminder(remind.group("body"), source=text, now=stamp)
@@ -275,6 +308,25 @@ def _repeating_reminder(match: re.Match[str], *, source: str, now: datetime) -> 
     return _repeat(task, rec_word, clock, source=source, now=now, kind="reminder")
 
 
+def _one_off(match: re.Match[str], *, source: str, now: datetime) -> JobDraft | None:
+    """For "remind me on Friday to ..." and "remind me to ... tomorrow at 9"."""
+    early, late = match.group("early"), match.group("time")
+    if early and late:
+        return None  # two times
+    clock = _part_clock(early or late, (match.group("part") or "").casefold(), DEFAULT_HOUR)
+    task = match.group("task").strip(" ,")
+    if clock is None or not MIN_PROMPT <= len(task) <= MAX_PROMPT:
+        return None
+    hour, minute = clock
+    day = match.group("day").casefold()
+    if day in WEEKDAYS:
+        weekday = WEEKDAYS[day]
+        nxt = next_run_at(now, recurrence="once", hour=hour, minute=minute, weekday=weekday)
+        return _once(task, source, hour, minute, weekday, to_ms(nxt))
+    nxt = at_local(now + timedelta(days=1 if day == "tomorrow" else 0), hour, minute)
+    return _once(task, source, hour, minute, None, to_ms(nxt)) if nxt > now else None
+
+
 def _slot(match: re.Match[str], raw: str | None, *, default: int) -> tuple[str, tuple[int, int]] | None:
     """The repeat word and the time. "Every morning" is every day, in the morning."""
     rec_word = match.group("rec").casefold()
@@ -295,7 +347,7 @@ def _part_clock(raw: str | None, part: str, default: int) -> tuple[int, int] | N
     if clock is None or not part:
         return clock
     hour, minute = clock
-    explicit = raw.strip()[-1].casefold() == "m"
+    explicit = raw.strip().rstrip(".")[-1].casefold() == "m"
     if part == "morning":
         return clock if hour < 12 else None
     if explicit or hour > 12:
@@ -396,7 +448,7 @@ def _parse_time(raw: str | None) -> tuple[int, int] | None:
         return None
     hour = int(match.group("hour"))
     minute = int(match.group("minute") or 0)
-    ampm = (match.group("ampm") or "").casefold()
+    ampm = (match.group("ampm") or "").casefold().replace(".", "")
     if minute > 59:
         return None
     if ampm:
