@@ -181,6 +181,7 @@ from atlas.core.writing_route import acknowledgement, match_writing_request
 from atlas.jobs.parse import (
     JobDraft,
     asks_for_a_job,
+    asks_for_an_impossible_job,
     asks_for_another_repeat,
     looks_like_job,
     parse_job,
@@ -1952,6 +1953,11 @@ class ControlServer:
             if privacy:
                 return f"I don't schedule jobs in privacy mode{sir}."
             return f"I can repeat a reminder every day, every weekday, or every week on a named day like Friday{sir}."
+        if asks_for_an_impossible_job(text):
+            return (
+                f"I can't schedule that{sir}. On a schedule I can remind you of something, or give you a briefing such "
+                "as the weather. I have no news source for jobs, and I can't post or send anything without you."
+            )
         draft = parse_job(text, now=datetime.fromtimestamp(self._clock() / 1000).astimezone())
         if draft is None and looks_like_job(text) and not privacy and self._llm is not None and self._llm_up():
             draft = await self._parse_job_with_model(text)
