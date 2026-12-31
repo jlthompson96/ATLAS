@@ -2,11 +2,11 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.23.0" as const;
+export const SCHEMA_REVISION = "1.24.0" as const;
 
-export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail","memory.exported","memory.listed","history.found","skill.listed","memory.review.listed","job.listed","job.notice","learning.timeline.listed"] as const;
+export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail","memory.exported","memory.listed","history.found","skill.listed","memory.review.listed","job.listed","job.notice","learning.timeline.listed","health.listed"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
-export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","health.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke","task.trail.get","memory.export","memory.list","memory.forget","memory.pin","memory.edit","memory.settings","memory.wipe","history.search","history.forget","history.wipe","skill.list","skill.approve","skill.edit","skill.reject","skill.disable","skill.delete","memory.review.list","memory.review.approve","memory.review.reject","job.list","job.approve","job.edit","job.pause","job.reject","job.delete","skill.restore","skill.duplicate.dismiss","learning.timeline"] as const;
+export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide","task.kill","killswitch.all","privacy.set","portfolio.unlock","layout.save","clock.ping","sync.request","stepup.verify","activity.ping","ptt.audio","portfolio.import","portfolio.import.decide","portfolio.alert_rule","google.reauth","health.reauth","markets.refresh","pairing.create","pairing.cancel","device.list","device.revoke","task.trail.get","memory.export","memory.list","memory.forget","memory.pin","memory.edit","memory.settings","memory.wipe","history.search","history.forget","history.wipe","skill.list","skill.approve","skill.edit","skill.reject","skill.disable","skill.delete","memory.review.list","memory.review.approve","memory.review.reject","job.list","job.approve","job.edit","job.pause","job.reject","job.delete","skill.restore","skill.duplicate.dismiss","learning.timeline","health.get","health.settings"] as const;
 export type ClientType = (typeof CLIENT_TYPES)[number];
 
 /** Fields that must never be logged (x-atlas-sensitive). */
@@ -1205,6 +1205,78 @@ export type JobNotice = {
   text: string;
 };
 
+/** Since 1.24.0 (proposal 2026-12-30-system-health). Turn Discord health alerts on or off. Remote device only (FORBIDDEN_DEVICE on the kiosk). Allowed in privacy mode. A step-up token spent once (STEP_UP_REQUIRED). */
+export type HealthSettingsSet = {
+  alerts_enabled: boolean;
+  step_up_token: string;
+};
+
+/** Since 1.24.0. One health incident. message is omitted on the kiosk. Never conversation content. */
+export type HealthIncident = {
+  id: string;
+  kind: "hostd_unreachable" | "wireguard_down" | "llm_failing" | "job_given_up" | "disk_low" | "pi_overheat";
+  level: "warn" | "bad";
+  started_at: EpochMs;
+  recovered_at?: EpochMs;
+  message?: string;
+};
+
+/** Since 1.24.0. Answers health.get. To the asking device only; never in sync.snapshot. Allowed in privacy mode. The kiosk receives reduced: true (no store sizes, job ids, Discord details, incident messages, or settings). */
+export type HealthListed = {
+  overall: "ok" | "warn" | "bad";
+  reduced: boolean;
+  collected_at: EpochMs;
+  pi: {
+    uptime_s?: number;
+    cpu_pct: Pct;
+    ram_pct: Pct;
+    temp_c?: number;
+    throttled?: boolean;
+    disk_free_mb?: number;
+    disk_total_mb?: number;
+    stores?: ({
+      name: string;
+      bytes: number;
+    })[];
+  };
+  desktop: {
+    power: "asleep" | "waking" | "up" | "unknown";
+    hostd: "reachable" | "unreachable" | "unknown";
+    expected_up: boolean;
+  };
+  tunnel: {
+    interface: "up" | "down" | "unknown";
+    last_handshake_at?: EpochMs;
+    last_contact_at?: EpochMs;
+  };
+  llm: {
+    service: "ready" | "loading" | "degraded" | "busy" | "signed_out" | "down" | "unknown";
+    model_loaded?: string;
+    latency_p50_ms?: number;
+    latency_p95_ms?: number;
+    latency_samples: number;
+  };
+  jobs: {
+    failed_count: number;
+    given_up_count: number;
+    recent?: ({
+      id: string;
+      last_status: string;
+      last_run_at?: EpochMs;
+    })[];
+  };
+  discord: {
+    configured: boolean;
+    owner_channel?: boolean;
+    last_ok?: boolean;
+  };
+  incidents: HealthIncident[];
+  settings?: {
+    alerts_enabled: boolean;
+    discord_configured: boolean;
+  };
+};
+
 /** Payload type of each server -> client event. */
 export interface ServerPayloads {
   "state.changed": StateChanged;
@@ -1239,6 +1311,7 @@ export interface ServerPayloads {
   "job.listed": JobListed;
   "job.notice": JobNotice;
   "learning.timeline.listed": LearningTimelineListed;
+  "health.listed": HealthListed;
 }
 
 /** Payload type of each client -> server message. */
@@ -1296,4 +1369,6 @@ export interface ClientPayloads {
   "skill.restore": SkillRestore;
   "skill.duplicate.dismiss": SkillDuplicateDismiss;
   "learning.timeline": LearningTimeline;
+  "health.get": Empty;
+  "health.settings": HealthSettingsSet;
 }

@@ -3,7 +3,7 @@
   "$id": "urn:atlas:contracts:events:v1",
   "title": "ATLAS backend <-> HUD event stream, v1",
   "description": "Every WebSocket text frame on /ws/events is one JSON envelope. Validate server->client frames against #/$defs/ServerMessage and client->server frames against #/$defs/ClientMessage. Source: PLAN.md §4.5. Versioning rules: contracts/README.md.",
-  "x-atlas-schema-revision": "1.23.0",
+  "x-atlas-schema-revision": "1.24.0",
   "oneOf": [
     { "$ref": "#/$defs/ServerMessage" },
     { "$ref": "#/$defs/ClientMessage" }
@@ -41,7 +41,7 @@
                 "tts.audio", "portfolio.preview", "google.reauth.state", "health.reauth.state",
                 "pairing.code", "pairing.redeemed", "devices.listed", "task.trail",
                 "memory.exported", "memory.listed", "history.found", "skill.listed", "memory.review.listed",
-                "job.listed", "job.notice", "learning.timeline.listed"
+                "job.listed", "job.notice", "learning.timeline.listed", "health.listed"
               ]
             }
           }
@@ -77,7 +77,8 @@
         { "if": { "properties": { "type": { "const": "memory.review.listed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/MemoryReviewListed" } } } },
         { "if": { "properties": { "type": { "const": "job.listed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/JobListed" } } } },
         { "if": { "properties": { "type": { "const": "job.notice" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/JobNotice" } } } },
-        { "if": { "properties": { "type": { "const": "learning.timeline.listed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/LearningTimelineListed" } } } }
+        { "if": { "properties": { "type": { "const": "learning.timeline.listed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/LearningTimelineListed" } } } },
+        { "if": { "properties": { "type": { "const": "health.listed" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/HealthListed" } } } }
       ]
     },
 
@@ -100,7 +101,8 @@
                 "skill.list", "skill.approve", "skill.edit", "skill.reject", "skill.disable", "skill.delete",
                 "memory.review.list", "memory.review.approve", "memory.review.reject",
                 "job.list", "job.approve", "job.edit", "job.pause", "job.reject", "job.delete",
-                "skill.restore", "skill.duplicate.dismiss", "learning.timeline"
+                "skill.restore", "skill.duplicate.dismiss", "learning.timeline",
+                "health.get", "health.settings"
               ]
             }
           }
@@ -157,7 +159,9 @@
         { "if": { "properties": { "type": { "const": "job.delete" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/JobDelete" } } } },
         { "if": { "properties": { "type": { "const": "skill.restore" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/SkillRestore" } } } },
         { "if": { "properties": { "type": { "const": "skill.duplicate.dismiss" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/SkillDuplicateDismiss" } } } },
-        { "if": { "properties": { "type": { "const": "learning.timeline" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/LearningTimeline" } } } }
+        { "if": { "properties": { "type": { "const": "learning.timeline" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/LearningTimeline" } } } },
+        { "if": { "properties": { "type": { "const": "health.get" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/Empty" } } } },
+        { "if": { "properties": { "type": { "const": "health.settings" } } }, "then": { "properties": { "payload": { "$ref": "#/$defs/HealthSettingsSet" } } } }
       ]
     },
 
@@ -1698,6 +1702,119 @@
         "kind": { "enum": ["reminder", "briefing", "failed", "missed"] },
         "level": { "enum": ["info", "warn"] },
         "text": { "type": "string", "minLength": 1, "maxLength": 200, "x-atlas-sensitive": true }
+      }
+    },
+    "HealthSettingsSet": {
+      "type": "object", "additionalProperties": false, "required": ["alerts_enabled", "step_up_token"],
+      "description": "Since 1.24.0 (proposal 2026-12-30-system-health). Turn Discord health alerts on or off. Remote device only (FORBIDDEN_DEVICE on the kiosk). Allowed in privacy mode. A step-up token spent once (STEP_UP_REQUIRED).",
+      "properties": {
+        "alerts_enabled": { "type": "boolean" },
+        "step_up_token": { "type": "string", "pattern": "^[A-Za-z0-9_-]{16,128}$", "x-atlas-sensitive": true }
+      }
+    },
+    "HealthIncident": {
+      "type": "object", "additionalProperties": false, "required": ["id", "kind", "level", "started_at"],
+      "description": "Since 1.24.0. One health incident. message is omitted on the kiosk. Never conversation content.",
+      "properties": {
+        "id": { "type": "string", "pattern": "^health:incident/[0-9]{1,12}$" },
+        "kind": { "enum": ["hostd_unreachable", "wireguard_down", "llm_failing", "job_given_up", "disk_low", "pi_overheat"] },
+        "level": { "enum": ["warn", "bad"] },
+        "started_at": { "$ref": "#/$defs/EpochMs" },
+        "recovered_at": { "$ref": "#/$defs/EpochMs" },
+        "message": { "type": "string", "minLength": 1, "maxLength": 200 }
+      }
+    },
+    "HealthListed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["overall", "reduced", "collected_at", "pi", "desktop", "tunnel", "llm", "jobs", "discord", "incidents"],
+      "description": "Since 1.24.0. Answers health.get. To the asking device only; never in sync.snapshot. Allowed in privacy mode. The kiosk receives reduced: true (no store sizes, job ids, Discord details, incident messages, or settings).",
+      "properties": {
+        "overall": { "enum": ["ok", "warn", "bad"] },
+        "reduced": { "type": "boolean" },
+        "collected_at": { "$ref": "#/$defs/EpochMs" },
+        "pi": {
+          "type": "object", "additionalProperties": false, "required": ["cpu_pct", "ram_pct"],
+          "properties": {
+            "uptime_s": { "type": "integer", "minimum": 0 },
+            "cpu_pct": { "$ref": "#/$defs/Pct" },
+            "ram_pct": { "$ref": "#/$defs/Pct" },
+            "temp_c": { "type": "number" },
+            "throttled": { "type": "boolean" },
+            "disk_free_mb": { "type": "number", "minimum": 0 },
+            "disk_total_mb": { "type": "number", "minimum": 0 },
+            "stores": {
+              "type": "array", "maxItems": 12,
+              "items": {
+                "type": "object", "additionalProperties": false, "required": ["name", "bytes"],
+                "properties": {
+                  "name": { "type": "string", "maxLength": 64 },
+                  "bytes": { "type": "integer", "minimum": 0 }
+                }
+              }
+            }
+          }
+        },
+        "desktop": {
+          "type": "object", "additionalProperties": false, "required": ["power", "hostd", "expected_up"],
+          "properties": {
+            "power": { "enum": ["asleep", "waking", "up", "unknown"] },
+            "hostd": { "enum": ["reachable", "unreachable", "unknown"] },
+            "expected_up": { "type": "boolean" }
+          }
+        },
+        "tunnel": {
+          "type": "object", "additionalProperties": false, "required": ["interface"],
+          "properties": {
+            "interface": { "enum": ["up", "down", "unknown"] },
+            "last_handshake_at": { "$ref": "#/$defs/EpochMs" },
+            "last_contact_at": { "$ref": "#/$defs/EpochMs" }
+          }
+        },
+        "llm": {
+          "type": "object", "additionalProperties": false, "required": ["service", "latency_samples"],
+          "properties": {
+            "service": { "enum": ["ready", "loading", "degraded", "busy", "signed_out", "down", "unknown"] },
+            "model_loaded": { "type": "string", "maxLength": 100 },
+            "latency_p50_ms": { "type": "integer", "minimum": 0 },
+            "latency_p95_ms": { "type": "integer", "minimum": 0 },
+            "latency_samples": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "jobs": {
+          "type": "object", "additionalProperties": false, "required": ["failed_count", "given_up_count"],
+          "properties": {
+            "failed_count": { "type": "integer", "minimum": 0 },
+            "given_up_count": { "type": "integer", "minimum": 0 },
+            "recent": {
+              "type": "array", "maxItems": 8,
+              "items": {
+                "type": "object", "additionalProperties": false, "required": ["id", "last_status"],
+                "properties": {
+                  "id": { "type": "string", "pattern": "^job:row/[0-9]{1,12}$" },
+                  "last_status": { "type": "string", "maxLength": 32 },
+                  "last_run_at": { "$ref": "#/$defs/EpochMs" }
+                }
+              }
+            }
+          }
+        },
+        "discord": {
+          "type": "object", "additionalProperties": false, "required": ["configured"],
+          "properties": {
+            "configured": { "type": "boolean" },
+            "owner_channel": { "type": "boolean" },
+            "last_ok": { "type": "boolean" }
+          }
+        },
+        "incidents": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/HealthIncident" } },
+        "settings": {
+          "type": "object", "additionalProperties": false, "required": ["alerts_enabled", "discord_configured"],
+          "properties": {
+            "alerts_enabled": { "type": "boolean" },
+            "discord_configured": { "type": "boolean" }
+          }
+        }
       }
     }
   }

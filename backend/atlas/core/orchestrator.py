@@ -35,6 +35,7 @@ from typing import Any, Final
 from atlas.audit.client import AuditError
 from atlas.core.auditing import AuditSink, tool_call_record
 from atlas.core.claims import NO_ACTION_REPLY, NO_WRITING_REPLY, claims_unmade_action, claims_unstarted_writing
+from atlas.core.health.latency import record_turn_ms
 from atlas.core.pending import MAX_REFUSAL_DETAIL, ProposalFailed
 from atlas.core.persona import DEFAULT_PERSONA, compose_system_prompt
 from atlas.core.pin import valid_pin
@@ -401,6 +402,7 @@ class Orchestrator:
         text: list[str] = []
         calls: list[ToolCall] = []
         usage = None
+        started = self._monotonic()
         try:
             async with asyncio.timeout(max(remaining, 0.001)):
                 async for delta in self._backend.chat(
@@ -418,6 +420,7 @@ class Orchestrator:
             raise _Stop(Phase.FAILED, "LLM_AUTH_FAILED") from None
         except LLMError:
             raise _Stop(Phase.FAILED, "LLM_ERROR") from None
+        record_turn_ms((self._monotonic() - started) * 1000.0)
         rc.steps += 1
         out = "".join(text)
         if usage is not None:

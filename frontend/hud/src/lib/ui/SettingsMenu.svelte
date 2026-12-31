@@ -18,6 +18,7 @@
   import LayoutEditor from './LayoutEditor.svelte';
   import MemoryTab from './MemoryTab.svelte';
   import JobsTab from './JobsTab.svelte';
+  import HealthTab from './HealthTab.svelte';
   import LearningTab from './LearningTab.svelte';
   import SkillsTab from './SkillsTab.svelte';
   import { downloadMarkdown } from './download';
@@ -29,7 +30,7 @@
 
   let editing = $state(false);
   let devicesOpen = $state(false);
-  let tab = $state<'display' | 'activity' | 'memory' | 'skills' | 'jobs' | 'learning'>('display');
+  let tab = $state<'display' | 'activity' | 'memory' | 'skills' | 'jobs' | 'learning' | 'health'>('display');
   const pendingSkills = $derived(store.skills?.pending_count ?? 0);
   const pendingJobs = $derived(store.jobs?.pending_count ?? 0);
   const pendingMemories = $derived(store.pendingMemories?.pending_count ?? 0);
@@ -98,7 +99,7 @@
 {:else if devicesOpen}
   <DevicesDialog onclose={() => (devicesOpen = false)} />
 {:else}
-  <Modal id="settings" title="Settings" {onclose} {xwide}>
+  <Modal id="settings" title="Settings" {onclose} wide={tab !== 'activity'} {xwide}>
     <div class="tabs" role="tablist" aria-label="Settings sections">
       <button
         type="button"
@@ -154,6 +155,18 @@
           onclick={() => (tab = 'learning')}
         >
           Learning
+        </button>
+      {/if}
+      {#if store.canSeeHealth}
+        <button
+          type="button"
+          class="tab"
+          class:on={tab === 'health'}
+          role="tab"
+          aria-selected={tab === 'health'}
+          onclick={() => (tab = 'health')}
+        >
+          Health
         </button>
       {/if}
       {#if store.canManageJobs}
@@ -259,6 +272,8 @@
       <SkillsTab />
     {:else if tab === 'jobs'}
       <JobsTab />
+    {:else if tab === 'health'}
+      <HealthTab />
     {:else if tab === 'learning'}
       <LearningTab />
     {:else}
@@ -283,6 +298,7 @@
 <style>
   .tabs {
     display: flex;
+    flex-wrap: wrap;
     gap: 4px;
     margin-bottom: 10px;
     border-bottom: 1px solid var(--line, rgba(120, 160, 190, 0.25));

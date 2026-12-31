@@ -18,6 +18,7 @@ import type {
   LearningTimelineListed,
   JobListed,
   JobEdit,
+  HealthListed,
   MemoryListed,
   MemoryReviewListed,
   MemorySettingsSet,
@@ -221,6 +222,11 @@ export class HudStore {
    * Job ids and statuses kept in privacy mode so pause, reject and delete can still run.
    */
   jobCleanup = $state<{ id: string; status: 'pending' | 'active' | 'paused' | 'done' }[] | null>(null);
+  /**
+   * System health (events.v1 1.24.0). Allowed in privacy mode: no conversation content.
+   * The kiosk receives a reduced snapshot.
+   */
+  health = $state<HealthListed | null>(null);
   /** Resolves the in-flight memory export. The markdown is not kept on the store. */
   private exportWait: ((file: MemoryExportFile | null) => void) | null = null;
   pttActive = $state(false);
@@ -477,6 +483,9 @@ export class HudStore {
           this.skills = msg.payload;
           this.rememberSkillCleanup();
         }
+        break;
+      case 'health.listed':
+        this.health = msg.payload;
         break;
       case 'job.listed':
         if (this.privacy.on) {
@@ -1310,6 +1319,25 @@ export class HudStore {
       if (this.pendingCleanup) this.pendingCleanup = this.pendingCleanup.filter((item) => item.id !== id);
     }
     return r;
+  }
+
+  get canSeeHealth(): boolean {
+    return this.device?.role === 'remote' || this.device?.role === 'kiosk';
+  }
+
+  get canChangeHealthSettings(): boolean {
+    return this.device?.role === 'remote';
+  }
+
+  async getHealth(): Promise<Outcome> {
+    return this.ask('health.get', {}, { silent: true });
+  }
+
+  async setHealthAlerts(alerts_enabled: boolean): Promise<Outcome> {
+    if (!this.stepUp || !this.stepUpValid) return fail('STEP_UP_REQUIRED', REQUEST_RESULT_MESSAGES.STEP_UP_REQUIRED ?? 'Enter your PIN.');
+    const token = this.stepUp.token;
+    this.stepUp = null;
+    return this.ask('health.settings', { alerts_enabled, step_up_token: token }, { silent: true });
   }
 
   get canManageJobs(): boolean {

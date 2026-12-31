@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Final
 
+from atlas.core.health.collect import reduce_snapshot
+from atlas.core.health.mock import mock_health_snapshot
 from atlas.core.taint import Provenance, Source, SourceKind, TaintedStr
 from atlas.jobs.parse import parse_job
 from atlas.jobs.store import JobStore, job_payload
@@ -323,6 +325,7 @@ class Session:
         self._skills = mock_skills(self.clock.now)
         self._learning = mock_learning(self.clock.now)
         self._jobs = mock_jobs(self.clock.now)
+        self._health_alerts = True
         self._pair_creates: list[int] = []
         self._failures = {"pin": 0, "passphrase": 0}
         self._client_seq = -1
@@ -1239,6 +1242,32 @@ class Session:
             await self._result(seq, True)
         else:
             await self._result(seq, False, "UNKNOWN_JOB")
+
+    async def _on_health_get(self, seq: int, p: Json) -> None:
+        await self._result(seq, True)
+        snap = mock_health_snapshot(
+            now_ms=self.clock.now(),
+            reduced=self.device["role"] != "remote",
+            alerts_enabled=self._health_alerts,
+        )
+        if self.device["role"] != "remote":
+            snap = reduce_snapshot(snap)
+        await self.emit("health.listed", snap)
+
+    async def _on_health_settings(self, seq: int, p: Json) -> None:
+        if self.device["role"] != "remote":
+            await self._result(seq, False, "FORBIDDEN_DEVICE", "Health settings aren't changed on this device")
+            return
+        if not self._step_up_ok(p.get("step_up_token")):
+            await self._result(seq, False, "STEP_UP_REQUIRED", "Enter your PIN to change health alerts")
+            return
+        self._tokens.pop(str(p["step_up_token"]), None)
+        self._health_alerts = bool(p["alerts_enabled"])
+        await self._result(seq, True)
+        await self.emit(
+            "health.listed",
+            mock_health_snapshot(now_ms=self.clock.now(), reduced=False, alerts_enabled=self._health_alerts),
+        )
 
     async def _on_task_trail_get(self, seq: int, p: Json) -> None:
         """events.v1 1.12.0: a made-up trail for any task the mock knows, shaped by its status and step."""

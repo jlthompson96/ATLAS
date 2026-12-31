@@ -78,6 +78,11 @@ Operations for atlas-ui::
     job.reject       {row}                 delete a pending job
     job.delete       {row}                 delete any job
 
+    System health (proposal 2026-12-30). atlas-ui has checked the device, the rate limit, and for settings the PIN:
+
+    health.get       {}                    the snapshot -> {overall, reduced, ...}
+    health.settings  {alerts_enabled}      Discord break/recover alerts on or off
+
 A voice turn runs listening -> thinking -> speaking -> idle. Core never sees audio: atlas-ui records, has
 atlas-voice transcribe, and speaks every assistant ``transcript.final`` with ``source: "voice"`` to the device that
 asked. ``voice.start`` during ``speaking`` is barge-in. If ``voice.spoken`` never comes, core leaves ``speaking`` on
@@ -158,6 +163,7 @@ from atlas.core.discord_channel import (
     reply_is_sensitive,
     topic_is_sensitive,
 )
+from atlas.core.health.monitor import HealthMonitor
 from atlas.core.health_figures import HealthFiguresRefused
 from atlas.core.hoststatus import llm_ready
 from atlas.core.orchestrator import Orchestrator, Phase
@@ -267,6 +273,8 @@ UI_OPS: Final = frozenset(
         "job.pause",
         "job.reject",
         "job.delete",
+        "health.get",
+        "health.settings",
         "privacy.announce",
         "killswitch.all",
         "voice.start",
@@ -673,6 +681,19 @@ class ControlServer:
             self._jobs = JobStore(":memory:", clock_ms)
         self._job_stop = asyncio.Event()
         self._job_task: asyncio.Task[None] | None = None
+        persist_health = memory_settings_dir is not None
+        health_dir = memory_settings_dir if persist_health else None
+        self._health = HealthMonitor(
+            clock_ms=clock_ms,
+            host=lambda: self._hub.model.host,
+            jobs=self._jobs,
+            state_dir=health_dir,
+            discord_configured=lambda: self._discord_owner is not None,
+            send_dm=self._health_dm,
+            persist=persist_health,
+        )
+        self._health_stop = asyncio.Event()
+        self._health_task: asyncio.Task[None] | None = None
         self._job_runner = JobRunner(
             self._jobs,
             orchestrator=orchestrator,
@@ -811,6 +832,8 @@ class ControlServer:
         self._curator_task = asyncio.ensure_future(self._curator_loop())
         self._job_stop = asyncio.Event()
         self._job_task = asyncio.ensure_future(self._job_runner.run(self._job_stop))
+        self._health_stop = asyncio.Event()
+        self._health_task = asyncio.ensure_future(self._health.run(self._health_stop))
         log.info("control socket listening on %s", path if path is not None else "the socket from systemd")
 
     async def stop(self) -> None:
@@ -829,6 +852,10 @@ class ControlServer:
         if self._job_task is not None:
             self._job_task.cancel()
             await asyncio.gather(self._job_task, return_exceptions=True)
+        self._health_stop.set()
+        if self._health_task is not None:
+            self._health_task.cancel()
+            await asyncio.gather(self._health_task, return_exceptions=True)
         if self._server is not None:
             self._server.close()
             for writer in list(self._writers):  # wait_closed() waits for open connections: drop them first
@@ -1144,18 +1171,19 @@ class ControlServer:
         self._schedule_discord_resume()
         return {"ok": True}
 
-    async def _send_owner_dm(self, text: str, *, notice: bool) -> None:
+    async def _send_owner_dm(self, text: str, *, notice: bool) -> bool:
         if self.owner_dm_send is not None:
             try:
                 await self.owner_dm_send(text)
             except Exception as exc:
                 log.error("discord: owner DM send failed: %s", type(exc).__name__)
-            return
+                return False
+            return True
         owner = self._discord_owner
         if owner is None:
-            return
+            return False
         try:
-            await self._executor.submit(
+            reply = await self._executor.submit(
                 {
                     "op": "owner.dm",
                     "recipient_id": owner.user_id,
@@ -1165,6 +1193,8 @@ class ControlServer:
             )
         except Exception as exc:
             log.error("discord: owner DM send failed: %s", type(exc).__name__)
+            return False
+        return isinstance(reply, dict) and reply.get("ok") is True
 
     async def _propose_owner_dm(self, *, channel_id: str, content: str, owner_id: str) -> bool:
         if DISCORD_ID_RE.fullmatch(channel_id) is None or not content.strip():
@@ -1816,6 +1846,22 @@ class ControlServer:
         if not digits.isascii() or not digits.isdigit() or len(digits) > 12:
             raise _Refuse("INVALID_MESSAGE")
         return int(digits)
+
+    async def _health_dm(self, text: str) -> bool:
+        return await self._send_owner_dm(text, notice=True)
+
+    async def _op_health_get(self, req: Json) -> Json:
+        reduced = req.get("reduced") is True
+        snap = self._health.snapshot(reduced=reduced)
+        return {"ok": True, **snap}
+
+    async def _op_health_settings(self, req: Json) -> Json:
+        enabled = req.get("alerts_enabled")
+        if not isinstance(enabled, bool):
+            raise _Refuse("INVALID_MESSAGE")
+        settings = self._health.set_settings(enabled)
+        log.info("health: alerts_enabled=%s", settings.alerts_enabled)
+        return {"ok": True, "settings": {**settings.payload(), "discord_configured": self._discord_owner is not None}}
 
     async def _op_job_list(self, req: Json) -> Json:
         jobs, truncated = self._jobs.list_jobs()
