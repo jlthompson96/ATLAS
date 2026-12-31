@@ -204,7 +204,7 @@ never reaches a cloud service. The desktop
 sees only text, and only the context a request needs. A room microphone with "Hey Atlas"
 can come later ([ADR 0003](docs/adr/0003-voice-from-client-device.md)). If the desktop is
 asleep the turn passes through `waking_host`: a Wake-on-LAN packet, the tunnel, the API,
-then the model, each shown on the HUD as it lands. A cold start has 60 seconds before
+then the model, each shown on the HUD as it lands. A cold start has 120 seconds before
 ATLAS gives up gracefully and queues the request.
 
 ### The orb
@@ -401,7 +401,7 @@ cd backend
 |---|---|
 | `conversation` | The warm path: Talk pressed, listening, thinking, speaking, idle |
 | `cold_wake` | Desktop asleep: packet, link, API and model stages over ~16 s |
-| `wake_timeout` | The desktop never finishes waking: the 60 s deadline, `WAKE_FAILED`, an alert |
+| `wake_timeout` | The desktop never finishes waking: the 120 s deadline, `WAKE_FAILED`, an alert |
 | `barge_in` | You interrupt ATLAS mid-sentence |
 | `core_offline` | The model stops answering; a local command still works; recovery |
 | `host_conditions` | Every degraded mode: slow host, VRAM busy, link down, signed out, no microphone |

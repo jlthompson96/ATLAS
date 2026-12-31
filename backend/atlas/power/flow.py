@@ -4,7 +4,7 @@
 
 1. Fast path: the server answers an authenticated ``GET /v1/models`` and the target model is loaded.
 2. Otherwise ask the ``PowerController`` to wake the host (policy checked, audited, packets at
-   0/2/5/10/20 s) and poll once a second until the hard deadline (60 s interactive, 120 s unattended):
+   0/2/5/10/20 s) and poll once a second until the hard deadline (120 s, ADR 0006):
    ``packet`` (nothing answers) -> ``link`` (hostd answers) -> ``api`` (authenticated /v1/models) ->
    ``model`` (a 1-token completion succeeded, the only proof of readiness).
 3. On the way it checks free VRAM through hostd before the model is loaded (D16): too little means
@@ -28,7 +28,7 @@ from typing import Any, Final
 
 from atlas.core.pending import EventSink
 from atlas.llm.interface import LLMBackend, NotReady, ReadinessStage, Ready
-from atlas.power.controller import Clock, HostPowerController
+from atlas.power.controller import WAKE_DEADLINE_S, Clock, HostPowerController
 from atlas.power.hostd import HostdApi, HostdError, HostdForbidden, HostdUnreachable
 from atlas.power.interface import WakeAttempt, WakeReason, WakeRefusal, WakeRefused
 
@@ -201,14 +201,9 @@ class HostGate:
         else:
             attempt = woken
         deadline_s = (
-            attempt.deadline_monotonic - attempt.started_at_monotonic
-            if attempt is not None
-            else self._controller_deadline(reason)
+            attempt.deadline_monotonic - attempt.started_at_monotonic if attempt is not None else WAKE_DEADLINE_S
         )
         return await self._poll_until_ready(attempt, started, deadline_s, request_text)
-
-    def _controller_deadline(self, reason: WakeReason) -> float:
-        return 120.0 if reason is WakeReason.SCHEDULED_RESEARCH else 60.0
 
     async def _fast_path(self) -> bool | HostUnavailable:
         health = await self._backend.health(self._clock.monotonic() + 3.0)

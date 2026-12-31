@@ -101,18 +101,18 @@ def test_ct2_first_event_is_waking_host_at_time_zero() -> None:
     run(r.gate.ensure_ready())
     kind, payload = r.events.events[0]
     assert kind == "state.changed" and payload["state"] == "waking_host"
-    assert payload["wake"] == {"stage": "packet", "elapsed_ms": 0, "deadline_ms": 60_000}
+    assert payload["wake"] == {"stage": "packet", "elapsed_ms": 0, "deadline_ms": 120_000}
 
 
 # --- CT-3 / FI-1: the host never wakes ------------------------------------------------------------------
 
 
-def test_ct3_host_that_never_wakes_fails_at_exactly_60s_and_queues_the_request() -> None:
+def test_ct3_host_that_never_wakes_fails_at_exactly_120s_and_queues_the_request() -> None:
     r = rig()
     result = run(r.gate.ensure_ready(request_text="what's on my calendar"))
     assert isinstance(result, HostUnavailable)
     assert result.code is GateCode.WAKE_FAILED and result.stage is ReadinessStage.PACKET
-    assert abs(result.elapsed_ms - 60_000) <= 1_000
+    assert abs(result.elapsed_ms - 120_000) <= 1_000
     assert result.queued and len(r.gate.queue) == 1
     assert result.line == LINE_WAKE_FAILED
     assert "WAKE_FAILED" in r.events.alerts()
@@ -129,27 +129,27 @@ def test_fi1_local_commands_still_work_with_the_host_off() -> None:
     responder = LocalResponder(r.clock.now, r.controller)
     intent = parse_intent("what time is it")
     assert intent is Intent.TIME
-    assert run(responder.respond(intent)).startswith("It's 10:01 AM")  # 60 s of virtual time passed
+    assert run(responder.respond(intent)).startswith("It's 10:02 AM")  # 120 s of virtual time passed
     status = run(responder.respond(Intent.HOST_STATUS))
     assert "can't reach" in status  # unknown, not claimed asleep: ATLAS never put it to sleep
 
 
-# --- CT-4: 59 s versus 61 s, and a late arrival -------------------------------------------------------------
+# --- CT-4: 119 s versus 121 s, and a late arrival -------------------------------------------------------------
 
 
-def test_ct4_host_ready_at_59s_answers_once() -> None:
+def test_ct4_host_ready_at_119s_answers_once() -> None:
     r = rig()
     t0 = r.clock.t
-    r.world.hostd_up_at, r.world.api_up_at, r.world.model_up_at = t0 + 20, t0 + 40, t0 + 59
+    r.world.hostd_up_at, r.world.api_up_at, r.world.model_up_at = t0 + 20, t0 + 40, t0 + 119
     result = run(r.gate.ensure_ready(request_text="hi"))
     assert isinstance(result, HostReady)
     assert len(r.gate.queue) == 0
 
 
-def test_ct4_host_ready_at_61s_times_out_then_delivers_the_queued_request_exactly_once() -> None:
+def test_ct4_host_ready_at_121s_times_out_then_delivers_the_queued_request_exactly_once() -> None:
     r = rig()
     t0 = r.clock.t
-    r.world.hostd_up_at, r.world.api_up_at, r.world.model_up_at = t0 + 30, t0 + 50, t0 + 61
+    r.world.hostd_up_at, r.world.api_up_at, r.world.model_up_at = t0 + 30, t0 + 50, t0 + 121
     first = run(r.gate.ensure_ready(request_text="remind me to call Dana"))
     assert isinstance(first, HostUnavailable) and first.queued
     assert r.events.states()[-1] == "llm_unreachable"
@@ -185,7 +185,7 @@ def test_fi2_host_dying_at_the_api_stage_times_out_gracefully_without_duplicates
     result = run(r.gate.ensure_ready(request_text="summarize my inbox"))
     assert isinstance(result, HostUnavailable) and result.code is GateCode.WAKE_FAILED
     assert result.stage is ReadinessStage.API  # the last stage reached before the power cut
-    assert abs(result.elapsed_ms - 60_000) <= 1_000
+    assert abs(result.elapsed_ms - 120_000) <= 1_000
     assert len(r.gate.queue) == 1
     # Power returns later: the queued request is delivered once, never re-queued.
     r.clock.advance(100)
@@ -304,7 +304,7 @@ def test_the_status_probe_ends_an_outage_once_without_a_request() -> None:
     """2026-12-07: the model came back but the HUD kept showing the outage until the next request."""
     r = rig()
     t0 = r.clock.t
-    r.world.hostd_up_at, r.world.api_up_at, r.world.model_up_at = t0 + 30, t0 + 50, t0 + 61
+    r.world.hostd_up_at, r.world.api_up_at, r.world.model_up_at = t0 + 30, t0 + 50, t0 + 121
     first = run(r.gate.ensure_ready(request_text="hello"))
     assert isinstance(first, HostUnavailable)
     run(r.gate.note_recovered())  # the host.status round found the model ready
