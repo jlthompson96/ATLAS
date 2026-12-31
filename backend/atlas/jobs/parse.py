@@ -118,6 +118,21 @@ _SOME_DATE: Final = re.compile(
 )
 _TODAY_PART: Final = {"tonight": "night", "this evening": "evening"}
 _BARE_HOUR: Final = re.compile(r"^[1-9]\d?(?::\d{2})?$")  # no am or pm, and not written as 03:00
+# A schedule with work no job can do. Jobs have no news source, no portfolio, and cannot send anything by themselves.
+_ANY_EVERY: Final = re.compile(
+    r"\bevery\s+(?:weekday|day|monday|tuesday|wednesday|thursday|friday|saturday|sunday|morning|evening|night)\b"
+    r"(?:\s+(?:morning|evening|night)\b)?",
+    re.IGNORECASE,
+)
+_EVERY_ENDS: Final = re.compile(_ANY_EVERY.pattern + r"$", re.IGNORECASE)
+_AT_TIME: Final = re.compile(r"\bat\s+\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\b\.?)?", re.IGNORECASE)
+_ACTION: Final = re.compile(
+    r"^(?:post|send|e-?mail|message|dm|publish|share|forward|reply|tweet|buy|sell|order|play|run|turn)\b", re.IGNORECASE
+)
+_SPOKEN_TASK: Final = re.compile(r"^(?:(?:tell|give|show|read|brief|remind)\s+me|a\s+briefing)\b", re.IGNORECASE)
+_NO_SOURCE: Final = re.compile(
+    r"\b(?:news|headlines|my\s+(?:stocks?|shares|portfolio|investments|holdings))\b", re.IGNORECASE
+)
 _OTHER_REPEAT: Final = re.compile(
     r"\bevery\s+(?:other|second|third|few|\d+|minute|hour|week|weekend|month|quarter|year)\b", re.IGNORECASE
 )
@@ -164,6 +179,33 @@ def asks_for_a_job(text: str) -> bool:
     if not text or len(text) > 2000 or "$" in text:
         return False
     return _CREATE.match(_TRAIL.sub("", _body(text))) is not None
+
+
+def asks_for_an_impossible_job(text: str) -> bool:
+    """A schedule and a task are both there, but no job can do the task ("every morning post the news to Discord").
+
+    Without this the model answers, and it has invented reasons. A research schedule is left alone: that is a
+    separate approval the planner can propose.
+    """
+    if not text or len(text) > 2000 or "$" in text:
+        return False
+    body = _TRAIL.sub("", _body(text)).strip()
+    if _ANY_EVERY.search(body) is None or re.search(r"\bresearch\b", body, re.IGNORECASE):
+        return False
+    create = _CREATE.match(body)
+    if create is not None:
+        if create.group("noun").casefold() == "reminder":
+            return False
+        body = body[create.end() :]
+    elif _ANY_EVERY.match(body) is None and _EVERY_ENDS.search(_AT_TIME.sub("", body).strip(" ,")) is None:
+        return False  # the schedule must open or close the request: "post what we do every day in the chat" does not
+    task = " ".join(_AT_TIME.sub(" ", _ANY_EVERY.sub(" ", body)).split())
+    task = re.sub(r"^(?:[\s,:]|(?:for\s+me|to|that|please)\b)+", "", task, flags=re.IGNORECASE).strip(" ,")
+    if _SPOKEN_TASK.match(task):
+        return not task.casefold().startswith("remind") and _NO_SOURCE.search(task) is not None
+    if _ACTION.match(task):
+        return True
+    return create is not None and create.group("noun").casefold() == "job" and len(task.split()) >= 2
 
 
 def asks_for_another_repeat(text: str) -> bool:

@@ -14,7 +14,7 @@ import pytest
 from atlas.core.cli import main
 from atlas.core.control import UI_OPS, SameUserPeers
 from atlas.core.fake_llm import ScriptedBackend, text_turn
-from atlas.jobs.parse import asks_for_a_job, looks_like_job, parse_job, parse_model_json
+from atlas.jobs.parse import asks_for_a_job, asks_for_an_impossible_job, looks_like_job, parse_job, parse_model_json
 from atlas.jobs.runner import JobRunner, reply_plain
 from atlas.jobs.schedule import GRACE_MS, next_run_at
 from atlas.jobs.store import JOBS_DB_NAME, MAX_ACTIVE, MAX_JOBS, JobStore, jobs_path_for
@@ -418,6 +418,46 @@ def test_the_reply_says_that_and_how_it_repeats() -> None:
     assert replies[0].startswith("I can do that every Friday at 17:00, starting Friday 17:00.")
     replies, _, _ = _said("Remind me Friday to renew the registration")
     assert replies[0].startswith("I can schedule that for Friday 09:00.")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # The owner's two requests of 2026-12-31.
+        "create a job every morning to post news about my stocks in the discord channel at 9am",
+        "every morning to post news about my stocks in the discord channel at 9am",
+        "every morning at 9am, tell me the news about my stocks",
+        "Every weekday at 8, give me a briefing on my portfolio",
+        "post the weather to Discord every day at 9",
+        "every Friday at 5 p.m., email Dana the report",
+        "create a job to water the plants every day at 9",
+    ],
+)
+def test_a_job_atlas_cannot_do_is_refused_without_the_model(text: str) -> None:
+    replies, model, stored = _said(text)
+    assert replies[0].startswith("I can't schedule that, sir.") and (model, stored) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Every weekday at 8, tell me the weather",
+        "Every weekday at 8, give me a briefing",
+        "remind me every day at 9 to post the news",
+        "every morning remind me to send the invoice",
+        "create a job to remind me every day at 9 to check my portfolio",
+        "create a job every day",
+        "create a job",
+        "research heat pumps every night",
+        "every day I send too many emails",
+        "post about what we do every day in the chat",
+        "send Dana an email",
+        "what is the news today",
+        "what do my stocks do every morning",
+    ],
+)
+def test_other_requests_are_not_refused_as_impossible(text: str) -> None:
+    assert asks_for_an_impossible_job(text) is False
 
 
 def test_an_unsupported_repeat_is_refused_plainly() -> None:
