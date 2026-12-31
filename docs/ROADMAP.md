@@ -1,6 +1,6 @@
 # ATLAS — Forward Roadmap
 
-**Status:** live forward track (2026-12-08; status updated 2026-12-14). Historical phases stay in [PLAN.md](PLAN.md) §7. Do not reopen §0.5 decisions. Open bugs: [known-issues.md](known-issues.md). Session pointer: [HANDOFF.md](../HANDOFF.md).
+**Status:** live forward track (2026-12-08; status updated 2026-12-30). Historical phases stay in [PLAN.md](PLAN.md) §7. Do not reopen §0.5 decisions. Open bugs: [known-issues.md](known-issues.md). Session pointer: [HANDOFF.md](../HANDOFF.md).
 
 **Owner walkthrough:** [runbooks/forward-ops-guide.md](runbooks/forward-ops-guide.md) — detailed R1 → R2 → R3 steps with checkboxes. Short checklists: [r1](runbooks/r1-ops-hygiene.md) · [r2](runbooks/r2-health-enable.md) · [r3](runbooks/r3-phase56-close.md).
 
@@ -8,11 +8,11 @@ Secrets never enter chat or the repo. Store Pi credentials with `store-credentia
 
 ## Baseline
 
-**Live on Pi (release 28, 2026-12-14, overlay on):** `atlas-audit`, `atlas-egress`, `atlas-core`, `atlas-ui`, `atlas-voice`, `atlas-panels`, `atlas-google`, `atlas-discord`, `atlas-market`, `atlas-executor`, `atlas-search`, `atlas-research` (interactive), `atlas-mcp`, `atlas-health`. Durable memory and the Memory tab (since release 17). Contracts: events.v1 1.24.0, services.md 1.24.0.
+**Live on Pi (release 29, 2026-12-30, overlay on):** `atlas-audit`, `atlas-egress`, `atlas-core`, `atlas-ui`, `atlas-voice`, `atlas-panels`, `atlas-google`, `atlas-discord`, `atlas-market`, `atlas-executor`, `atlas-search`, `atlas-research` (interactive), `atlas-mcp`, `atlas-health`. Durable memory and the Memory tab (since release 17). Contracts: events.v1 1.24.0, services.md 1.24.0.
 
-**Hermes-style memory:** Phases 1–5 are on `main`. Phase 1 history (#28), Phase 2 skills (#29), Phase 3 learning review (#30), Phase 4 jobs (#31), Phase 5.1 skill curation and 5.2 learning timeline (#32), Phase 5.3 private Discord channel (#33).
+**Hermes-style memory:** Phases 1–5 are deployed (release 29), not yet tried on the Pi. Phase 1 history (#28), Phase 2 skills (#29), Phase 3 learning review (#30), Phase 4 jobs (#31), Phase 5.1 skill curation and 5.2 learning timeline (#32), Phase 5.3 private Discord channel (#33, #34; needs `discord-owner.json` on the Pi, not checked).
 
-**System health:** Settings → Health and Discord break/recover alerts (proposal `2026-12-30-system-health`, events.v1 1.24.0). Checks never wake the desktop. Runbook: [system-health.md](runbooks/system-health.md).
+**System health:** deployed (release 29), not yet tried on the Pi. Settings → Health and Discord break/recover alerts (proposal `2026-12-30-system-health`, events.v1 1.24.0). Checks never wake the desktop. Runbook: [system-health.md](runbooks/system-health.md).
 
 **On main, waiting for a provisioning window:** `atlas-market.service` `RuntimeDirectoryPreserve=restart` (the quote cache survives restarts). Releases do not install unit files.
 

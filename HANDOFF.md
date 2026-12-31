@@ -1,22 +1,30 @@
-# ATLAS — Session Handoff (2026-12-14)
+# ATLAS — Session Handoff (2026-12-30)
 
 Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runbooks/forward-ops-guide.md`. Continue from the first open item."**
 
 ## Read this first
 
-- **The Pi runs release 28** (`df25fb1`, shipped 2026-12-14 12:59 ET; previous: 27, `2ea3901`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
+- **The Pi runs release 29** (`23ff4d2`, shipped 2026-12-30 20:52 ET; previous: 28, `df25fb1`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
 - **The read-only root overlay is ON** (since 2026-12-11, `pi-verify.sh` 49 PASS). A code release does not need it off; unit files, credentials and site config do (forward-ops guide A1/A2).
-- **Contracts:** events.v1 1.23.0, services.md 1.23.0, audit-record.v1 1.4.0, hostd.v1 1.1.0.
+- **Contracts:** events.v1 1.24.0, services.md 1.24.0, audit-record.v1 1.4.0, hostd.v1 1.1.0.
 - **Every deploy locks the portfolio** (it restarts `atlas-market`; the key lives only in RAM). Unlock it in the HUD afterwards. The value history records a close only while unlocked. Since release 27, unlocking after a missed close still records it, provided a price round ran after that close. Since release 28, a locked portfolio raises a yellow `PORTFOLIO_LOCKED` alert in the 30 minutes before each trading day's close.
 
-## What changed on 2026-12-14
+## What release 29 brought (2026-12-30)
 
-| Change | Where | Live? |
+Everything merged since release 28. Code only: no unit file, lock or provisioning change. After the ship all 14 services were active with no restarts and no warnings, and the HUD answered. **The features below have not been tried on the Pi yet.**
+
+| Change | Where to look | Contract |
 | --- | --- | --- |
-| Unlocking records a close missed while locked (`fix/portfolio-close-on-unlock`) | `atlas/integrations/market/portfolio/service.py` | Release 27 |
-| Background loops survive their own errors; a service whose loop ends exits 1 so systemd restarts it (market, Google, Discord, panels, health) | `atlas/service_runtime.py` (`log_crash`, `until_stopped`) | Release 28 |
-| `PORTFOLIO_LOCKED` alert before the close (proposal 2026-12-14-portfolio-locked-alert, services.md 1.16.0); the HUD hides it while unlocked | `atlas/integrations/market/lock_alert.py` | Release 28 |
-| The market quote cache (with the day's credit count) survives restarts: `RuntimeDirectoryPreserve=restart` | `deploy/systemd/atlas-market.service` | **Not yet.** Unit files are installed only by `provision-pi.sh`; until that window every deploy spends one round of credits at start |
+| Conversation-first HUD, memory chips, retrieval for the current question, compact Email and Calendar (#23–#25) | HUD | none |
+| Conversation history (#28) | Settings → Memory | events.v1 1.18.0 |
+| Skills (#29) | Settings → Skills | 1.19.0 |
+| Learning review (#30); learned facts now wait for approval by default (`auto_extract_mode`: `review`) | Settings → Memory | 1.20.0 |
+| Jobs: reminders and briefings (#31) | Settings → Jobs | 1.21.0 |
+| Skill curation and the learning timeline (#32) | Settings → Skills, Settings → Learning | 1.22.0 |
+| Private Discord owner channel (#33, #34). Needs `discord-owner.json` on the Pi; whether it is there has not been checked | [discord-channel.md](docs/runbooks/discord-channel.md) | 1.23.0 |
+| System health and Discord alerts (#35). Alerts are on by default only when the owner channel is configured | Settings → Health, [system-health.md](docs/runbooks/system-health.md) | 1.24.0 |
+
+**Still not live:** the market quote cache (with the day's credit count) surviving restarts, `RuntimeDirectoryPreserve=restart` in `deploy/systemd/atlas-market.service` (merged 2026-12-14). Unit files are installed only by `provision-pi.sh`; until that window every deploy spends one round of credits at start.
 
 ## Live system state
 
@@ -45,7 +53,7 @@ Forward track: [docs/ROADMAP.md](docs/ROADMAP.md). Owner steps: [docs/runbooks/f
 2. **R1 leftovers:** guide B2 (HUD voice and research smoke) and B4 (wake spot-check).
 3. **R3:** guide Part D: 7-night overnight research trial; Pi write allowlists and email/Discord with Approve + PIN.
 4. **Proposals awaiting the owner:**
-   - `proposal/index-retain` (branch, not merged): `core.sock` `items.retain` for Google and Discord, closes DR-N6. Targets services.md **1.19.0** now that 1.18.0 is taken.
+   - `proposal/index-retain` (branch, not merged): `core.sock` `items.retain` for Google and Discord, closes DR-N6. Needs retargeting to the next free services.md revision (current: 1.24.0).
    - `contracts/proposals/2026-12-08-stepup-action-id.md` (draft): binds a step-up token to one action, closes PR-F11.
    - `contracts/proposals/2026-12-08-index-eviction.md` (draft): an earlier approach to DR-N6; choose it or `index-retain`, not both.
 5. **R4, hardware:** backup USB drives, a display for the kiosk, the RTC battery (P2).
@@ -56,7 +64,7 @@ Forward track: [docs/ROADMAP.md](docs/ROADMAP.md). Owner steps: [docs/runbooks/f
 
 | Branch | State |
 | --- | --- |
-| `main` | `cfd7319` (2026-12-23). The Pi is still release 28, `df25fb1`. |
+| `main` | `23ff4d2` (2026-12-30) is what the Pi runs, as release 29. Later commits that only change docs need no ship. |
 | `feat/kiosk` | Parked until a display exists (2 known test failures) |
 | `proposal/index-retain` | Proposal only, awaits approval |
 
