@@ -178,7 +178,7 @@ def gen_mic_levels(at: int, duration_ms: int, seed: int = 0, batch_frames: int =
 
 
 def gen_wake_progress(
-    at: int, stages: Mapping[str, int], until_ms: int, deadline_ms: int = 60_000, tick_ms: int = 1000
+    at: int, stages: Mapping[str, int], until_ms: int, deadline_ms: int = 120_000, tick_ms: int = 1000
 ) -> Iterator[Step]:
     """``waking_host`` updates every ``tick_ms``. ``stages`` maps stage -> elapsed ms when it is reached."""
     order = sorted(stages.items(), key=lambda kv: kv[1])

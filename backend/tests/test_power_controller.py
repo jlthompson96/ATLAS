@@ -92,7 +92,7 @@ def test_wake_is_idempotent_while_in_flight_and_sends_the_first_packet_at_once()
     second = run(c.wake(WakeReason.SPECULATIVE))
     assert isinstance(first, WakeAttempt) and second is first
     assert len(sender.sent_at) == 1 and [e["event"] for e in power(audit)] == ["wake_requested"]
-    assert first.deadline_monotonic - first.started_at_monotonic == 60
+    assert first.deadline_monotonic - first.started_at_monotonic == 120
 
 
 def test_scheduled_research_has_a_120s_deadline_and_only_runs_in_the_window() -> None:
@@ -127,14 +127,14 @@ def test_speculative_wakes_are_limited_to_six_per_hour_with_a_retry_hint() -> No
     for _ in range(6):
         attempt = run(c.wake(WakeReason.SPECULATIVE))
         assert isinstance(attempt, WakeAttempt)
-        clock.advance(61)  # attempt expires, the host never came up
+        clock.advance(121)  # attempt expires, the host never came up
     result = run(c.wake(WakeReason.SPECULATIVE))
     assert refused(result) is WakeRefusal.RATE_LIMITED
     assert isinstance(result, WakeRefused) and result.retry_after_s is not None and 0 < result.retry_after_s <= 3600
     clock.advance(3600)
     assert isinstance(run(c.wake(WakeReason.SPECULATIVE)), WakeAttempt)
     # interactive wakes are never rate limited
-    clock.advance(61)
+    clock.advance(121)
     assert isinstance(run(c.wake(WakeReason.INTERACTIVE)), WakeAttempt)
 
 

@@ -62,13 +62,17 @@ class SystemClock:
         await asyncio.sleep(seconds)
 
 
+#: How long a wake may take before ATLAS gives up. The desktop was seen to need about 80 s (ADR 0006).
+WAKE_DEADLINE_S: Final = 120.0
+
+
 @dataclass(frozen=True, slots=True)
 class PowerConfig:
     active_hours: tuple[int, int] = (7, 23)  # speculative wakes, [start, end) local hours
     research_window: tuple[int, int] = (1, 6)  # scheduled research wakes
     speculative_per_hour: int = 6
-    interactive_deadline_s: float = 60.0
-    unattended_deadline_s: float = 120.0
+    interactive_deadline_s: float = WAKE_DEADLINE_S
+    unattended_deadline_s: float = WAKE_DEADLINE_S
     packet_offsets_s: tuple[float, ...] = (0.0, 2.0, 5.0, 10.0, 20.0)
     retry_backoff_s: tuple[float, ...] = (60.0, 300.0, 900.0)
     idle_sleep_s: float = 20 * 60.0
