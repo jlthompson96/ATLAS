@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import re
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -13,7 +14,7 @@ import pytest
 from atlas.core.cli import main
 from atlas.core.control import UI_OPS, SameUserPeers
 from atlas.core.fake_llm import ScriptedBackend, text_turn
-from atlas.jobs.parse import looks_like_job, parse_job, parse_model_json
+from atlas.jobs.parse import asks_for_a_job, looks_like_job, parse_job, parse_model_json
 from atlas.jobs.runner import JobRunner, reply_plain
 from atlas.jobs.schedule import GRACE_MS, next_run_at
 from atlas.jobs.store import JOBS_DB_NAME, MAX_ACTIVE, MAX_JOBS, JobStore, jobs_path_for
@@ -106,6 +107,110 @@ def test_parse_reminder_friday_and_weekday_briefing() -> None:
     kept = datetime.fromtimestamp(approved.next_run_at_ms / 1000, tz=LOCAL)
     assert kept.date() == (NOW + timedelta(days=1)).date()
     store.close()
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("every day at 7am tell me the weather", ("tell me the weather", "daily", 7, 0, None)),
+        ("Every morning at 8 give me the weather.", ("give me the weather", "daily", 8, 0, None)),
+        ("every evening at 7, tell me what's on tomorrow", ("tell me what's on tomorrow", "daily", 19, 0, None)),
+        ("every night tell me the weather", ("tell me the weather", "daily", 21, 0, None)),
+        ("every monday morning give me a briefing", ("Give me a briefing", "weekly", 8, 0, 0)),
+        ("tell me the weather every weekday at 6:30", ("tell me the weather", "weekdays", 6, 30, None)),
+        ("create a job to give me the weather every day at 8", ("give me the weather", "daily", 8, 0, None)),
+        ("can you create a new job to tell me the weather every day", ("tell me the weather", "daily", 8, 0, None)),
+        ("schedule a briefing every weekday at 8", ("Give me a briefing", "weekdays", 8, 0, None)),
+        (
+            "schedule a briefing on the markets every friday at 5pm",
+            ("Give me a briefing on the markets", "weekly", 17, 0, 4),
+        ),
+        (
+            "Every weekday at 8, give me a briefing about the weather",
+            ("Give me a briefing on the weather", "weekdays", 8, 0, None),
+        ),
+    ],
+)
+def test_natural_wordings_for_a_repeating_job(text: str, want: tuple[str, str, int, int, int | None]) -> None:
+    draft = parse_job(text, now=NOW)
+    assert draft is not None
+    assert (draft.prompt, draft.recurrence, draft.hour, draft.minute, draft.weekday) == want
+    assert draft.kind == "briefing" and draft.needs_model
+
+
+def test_create_a_job_to_remind_me() -> None:
+    draft = parse_job("create a job to remind me tomorrow at 9 to call the dentist", now=NOW)
+    assert draft is not None
+    assert (draft.kind, draft.prompt, draft.hour) == ("reminder", "call the dentist", 9)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "tell me the joke you tell every day",
+        "what's the weather every day like in Spain",
+        "every morning at 9pm tell me the weather",
+        "every night at 12 tell me the weather",
+        "every day at 25 tell me the weather",
+        "every day at 8 tell me",
+        "every day at 8 tell me about $EMAIL_1",
+        "every day I drink coffee",
+        "create a job",
+    ],
+)
+def test_these_are_not_parsed_as_jobs(text: str) -> None:
+    assert parse_job(text, now=NOW) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "asks"),
+    [
+        ("can you create a new job", True),
+        ("create a job", True),
+        ("How do I create a job?", True),
+        ("can you schedule jobs", True),
+        ("set a reminder for Friday", True),
+        ("create a job description for a nurse", False),
+        ("I start a job on Monday", False),
+        ("what jobs do I have", False),
+        ("create a job about $EMAIL_1", False),
+    ],
+)
+def test_asking_for_a_job(text: str, asks: bool) -> None:
+    assert asks_for_a_job(text) is asks
+
+
+def _said(text: str, *, privacy: bool = False) -> tuple[list[str], int, int]:
+    model: list[int] = []
+
+    def responder(messages: object, tools: object, schema: object) -> object:
+        model.append(1)
+        return text_turn("I cannot create a job.")
+
+    core = build_core(peers=SameUserPeers(), backend=ScriptedBackend(responder=responder), demo_mail=False)
+    asyncio.run(core.control._run_text(text, privacy=privacy))
+    replies = [r["text"] for r in core.hub.model.transcript if r["role"] == "assistant"]
+    return replies, len(model), len(core.runtime.jobs.list_jobs()[0])
+
+
+def test_asking_for_a_job_without_details_explains_how() -> None:
+    replies, model, stored = _said("can you create a new job")
+    assert len(replies) == 1 and replies[0].startswith("Tell me what and when in one sentence, sir.")
+    assert (model, stored) == (0, 0)
+    replies, _, stored = _said("can you create a new job", privacy=True)
+    assert replies == ["I don't schedule jobs in privacy mode, sir."] and stored == 0
+
+
+def test_every_example_atlas_gives_is_one_it_accepts() -> None:
+    replies, _, _ = _said("create a job")
+    for example in ("Remind me Friday to renew the registration", "Every weekday at 8, tell me the weather"):
+        assert example in replies[0]
+        _, model, stored = _said(example)
+        assert (model, stored) == (0, 1)
+    hud = (Path(__file__).resolve().parents[2] / "frontend/hud/src/lib/ui/JobsTab.svelte").read_text(encoding="utf-8")
+    examples = re.findall(r"\u201c([^\u201d]+)\u201d", hud)
+    assert len(examples) >= 3
+    assert all(parse_job(example, now=NOW) is not None for example in examples)
 
 
 def test_model_fallback_json_must_use_the_users_words() -> None:
