@@ -56,12 +56,14 @@ def weather_line(units: str) -> str:
 
 
 def test_metric_weather_is_celsius_and_kph_as_before() -> None:
-    assert weather_line("metric") == ("weather at Home: 5.1 C (feels 1.4), Clear, high 11.3 / low 1.9, wind 12.4 kph")
+    assert weather_line("metric") == (
+        "weather at Home: 5.1 degrees Celsius (feels 1.4), Clear, high 11.3 / low 1.9, wind 12.4 kph"
+    )
 
 
 def test_imperial_weather_is_converted_in_code() -> None:
     assert weather_line("imperial") == (
-        "weather at Home: 41.2 F (feels 34.5), Clear, high 52.3 / low 35.4, wind 7.7 mph"
+        "weather at Home: 41.2 degrees Fahrenheit (feels 34.5), Clear, high 52.3 / low 35.4, wind 7.7 mph"
     )
 
 

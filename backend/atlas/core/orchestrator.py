@@ -177,8 +177,10 @@ class Orchestrator:
     def persona(self) -> str:
         return self._persona
 
-    async def dispatch_routed(self, text: str, call: ToolCall, *, store: VariableStore) -> ToolOutput:
-        """Run one tool call that atlas-core built from the user's own words (``writing_route``), not the model.
+    async def dispatch_routed(
+        self, text: str, call: ToolCall, *, store: VariableStore, units: str = "metric"
+    ) -> ToolOutput:
+        """Run one tool call that atlas-core built from the user's own words (``writing_route``, ``weather_route``), not the model.
 
         Interactive context only. It goes through ``_dispatch`` exactly as a model's call would: the taint check
         on every authored string, the argument schema, ``prepare``, the policy decision and the ``tool_call``
@@ -192,6 +194,7 @@ class Orchestrator:
             deadline=self._monotonic() + budget.wall_s,
             audit=self._audit,
             request_text=text,
+            units=units,
         )
         store.prune(self._deps.index.resource_ids())
         return await self._dispatch(call, self.registry(Context.INTERACTIVE), rc)
