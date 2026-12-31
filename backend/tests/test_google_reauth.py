@@ -103,6 +103,8 @@ def test_paste_finish_stores_a_pinned_grant_and_republishes(monkeypatch: pytest.
         stored = oauth.Grant.from_json(r.store.get(GRANT_ITEM) or {})
         assert stored.account == oauth.account_hash(OWNER) and stored.refresh_token == "fake-refresh-1"
         assert OWNER not in json.dumps(r.store.get(GRANT_ITEM))  # only the hash is kept
+        assert r.flows._refresh is not None
+        await r.flows._refresh  # the panels are read after the answer
         assert r.granted == [stored]
         assert r.flows.status(start["flow_id"]) == {"state": "done", "expires_at": T0 + oauth.GRANT_TTL_MS}
         with pytest.raises(Refused) as again:  # single use

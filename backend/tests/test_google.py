@@ -280,6 +280,51 @@ def test_reader_publishes_valid_panels_and_indexes_items_once(monkeypatch: pytes
     asyncio.run(go())
 
 
+def test_a_first_sync_stays_within_the_egress_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """50 new messages are over 100 connections. The real egress bucket must never refuse one (seen 2026-12-31)."""
+    from atlas.egress.proxy import Limits, _take_token
+
+    limits, buckets = Limits(), {}
+    now, taken = [1000.0], []
+
+    def connect() -> None:
+        taken.append(_take_token(buckets, "atlas-google", limits.open_burst, limits.open_rate_per_s, now[0]))
+
+    inbox = [{**INBOX[0], "id": f"18c0aa00000001{n:02d}"} for n in range(50)]
+    fake_google(monkeypatch, inbox, set(), [])
+    real = api.get_json
+
+    def counted(url: str, token: str) -> Json:
+        connect()
+        return real(url, token)
+
+    monkeypatch.setattr(api, "get_json", counted)
+    reader, panels, index, _ = reader_rig(monkeypatch)
+
+    def refresh(_c: Any, _g: Any, at: int) -> tuple[str, int]:
+        connect()
+        return "fake-access", at + 3_000_000
+
+    monkeypatch.setattr(oauth, "refresh", refresh)
+
+    async def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    reader._monotonic, reader._sleep = lambda: now[0], sleep
+
+    async def go() -> None:
+        await asyncio.gather(reader.poll_calendar(), reader.poll_mail())
+        assert len(taken) > 100 and all(taken)
+        assert len(index) == 50 and "stale_since" not in panels[-1]
+        assert now[0] - 1000.0 < 75
+        before = now[0]
+        now[0] += 120
+        await reader.poll_mail()
+        assert now[0] == before + 120  # an ordinary check never waits
+
+    asyncio.run(go())
+
+
 def test_reader_after_expiry_and_a_new_authorize(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_google(monkeypatch, INBOX, set(), [])
     reader, panels, _, store = reader_rig(monkeypatch)
