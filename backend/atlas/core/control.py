@@ -178,7 +178,7 @@ from atlas.core.taint import EMPTY_PROVENANCE, Source, SourceKind, TaintedStr, U
 from atlas.core.tools import ResearchQueue
 from atlas.core.weather_route import match_weather_question, weather_call, weather_reply
 from atlas.core.writing_route import acknowledgement, match_writing_request
-from atlas.jobs.parse import JobDraft, looks_like_job, parse_job, parse_model_json
+from atlas.jobs.parse import JobDraft, asks_for_a_job, looks_like_job, parse_job, parse_model_json
 from atlas.jobs.runner import JobRunner
 from atlas.jobs.store import JobStore, job_payload
 from atlas.llm.interface import LLMBackend
@@ -1943,10 +1943,15 @@ class ControlServer:
         draft = parse_job(text, now=datetime.fromtimestamp(self._clock() / 1000).astimezone())
         if draft is None and looks_like_job(text) and not privacy and self._llm is not None and self._llm_up():
             draft = await self._parse_job_with_model(text)
-        if draft is None:
+        if draft is None and not asks_for_a_job(text):
             return None
         if privacy:
             return f"I don't schedule jobs in privacy mode{sir}."
+        if draft is None:  # asked for a job without saying what and when: the model would say it can't
+            return (
+                f"Tell me what and when in one sentence{sir}. For example: Remind me Friday to renew the registration. "
+                "Or: Every weekday at 8, tell me the weather. You then approve it in Settings, Jobs."
+            )
         stored = self._jobs.insert_pending(draft)
         if stored is None:
             return f"I can't keep another job until you remove one{sir}."

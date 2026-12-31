@@ -110,7 +110,7 @@
   <p class="lead">
     Reminders and briefings you asked for. Nothing runs until you approve it. Pause does not need the PIN.
   </p>
-  <p class="hint">Say “Remind me Friday to renew the registration” or “Every weekday at 8, give me a briefing”.</p>
+  <p class="hint">Say what and when in one sentence: “Remind me Friday to renew the registration”, “Every weekday at 8, give me a briefing” or “Every morning at 7, tell me the weather”.</p>
 
   {#if listed && jobs.length === 0}
     <p class="hint empty">No jobs yet.</p>

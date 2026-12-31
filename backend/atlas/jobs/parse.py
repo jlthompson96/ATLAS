@@ -41,6 +41,28 @@ _BRIEF: Final = re.compile(
     r"\s*[,:]?\s*(?:give me a briefing|brief me|a briefing)(?:\s+(?:on|about)\s+(?P<topic>.+))?)$",
     re.IGNORECASE,
 )
+# "create a job to ...", "schedule a briefing every ...", "set up a reminder". The noun must end the phrase or lead
+# into the request, so "create a job description" is not one.
+_CREATE: Final = re.compile(
+    r"^(?:how\s+(?:do|can|would)\s+i\s+)?(?:create|make|add|set\s+up|set|schedule|start)\s+(?:me\s+)?"
+    r"(?:(?:a|an|another|some)\s+)?(?:new\s+)?(?:scheduled\s+)?(?P<noun>job|reminder|briefing)s?"
+    r"(?=$|[\s]*[,:]|\s+(?:to|that|every|at|on|about|today|tomorrow)\b"
+    r"|\s+for\s+(?:me|today|tomorrow|every|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b)",
+    re.IGNORECASE,
+)
+_CREATE_LINK: Final = re.compile(r"^\s*[,:]?\s*(?:for\s+me\b\s*)?(?:(?:to|that|for)\s+)?", re.IGNORECASE)
+_EVERY: Final = (
+    r"every\s+(?P<rec>weekday|day|monday|tuesday|wednesday|thursday|friday|saturday|sunday|morning|evening|night)"
+    r"(?:\s+(?P<part>morning|evening|night))?"
+    r"(?:\s+at\s+(?P<time>\d{1,2}(?::\d{2})?\s*(?:am|pm)?))?"
+)
+_TASK: Final = r"(?P<task>(?:(?:tell|give|show|read)\s+me|brief\s+me|a\s+briefing)\b.*?)"
+_EVERY_FIRST: Final = re.compile(rf"^{_EVERY}\s*[,:]?\s+{_TASK}$", re.IGNORECASE)
+_EVERY_LAST: Final = re.compile(rf"^{_TASK}\s*,?\s+{_EVERY}$", re.IGNORECASE)
+_BRIEFING_TASK: Final = re.compile(
+    r"^(?:give me a briefing|brief me|a briefing)(?:\s+(?:on|about)\s+(?P<topic>.+))?$", re.IGNORECASE
+)
+_PART_HOUR: Final = {"morning": 8, "evening": 18, "night": 21}
 _WHEN: Final = re.compile(
     r"^(?:(?P<day>today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
     r"(?:\s+at\s+(?P<time1>\d{1,2}(?::\d{2})?\s*(?:am|pm)?))?"
@@ -78,6 +100,13 @@ def looks_like_job(text: str) -> bool:
     return _LOOKS.search(_body(text)) is not None
 
 
+def asks_for_a_job(text: str) -> bool:
+    """An explicit "create a job/reminder/briefing", with or without the details."""
+    if not text or len(text) > 2000 or "$" in text:
+        return False
+    return _CREATE.match(_TRAIL.sub("", _body(text))) is not None
+
+
 def parse_job(text: str, *, now: datetime | None = None) -> JobDraft | None:
     """A reminder or briefing request in the user's own words, or None."""
     if not text or len(text) > 2000 or "$" in text:
@@ -86,9 +115,23 @@ def parse_job(text: str, *, now: datetime | None = None) -> JobDraft | None:
     if not body:
         return None
     stamp = local_now(now)
+    create = _CREATE.match(body)
+    if create is not None:
+        rest = _CREATE_LINK.sub("", body[create.end() :]).strip()
+        if create.group("noun").casefold() == "briefing":
+            rest = f"a briefing {rest}" if not rest.casefold().startswith(("give me", "brief me")) else rest
+        body = rest
     brief = _BRIEF.match(body)
     if brief is not None:
         return _briefing(brief, source=text, now=stamp)
+    every = _EVERY_FIRST.match(body)
+    if every is None:
+        every = _EVERY_LAST.match(body)
+        # "tell me the joke you tell every day" is a question: without "create a job" this order needs a time.
+        if every is not None and create is None and every.group("time") is None:
+            every = None
+    if every is not None:
+        return _recurring(every, source=text, now=stamp)
     remind = _REMIND.match(body)
     if remind is not None:
         return _reminder(remind.group("body"), source=text, now=stamp)
@@ -157,13 +200,55 @@ def parse_model_json(raw: str, *, source_text: str, now: datetime | None = None)
 
 
 def _briefing(match: re.Match[str], *, source: str, now: datetime) -> JobDraft | None:
-    rec_word = match.group("rec").casefold()
     clock = _parse_time(match.group("time")) if match.group("time") else (8, 0)
     if clock is None:
         return None
+    return _repeat(_briefing_prompt(match.group("topic")), match.group("rec").casefold(), clock, source=source, now=now)
+
+
+def _briefing_prompt(topic: str | None) -> str:
+    topic = (topic or "").strip()
+    return "Give me a briefing" + (f" on {topic}" if topic else "")
+
+
+def _recurring(match: re.Match[str], *, source: str, now: datetime) -> JobDraft | None:
+    """Every morning at 8, tell me the weather: in either order. The prompt is a slice of the user's words."""
+    rec_word = match.group("rec").casefold()
+    part = (match.group("part") or "").casefold()
+    if rec_word in _PART_HOUR:
+        if part:
+            return None
+        rec_word, part = "day", rec_word
+    clock = _part_clock(match.group("time"), part)
+    if clock is None:
+        return None
+    task = match.group("task").strip(" ,")
+    briefing = _BRIEFING_TASK.match(task)
+    prompt = task if briefing is None else _briefing_prompt(briefing.group("topic"))
+    if len(prompt) > MAX_PROMPT or (briefing is None and len(task.split()) < 3):  # "tell me" what?
+        return None
+    return _repeat(prompt, rec_word, clock, source=source, now=now)
+
+
+def _part_clock(raw: str | None, part: str) -> tuple[int, int] | None:
+    """The time, read with "morning", "evening" or "night": "every evening at 7" is 19:00."""
+    if raw is None:
+        return _PART_HOUR.get(part, 8), 0
+    clock = _parse_time(raw)
+    if clock is None or not part:
+        return clock
     hour, minute = clock
-    topic = (match.group("topic") or "").strip()
-    prompt = "Give me a briefing" + (f" on {topic}" if topic else "")
+    explicit = raw.strip()[-1].casefold() == "m"
+    if part == "morning":
+        return clock if hour < 12 else None
+    if explicit or hour > 12:
+        return clock if hour >= 12 else None
+    return (hour + 12, minute) if 1 <= hour < 12 else None  # 12 at night: which day? ask again
+
+
+def _repeat(prompt: str, rec_word: str, clock: tuple[int, int], *, source: str, now: datetime) -> JobDraft:
+    hour, minute = clock
+    weekday: int | None
     if rec_word == "day":
         recurrence: Recurrence = "daily"
         weekday = None
