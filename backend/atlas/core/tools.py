@@ -30,6 +30,7 @@ from typing import Any, ClassVar, Final, Protocol
 
 from atlas.core.auditing import AuditSink, DataRef, tool_call_record
 from atlas.core.health_figures import HealthFigures
+from atlas.core.inbox_route import MailRow
 from atlas.core.index import ItemIndex
 from atlas.core.mcp_link import SocketMcpLink
 from atlas.core.pending import (
@@ -118,6 +119,7 @@ class ToolOutput:
     status: str = "ok"  # audit result status
     code: str | None = None
     figures: Mapping[str, Any] | None = None  # ATLAS's own numbers for a routed reply (weather); never prompt text
+    rows: tuple[MailRow, ...] = ()  # read_index: the same references as ``lines``, for a routed reply (inbox)
 
     def parts(self) -> list[PromptPart]:
         out: list[PromptPart] = []
@@ -335,6 +337,7 @@ class ReadIndex(Tool):
         source = None if args["source"] == "all" else SourceKind(args["source"])
         items = self._index.list(source, limit=args.get("limit", 10), unread_only=args.get("unread_only", False))
         lines: list[tuple[PromptPart, ...]] = []
+        rows: list[MailRow] = []
         accessed: list[DataRef] = []
         influence = EMPTY_PROVENANCE
         for item in items:
@@ -360,14 +363,18 @@ class ReadIndex(Tool):
                 parts.append(rc.store.bind_text("FROM", item.sender, "sender"))
             else:
                 parts.append(t("(unknown)"))
+            sender = parts[-1]
+            subject = None
             if item.subject is not None:
-                parts += [t("; subject "), rc.store.bind_text("SUBJECT", item.subject, "subject")]
+                subject = rc.store.bind_text("SUBJECT", item.subject, "subject")
+                parts += [t("; subject "), subject]
+            rows.append(MailRow(ref, sender, subject))
             lines.append(tuple(parts))
             accessed.append(DataRef(item.source.resource_id, item.byte_len, item.sha256(), True))
             influence = influence.union(item.provenance)
         if not lines:
             lines.append((t("no items"),))
-        return ToolOutput(tuple(lines), tuple(accessed), influence)
+        return ToolOutput(tuple(lines), tuple(accessed), influence, rows=tuple(rows))
 
 
 class SearchMemory(Tool):

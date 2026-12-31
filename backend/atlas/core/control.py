@@ -138,11 +138,11 @@ import socket
 import stat
 import tempfile
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final, Protocol
+from typing import Any, Final, Literal, Protocol
 
 from atlas.audit.peercred import KernelPeerCredentials, PasswdDirectory, PeerCredentialError, SockLike
 from atlas.core.approvals import ApprovalService, DeviceDirectory, ExecutorLink, StepUpRegistry
@@ -166,15 +166,25 @@ from atlas.core.discord_channel import (
 from atlas.core.health.monitor import HealthMonitor
 from atlas.core.health_figures import HealthFiguresRefused
 from atlas.core.hoststatus import llm_ready
+from atlas.core.inbox_route import (
+    SHOWN,
+    MailRow,
+    list_call,
+    list_reply,
+    match_follow_up,
+    match_inbox,
+    summary_call,
+    summary_reply,
+)
 from atlas.core.orchestrator import Orchestrator, Phase
 from atlas.core.pending import Draft, PendingActionStore, ProposalFailed
 from atlas.core.pin import pin_for_turn
 from atlas.core.portfolio_answer import alert_notice, portfolio_answer
 from atlas.core.portfolio_figures import FiguresRefused
-from atlas.core.prompt import PromptPart, TrustedText, job_parse_messages
+from atlas.core.prompt import PromptPart, TrustedText, gen, job_parse_messages, t
 from atlas.core.reader import ReaderTask
 from atlas.core.reply_units import LastUnits
-from atlas.core.taint import EMPTY_PROVENANCE, Source, SourceKind, TaintedStr, UntrustedContent, VariableStore
+from atlas.core.taint import EMPTY_PROVENANCE, Source, SourceKind, TaintedStr, UntrustedContent, VariableStore, VarRef
 from atlas.core.tools import ResearchQueue
 from atlas.core.weather_route import match_weather_question, weather_call, weather_reply
 from atlas.core.writing_route import acknowledgement, match_writing_request
@@ -207,7 +217,7 @@ from atlas.memory.skill_match import match_skill
 from atlas.memory.skills import skill_payload
 from atlas.memory.store import MAX_EDIT_CHARS, row_payload
 from atlas.policy.engine import ArgTaint, PolicyInput, ProposedAction, Verdict, decide
-from atlas.policy.payloads import DISCORD_ID_RE, display_clean
+from atlas.policy.payloads import DISCORD_ID_RE, display_clean, mailbox_address
 from atlas.policy.types import Context, DecisionChannel, ToolTag
 from atlas.power.interface import (
     PowerController,
@@ -237,6 +247,7 @@ MAX_LINE: Final = 4 * 1024 * 1024
 SUBSCRIBER_QUEUE: Final = 2000
 EXPIRY_SWEEP_S: Final = 5.0
 MAX_TEXT: Final = 2000
+MAIL_FRESH_MS: Final = 10 * 60 * 1000  # atlas-google checks every two minutes
 MAX_CHAT_TURNS: Final = 6  # kept in RAM; the planner sees these parts, never the revealed reply text
 SPEAKING_MIN_S: Final = 5.0
 SPEAKING_MAX_S: Final = 300.0
@@ -536,6 +547,7 @@ _CONTROL_STRIP = {c: None for c in [*range(0, 32), 127] if c not in (9, 10)}
 
 
 MAX_SHOWN_VALUE: Final = 200
+MAX_SHOWN_SUMMARY: Final = 400  # the reader schema's cap for a summary
 
 
 @dataclass(frozen=True)
@@ -544,12 +556,35 @@ class Reply:
     provenance: Json | None  # events.v1 Provenance when any part came from untrusted content
 
 
+def shorten(text: str, limit: int) -> str:
+    """At most ``limit`` characters: whole if it fits, else up to the last sentence, else the last word and "…"."""
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    stop = max(head.rfind(mark) for mark in (". ", "! ", "? "))
+    if stop >= limit // 2:
+        return head[: stop + 1]
+    space = head.rfind(" ")
+    return (head[:space] if space >= limit // 2 else head).rstrip(" ,;:") + "…"
+
+
+def shown_sender(raw: str) -> str:
+    """``Dana Reed <dana@example.org>`` is shown as ``Dana Reed``. A name that itself looks like an address could
+    pass for one, so then everything is shown."""
+    if mailbox_address(raw) is None or "<" not in raw:
+        return raw
+    name = raw[: raw.rindex("<")].strip().strip('"').strip()
+    return name if name and "@" not in name else raw
+
+
 def reply_text(parts: tuple[PromptPart, ...], store: VariableStore) -> Reply:
     """The user-visible reply (PLAN §2.9 rule 1: tainted variables are *shown to the user* by reference and never
     re-enter the planner prompt).
 
     * A short untrusted value (a subject, a sender, a reader's summary) is shown in quotes, whitespace collapsed,
-      at most 200 characters; a whole item (an email, an event) only by its label, e.g. ``[email item]``.
+      at most 200 characters (a summary: 400, the reader's own limit), cut at a sentence or a word. An email sender
+      is shown by display name, without the address. A whole item (an email, an event) is only its label, e.g.
+      ``[email item]``.
     * The planner is shown ``$NAME [tainted label, size, from kind id]`` and often copies that whole phrase, or
       wraps it in brackets. The copied description is dropped, and one pair of brackets wrapped around the
       reference is dropped with it.
@@ -573,7 +608,10 @@ def reply_text(parts: tuple[PromptPart, ...], store: VariableStore) -> Reply:
             out.append(f"[{var.label}]")
         else:
             shown = " ".join(var.value._reveal().split())  # display to the user only (pinned: test_core_taint)
-            out.append(f"\u201c{shown[:MAX_SHOWN_VALUE]}{'…' if len(shown) > MAX_SHOWN_VALUE else ''}\u201d")
+            if var.label == "sender":
+                shown = shown_sender(shown)
+            limit = MAX_SHOWN_SUMMARY if var.label == "reader summary" else MAX_SHOWN_VALUE
+            out.append(f"\u201c{shorten(shown, limit)}\u201d")
         i += 1
         if i >= len(parts):
             continue
@@ -720,6 +758,7 @@ class ControlServer:
             units=lambda: self._last_units.value,
         )
         self._orchestrator.inject_memory = self._memory_settings.inject
+        self._mail_left: tuple[MailRow, ...] = ()  # unread mail the last reply offered to summarise (RAM only)
         self._chat: list[tuple[str, tuple[PromptPart, ...]]] = []  # recent turns, parts only (not revealed text)
         self._turn_privacy = False  # the turn now running: privacy mode skips history
         self._last_trace: TurnTrace | None = None  # last planner turn, for skill drafts (RAM only)
@@ -2224,6 +2263,7 @@ class ControlServer:
         """
         self._utterance += 1
         uid = f"u{self._utterance}"
+        offered, self._mail_left = self._mail_left, ()  # an offer stands for the next request only
         self._turn_privacy = privacy
         voice = source == "voice"
         talking = voice or speak  # the reply is spoken: hold `speaking` until voice.spoken
@@ -2299,8 +2339,13 @@ class ControlServer:
             if weather is not None:
                 spoken += await self._say(f"a{self._utterance}", weather, source)
                 return
+            mail = await self._route_inbox(text, offered, pin)
+            if isinstance(mail, Reply):
+                spoken += await self._say(f"a{self._utterance}", mail, source)
+                return
             ready = await hooks.ensure_ready(text) if hooks is not None else Readiness(None)
             if ready.line is not None:
+                self._mail_left = offered  # "yes" again, once the desktop is up
                 if self._hub.model.state["state"] == "llm_unreachable":
                     resting = None  # the wake gate's verdict stands
                 spoken += await self._say(f"a{self._utterance}", ready.line, source)
@@ -2312,6 +2357,9 @@ class ControlServer:
                 resting = {"state": "idle"}  # the model answered, so whatever was wrong before is over
             for i, saved in enumerate(_unanswered(ready.saved, text)):  # requests queued while the host was down
                 spoken += await self._say(f"a{self._utterance}q{i}", await self._ask(saved, units), source)
+            if mail is not None:
+                spoken += await self._say(f"a{self._utterance}", await self._summarise_mail(text, *mail), source)
+                return
             routed = await self._route_writing(text)
             spoken += await self._say(f"a{self._utterance}", routed or await self._ask(text, units, pin), source)
         except Exception as exc:
@@ -2364,6 +2412,76 @@ class ControlServer:
         self._record_turn(text, line, tainted=False)
         self._last_trace = None
         return line
+
+    async def _route_inbox(
+        self, text: str, offered: tuple[MailRow, ...], pin: str | None
+    ) -> Reply | tuple[tuple[MailRow, ...], int] | None:
+        """Unread mail in one step. A ``Reply`` needed no model. A tuple is the mail to summarise, and how many of
+        them now, once the model is up. ``None`` leaves the request to the model."""
+        if pin is not None or match_skill(self._orchestrator.deps.skills, text) is not None:
+            return None
+        persona = self._orchestrator.persona
+        offered = tuple(r for r in offered if self._store.lookup(r.item.name) is not None)
+        if offered and (answer := match_follow_up(text)) is not None:
+            if answer == "no":
+                return self._mail_reply(text, (t("Very good, sir.") if persona == "jarvis" else t("All right."),))
+            return offered, 1 if answer == "newest" else SHOWN
+        ask = match_inbox(text)
+        if ask is None:
+            return None
+        out = await self._orchestrator.dispatch_routed(text, list_call(f"route-{self._utterance}"), store=self._store)
+        if out.status != "ok":
+            return self._mail_reply(text, (gen("I couldn't look at your inbox ({code}).", code=out.code or "FAILED"),))
+        state = self._mail_state()
+        log.info("inbox question answered from read_index: %d unread, mail %s", len(out.rows), state)
+        if not out.rows and state != "ok":
+            line = (
+                t("I can't see your mail: Google needs reconnecting in the HUD.")
+                if state == "expired"
+                else t("I haven't been able to check your mail yet. Please try again in a few minutes.")
+            )
+            return self._mail_reply(text, (line,))
+        if ask == "list" or not out.rows:
+            self._mail_left = out.rows
+            parts = list_reply(out.rows, persona=persona, stale=state != "ok")
+            return self._mail_reply(text, parts, out.rows)
+        return out.rows, 1 if ask == "newest" else SHOWN
+
+    def _mail_state(self) -> Literal["ok", "expired", "stale"]:
+        """Whether atlas-google's last mail check worked: an empty index is not an empty inbox."""
+        panel = self._hub.model.panels.get("email")
+        if panel is None:
+            return "stale"
+        data = panel.get("data")
+        auth = data.get("auth") if isinstance(data, dict) else None
+        if isinstance(auth, dict) and auth.get("status") == "expired":
+            return "expired"
+        if "stale_since" in panel or self._clock() - int(panel.get("updated_at", 0)) > MAIL_FRESH_MS:
+            return "stale"
+        return "ok"
+
+    async def _summarise_mail(self, text: str, rows: tuple[MailRow, ...], count: int) -> Reply:
+        read: list[tuple[MailRow, VarRef | None]] = []
+        for i, row in enumerate(rows[:count]):
+            out = await self._orchestrator.dispatch_routed(
+                text, summary_call(f"route-{self._utterance}-{i}", row.item), store=self._store
+            )
+            refs = (p for line in out.lines for p in line if isinstance(p, VarRef))
+            read.append((row, next((r for r in refs if r.name.startswith("$SUMMARY_")), None)))
+        self._mail_left = rows[count:]
+        parts = summary_reply(read, left=len(self._mail_left), persona=self._orchestrator.persona)
+        return self._mail_reply(text, parts, rows[:count])
+
+    def _mail_reply(self, text: str, parts: tuple[PromptPart, ...], rows: Sequence[MailRow] = ()) -> Reply:
+        """Keeps the turn. The model's copy also names each item, so "reply to the first one" still works later."""
+        reply = reply_text(parts, self._store)
+        items: list[PromptPart] = []
+        for row in rows[:SHOWN]:
+            items += [t(" "), row.item]
+        self._remember(text, (*parts, t(" Items in order:"), *items) if items else parts)
+        self._record_turn(text, reply.text, tainted=reply.provenance is not None)
+        self._last_trace = None
+        return reply
 
     async def _route_writing(self, text: str) -> str | None:
         """An essay or report asked for in plain words goes straight to queue_research (B6: the model wrote the call
