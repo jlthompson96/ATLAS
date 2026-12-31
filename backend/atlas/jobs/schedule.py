@@ -104,5 +104,16 @@ def _next_weekday_set(after: datetime, hour: int, minute: int, days: set[int]) -
     raise RuntimeError("no weekday slot in the next week")
 
 
+def describe_repeat(recurrence: Recurrence, weekday: int | None) -> str | None:
+    """Say "every day", "every weekday" or "every Friday"; ``None`` for a one-off."""
+    if recurrence == "daily":
+        return "every day"
+    if recurrence == "weekdays":
+        return "every weekday"
+    if recurrence == "weekly" and weekday is not None:
+        return "every " + next(name for name, day in WEEKDAYS.items() if day == weekday).capitalize()
+    return None
+
+
 def to_ms(stamp: datetime) -> int:
     return int(stamp.timestamp() * 1000)

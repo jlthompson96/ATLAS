@@ -178,8 +178,16 @@ from atlas.core.taint import EMPTY_PROVENANCE, Source, SourceKind, TaintedStr, U
 from atlas.core.tools import ResearchQueue
 from atlas.core.weather_route import match_weather_question, weather_call, weather_reply
 from atlas.core.writing_route import acknowledgement, match_writing_request
-from atlas.jobs.parse import JobDraft, asks_for_a_job, looks_like_job, parse_job, parse_model_json
+from atlas.jobs.parse import (
+    JobDraft,
+    asks_for_a_job,
+    asks_for_another_repeat,
+    looks_like_job,
+    parse_job,
+    parse_model_json,
+)
 from atlas.jobs.runner import JobRunner
+from atlas.jobs.schedule import describe_repeat
 from atlas.jobs.store import JobStore, job_payload
 from atlas.llm.interface import LLMBackend
 from atlas.memory.commands import apply_memory_command, match_memory
@@ -1940,6 +1948,10 @@ class ControlServer:
     async def _maybe_propose_job(self, text: str, *, privacy: bool) -> str | None:
         """Parse a job request. Pending until HUD approval. Privacy mode writes nothing."""
         sir = ", sir" if self._orchestrator.persona == "jarvis" else ""
+        if asks_for_another_repeat(text):
+            if privacy:
+                return f"I don't schedule jobs in privacy mode{sir}."
+            return f"I can repeat a reminder every day, every weekday, or every week on a named day like Friday{sir}."
         draft = parse_job(text, now=datetime.fromtimestamp(self._clock() / 1000).astimezone())
         if draft is None and looks_like_job(text) and not privacy and self._llm is not None and self._llm_up():
             draft = await self._parse_job_with_model(text)
@@ -1958,6 +1970,9 @@ class ControlServer:
         log.info("jobs: proposed %s", stored.resource_id)
         when = datetime.fromtimestamp(stored.next_run_at_ms / 1000).astimezone()
         stamp = when.strftime("%A %H:%M")
+        repeat = describe_repeat(stored.recurrence, stored.weekday)
+        if repeat is not None:
+            return f"I can do that {repeat} at {when.strftime('%H:%M')}, starting {stamp}. Approve it in Settings, Jobs{sir}."
         return f"I can schedule that for {stamp}. Approve it in Settings, Jobs{sir}."
 
     async def _parse_job_with_model(self, text: str) -> JobDraft | None:
