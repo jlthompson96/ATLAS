@@ -1,6 +1,7 @@
 """Run due user jobs (proposal 2026-12-29-jobs).
 
-Reminders post a HUD notice and never wake the desktop. Briefings use the unattended planner.
+Reminders post a HUD notice and never wake the desktop. News jobs (``atlas.jobs.news``) propose a Discord post and
+never wake it either. Briefings use the unattended planner.
 Wake retries follow overnight research: first failure, then +10 min, then +20 min; three
 failures post a short couldn't-run notice. The 01:00-06:00 research window does not apply:
 a weekday 08:00 briefing runs at 08:00. Wake reason is ``interactive`` because
@@ -20,6 +21,7 @@ from typing import Any, Final, Protocol
 from atlas.core.orchestrator import Orchestrator
 from atlas.core.prompt import PromptPart, TrustedText
 from atlas.core.taint import VariableStore
+from atlas.jobs.news import NewsPoster
 from atlas.jobs.schedule import GRACE_MS, next_run_at, skip_missed_recurring, to_ms
 from atlas.jobs.store import Job, JobStore
 from atlas.memory.skills import SkillStore
@@ -70,8 +72,10 @@ class JobRunner:
         hold: Callable[[bool], None] | None = None,
         poll_s: float = POLL_S,
         units: Callable[[], str] = lambda: "metric",
+        news: NewsPoster | None = None,
     ) -> None:
         self._store = store
+        self._news = news
         self._orchestrator = orchestrator
         self._vars = variable_store
         self._skills = skills
@@ -172,6 +176,16 @@ class JobRunner:
                     self._hold(False)
             level = "info" if text else "warn"
             body = text or COULD_NOT_RUN
+        elif job.kind == "news":
+            if self._news is None:
+                level, body = "warn", COULD_NOT_RUN
+            else:
+                outcome = await self._news.run(
+                    job, now=self._clock.now(), still_wanted=lambda: self._store.get(job.job_id) == job
+                )
+                if outcome is None:
+                    return  # paused, edited or deleted while the feeds were read
+                level, body = "info" if outcome.ok else "warn", outcome.text
         else:
             body = job.prompt
             level = "info"
@@ -197,8 +211,7 @@ class JobRunner:
             next_run_at_ms=nxt,
             done=done,
         )
-        kind = "reminder" if not job.needs_model else "briefing"
-        await self._notice(job, kind, level, body[:200])
+        await self._notice(job, job.kind, level, body[:200])
 
     async def _run_briefing(self, job: Job) -> str:
         skill = None

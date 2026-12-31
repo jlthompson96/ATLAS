@@ -33,7 +33,7 @@ release 34 (`160cc84`) with the read-only root overlay on and 14 services `activ
 `atlas-egress`, `atlas-core`, `atlas-ui`, `atlas-voice`, `atlas-panels`, `atlas-google`, `atlas-discord`,
 `atlas-market`, `atlas-executor`, `atlas-search`, `atlas-research`, `atlas-mcp` and `atlas-health`. LM Studio
 `google/gemma-4-e4b` and `atlas-hostd` run on the Windows Desktop over WireGuard. `atlas-fallback`,
-`atlas-kiosk` and USB `atlas-backup` remain off. Contracts: events.v1 1.24.0, services.md 1.24.1,
+`atlas-kiosk` and USB `atlas-backup` remain off. Contracts: events.v1 1.25.0, services.md 1.25.0,
 audit-record.v1 1.4.0. See [HANDOFF.md](HANDOFF.md) and [docs/ROADMAP.md](docs/ROADMAP.md).**
 
 - **Built:**
@@ -548,6 +548,7 @@ allowlist:
 | `atlas-discord` | `discord.com`, `gateway.discord.gg` |
 | `atlas-executor` | `gmail.googleapis.com`, `oauth2.googleapis.com`, `discord.com` (Phase 6) |
 | `atlas-panels` | `api.open-meteo.com` |
+| `atlas-mcp` | `api.open-meteo.com`; `feeds.finance.yahoo.com` for approved news jobs, which shows Yahoo the tickers named in the job |
 | `atlas-market` | `api.twelvedata.com`, with the same decoy-padded watchlist on every poll |
 | `atlas-search` | 3–5 search engines plus Wikipedia, chosen in Phase 5 |
 | `atlas-research` | Public hosts, through the fetch gateway's denylist, budgets and provenance rules |

@@ -2,6 +2,8 @@
 
 | Date | Contract | Revision | Change |
 |---|---|---|---|
+| 2026-12-31 | events.v1 | 1.25.0 | Proposal 2026-12-31-stock-news-jobs, approved by the owner: `Job.kind` and `JobNotice.kind` gain `news`; `Job` gains `tickers`. |
+| 2026-12-31 | services.md | 1.25.0 | Same proposal: `mcp.sock` gains `news.headlines` for `atlas-core`; the `atlas-mcp` egress row gains `feeds.finance.yahoo.com`. |
 | 2026-12-30 | services.md | 1.24.1 | Proposal 2026-12-30-units-without-a-hud, approved by the owner as proposed. PATCH, wording only: atlas-core keeps the last `units` a HUD sent in `reply-units.json` (`StateDirectory`, 0600) and uses it for Discord DMs and scheduled jobs; the README's reply-units rule says so. The planner's `unattended` registry gains the read-only `mcp_weather`. No operation, listener, user, socket, credential or egress change. events.v1 unchanged. |
 | 2026-12-30 | events.v1 | 1.24.0 | Proposal 2026-12-30-system-health: client `health.get`, `health.settings`; server `health.listed`. Kiosk may `health.get` a reduced snapshot. `health.settings` is remote only, allowed in privacy mode, PIN spent once. Alerts default on only when Discord is configured. |
 | 2026-12-30 | services.md | 1.24.0 | Same proposal: `core.sock` gains `health.get` and `health.settings` for `atlas-ui` only. atlas-core keeps `health-settings.json` and `health-incidents.sqlite3` in its `StateDirectory`. Checks never wake the desktop. |

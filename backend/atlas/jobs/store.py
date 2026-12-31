@@ -14,7 +14,7 @@ from datetime import datetime, tzinfo
 from pathlib import Path
 from typing import Any, Final, Literal
 
-from atlas.jobs.parse import MAX_PROMPT, MIN_PROMPT, JobDraft
+from atlas.jobs.parse import MAX_PROMPT, MIN_PROMPT, JobDraft, news_tickers
 from atlas.jobs.schedule import GRACE_MS, Recurrence, next_run_at, to_ms
 
 log = logging.getLogger("atlas.jobs")
@@ -25,13 +25,13 @@ MAX_JOBS: Final = 30
 MAX_LIST: Final = 30
 
 Status = Literal["pending", "active", "paused", "done"]
-Kind = Literal["reminder", "briefing"]
+Kind = Literal["reminder", "briefing", "news"]
 STATUSES: Final = frozenset({"pending", "active", "paused", "done"})
 
-_SCHEMA: Final = """
-CREATE TABLE IF NOT EXISTS jobs (
+_TABLE: Final = """
+CREATE TABLE {name} (
     id INTEGER PRIMARY KEY,
-    kind TEXT NOT NULL CHECK (kind IN ('reminder', 'briefing')),
+    kind TEXT NOT NULL CHECK (kind IN ('reminder', 'briefing', 'news')),
     title TEXT NOT NULL,
     prompt TEXT NOT NULL,
     recurrence TEXT NOT NULL CHECK (recurrence IN ('once', 'daily', 'weekdays', 'weekly')),
@@ -46,9 +46,14 @@ CREATE TABLE IF NOT EXISTS jobs (
     last_status TEXT,
     last_result TEXT,
     created_at_ms INTEGER NOT NULL,
-    updated_at_ms INTEGER NOT NULL
-);
+    updated_at_ms INTEGER NOT NULL,
+    tickers TEXT
+)
 """
+_COLUMNS: Final = (
+    "id, kind, title, prompt, recurrence, hour, minute, weekday, next_run_at_ms, status, "
+    "needs_model, skill_id, last_run_at_ms, last_status, last_result, created_at_ms, updated_at_ms"
+)
 
 
 def jobs_path_for(memory_path: Path | str) -> str:
@@ -77,6 +82,7 @@ class Job:
     last_result: str | None
     created_at_ms: int
     updated_at_ms: int
+    tickers: tuple[str, ...] = ()  # a news job's, checked by the parser
 
     @property
     def resource_id(self) -> str:
@@ -98,6 +104,8 @@ def job_payload(job: Job) -> dict[str, Any]:
         "created_at": job.created_at_ms,
         "updated_at": job.updated_at_ms,
     }
+    if job.kind == "news":
+        payload["tickers"] = list(job.tickers)
     if job.weekday is not None:
         payload["weekday"] = job.weekday
     if job.skill_id:
@@ -124,7 +132,32 @@ class JobStore:
         self._db.execute("PRAGMA secure_delete=ON")
         if self._file:
             Path(path).chmod(0o600)
-        self._db.executescript(_SCHEMA)
+        self._create_or_upgrade()
+
+    def _create_or_upgrade(self) -> None:
+        """Before 1.25.0 the table's CHECK allowed only reminders and briefings, and SQLite cannot change a CHECK.
+
+        The table is rebuilt in one transaction, so a crash leaves either the old table or the new one, with every row.
+        """
+        cols = {row[1] for row in self._db.execute("PRAGMA table_info(jobs)")}
+        if "tickers" in cols:
+            return
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            if cols:
+                before = self.count()
+                self._db.execute(_TABLE.format(name="jobs_new"))
+                self._db.execute(f"INSERT INTO jobs_new({_COLUMNS}) SELECT {_COLUMNS} FROM jobs")  # noqa: S608
+                self._db.execute("DROP TABLE jobs")
+                self._db.execute("ALTER TABLE jobs_new RENAME TO jobs")
+                if self.count() != before:
+                    raise sqlite3.IntegrityError("jobs lost in the upgrade")
+                log.info("jobs: table upgraded, %d kept", before)
+            else:
+                self._db.execute(_TABLE.format(name="jobs"))
+        except BaseException:
+            self._db.rollback()
+            raise
         self._db.commit()
 
     def close(self) -> None:
@@ -153,8 +186,8 @@ class JobStore:
         with self._db:
             cur = self._db.execute(
                 "INSERT INTO jobs(kind, title, prompt, recurrence, hour, minute, weekday, next_run_at_ms, "
-                "status, needs_model, skill_id, last_run_at_ms, last_status, last_result, created_at_ms, updated_at_ms) "
-                "VALUES (?,?,?,?,?,?,?,?, 'pending', ?, NULL, NULL, NULL, NULL, ?, ?)",
+                "status, needs_model, skill_id, last_run_at_ms, last_status, last_result, created_at_ms, updated_at_ms, tickers) "
+                "VALUES (?,?,?,?,?,?,?,?, 'pending', ?, NULL, NULL, NULL, NULL, ?, ?, ?)",
                 (
                     draft.kind,
                     title[:MAX_PROMPT],
@@ -167,6 +200,7 @@ class JobStore:
                     1 if draft.needs_model else 0,
                     now,
                     now,
+                    ",".join(draft.tickers) or None,
                 ),
             )
         job_id = int(cur.lastrowid or 0)
@@ -174,8 +208,7 @@ class JobStore:
 
     def get(self, job_id: int) -> Job | None:
         cur = self._db.execute(
-            "SELECT id, kind, title, prompt, recurrence, hour, minute, weekday, next_run_at_ms, status, "
-            "needs_model, skill_id, last_run_at_ms, last_status, last_result, created_at_ms, updated_at_ms "
+            f"SELECT {_COLUMNS}, tickers "  # noqa: S608
             "FROM jobs WHERE id = ?",
             (job_id,),
         )
@@ -184,8 +217,7 @@ class JobStore:
 
     def list_jobs(self) -> tuple[list[Job], bool]:
         cur = self._db.execute(
-            "SELECT id, kind, title, prompt, recurrence, hour, minute, weekday, next_run_at_ms, status, "
-            "needs_model, skill_id, last_run_at_ms, last_status, last_result, created_at_ms, updated_at_ms "
+            f"SELECT {_COLUMNS}, tickers "  # noqa: S608
             "FROM jobs ORDER BY CASE status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 WHEN 'paused' THEN 2 "
             "ELSE 3 END, next_run_at_ms ASC, id ASC"
         )
@@ -255,6 +287,16 @@ class JobStore:
                 return None
         if not MIN_PROMPT <= len(prompt) <= MAX_PROMPT or not title or "$" in prompt or "$" in title:
             return None
+        tickers = job.tickers
+        if job.kind == "news":
+            if skill_id is not None:
+                return None
+            if "prompt" in fields:
+                parsed = news_tickers(prompt)  # the words decide what is posted, so they must still say it
+                if parsed is None:
+                    return None
+                tickers = parsed
+                title = f"News: {', '.join(tickers)}"
         now = self._clock()
         next_ms = job.next_run_at_ms
         if hour != job.hour or minute != job.minute:
@@ -262,8 +304,18 @@ class JobStore:
         with self._db:
             self._db.execute(
                 "UPDATE jobs SET title = ?, prompt = ?, hour = ?, minute = ?, skill_id = ?, "
-                "next_run_at_ms = ?, updated_at_ms = ? WHERE id = ?",
-                (title[:MAX_PROMPT], prompt, hour, minute, skill_id, next_ms, now, job_id),
+                "next_run_at_ms = ?, updated_at_ms = ?, tickers = ? WHERE id = ?",
+                (
+                    title[:MAX_PROMPT],
+                    prompt,
+                    hour,
+                    minute,
+                    skill_id,
+                    next_ms,
+                    now,
+                    ",".join(tickers) or None,
+                    job_id,
+                ),
             )
         return self.get(job_id)
 
@@ -382,4 +434,5 @@ class JobStore:
             last_result=r[14],
             created_at_ms=int(r[15]),
             updated_at_ms=int(r[16]),
+            tickers=tuple(r[17].split(",")) if r[17] else (),
         )

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Final, Literal
 
@@ -22,8 +22,9 @@ from atlas.jobs.schedule import (
     next_run_at,
     to_ms,
 )
+from atlas.tickers import MAX_TICKERS, valid_ticker
 
-Kind = Literal["reminder", "briefing"]
+Kind = Literal["reminder", "briefing", "news"]
 
 MAX_PROMPT: Final = 300
 MIN_PROMPT: Final = 2
@@ -133,6 +134,29 @@ _SPOKEN_TASK: Final = re.compile(r"^(?:(?:tell|give|show|read|brief|remind)\s+me
 _NO_SOURCE: Final = re.compile(
     r"\b(?:news|headlines|my\s+(?:stocks?|shares|portfolio|investments|holdings))\b", re.IGNORECASE
 )
+# "post news about AAPL and MSFT to Discord", with Discord before or after the tickers.
+_NEWS_WORDS: Final = (
+    r"(?:post|send|share|put)\s+(?:me\s+)?(?:(?:the|some|any|a)\s+)?(?:(?:latest|recent|daily|new|top)\s+)?"
+    r"(?:(?:stock|stocks|market)\s+)?(?:news|headlines)(?:\s+(?:update|updates|summary|stories))?"
+)
+_NEWS_TO: Final = r"\s*,?\s+(?:to|in|on)\s+(?:(?:my|the)\s+)?discord(?:\s+(?:channel|server))?"
+_NEWS_ABOUT: Final = r"\s+(?:about|on|for|regarding|of)\s+(?P<tickers>.+?)"
+_NEWS: Final = (
+    re.compile(rf"^{_NEWS_WORDS}{_NEWS_ABOUT}{_NEWS_TO}$", re.IGNORECASE),
+    re.compile(rf"^{_NEWS_WORDS}{_NEWS_TO}{_NEWS_ABOUT}$", re.IGNORECASE),
+)
+_MY_STOCKS: Final = re.compile(
+    r"^(?:(?:my|the|these)\s+)?(?:stocks?|tickers?|symbols?|shares)\b\s*[:,]?\s*", re.IGNORECASE
+)
+_NEWS_JOB: Final = re.compile(r"\b(?:news|headlines)\b", re.IGNORECASE)
+_EVERY_NEWS: Final = re.compile(
+    rf"^{_EVERY}\s*[,:]?\s+(?:to\s+)?(?P<task>.+?)(?:\s*,?\s+at\s+(?P<early>\d{{1,2}}(?::\d{{2}})?\s*(?:[ap]\.?m\.?)?))?$",
+    re.IGNORECASE,
+)
+_NEWS_EVERY: Final = re.compile(rf"^(?P<task>.+?)\s*,?\s+{_EVERY}$", re.IGNORECASE)
+_NEWS_AT_EVERY: Final = re.compile(
+    rf"^(?P<task>.+?)\s*,?\s+at\s+(?P<early>\d{{1,2}}(?::\d{{2}})?\s*(?:[ap]\.?m\.?)?)\s+{_EVERY}$", re.IGNORECASE
+)
 _OTHER_REPEAT: Final = re.compile(
     r"\bevery\s+(?:other|second|third|few|\d+|minute|hour|week|weekend|month|quarter|year)\b", re.IGNORECASE
 )
@@ -162,6 +186,7 @@ class JobDraft:
     next_run_at_ms: int
     needs_model: bool
     source_text: str
+    tickers: tuple[str, ...] = ()
 
 
 def _body(text: str) -> str:
@@ -208,6 +233,43 @@ def asks_for_an_impossible_job(text: str) -> bool:
     return create is not None and create.group("noun").casefold() == "job" and len(task.split()) >= 2
 
 
+def news_tickers(task: str) -> tuple[str, ...] | None:
+    """The tickers in "post news about AAPL and MSFT to Discord", or None. Company names are never guessed."""
+    task = _TRAIL.sub("", " ".join(task.split()))
+    match = next((m for m in (pattern.match(task) for pattern in _NEWS) if m is not None), None)
+    if match is None:
+        return None
+    if not any(ch.islower() for ch in task):
+        return None  # all capitals: a company name cannot be told from a ticker
+    named = _MY_STOCKS.sub("", match.group("tickers")).strip(" ,")
+    words = re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*|\s+", named, flags=re.IGNORECASE)
+    tickers = tuple(dict.fromkeys(words))
+    return tickers if 1 <= len(tickers) <= MAX_TICKERS and all(valid_ticker(t) for t in tickers) else None
+
+
+def asks_for_news_job(text: str) -> bool:
+    """A repeating request to post news. If ``parse_job`` has no job for it, the tickers or the wording are missing."""
+    return asks_for_an_impossible_job(text) and _NEWS_JOB.search(text) is not None
+
+
+def _news_job(body: str, *, source: str, now: datetime) -> JobDraft | None:
+    """Every weekday at 9, post news about AAPL to Discord: in either order. A repeat is required."""
+    for pattern in (_EVERY_NEWS, _NEWS_AT_EVERY, _NEWS_EVERY):
+        match = pattern.match(body)
+        tickers = None if match is None else news_tickers(match.group("task"))
+        if match is None or tickers is None:
+            continue
+        early = match.groupdict().get("early")
+        if early and match.group("time"):
+            return None  # two times
+        slot = _slot(match, early or match.group("time"), default=DEFAULT_HOUR)
+        if slot is None:
+            return None
+        draft = _repeat(match.group("task").strip(" ,"), *slot, source=source, now=now, kind="news")
+        return replace(draft, title=f"News: {', '.join(tickers)}", tickers=tickers)
+    return None
+
+
 def asks_for_another_repeat(text: str) -> bool:
     """A reminder on a repeat the store has no value for ("every month", "every other day")."""
     if not text or len(text) > 2000 or "$" in text or _OTHER_REPEAT.search(text) is None:
@@ -242,6 +304,9 @@ def parse_job(text: str, *, now: datetime | None = None) -> JobDraft | None:
         if create.group("noun").casefold() == "briefing":
             rest = f"a briefing {rest}" if not rest.casefold().startswith(("give me", "brief me")) else rest
         body = rest
+    news = _news_job(body, source=text, now=stamp)
+    if news is not None:
+        return news
     brief = _BRIEF.match(body)
     if brief is not None:
         return _briefing(brief, source=text, now=stamp)

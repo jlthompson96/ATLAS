@@ -11,13 +11,17 @@ from pathlib import Path
 from typing import Any, Final
 
 from atlas.integrations.panels.weather import WeatherError
+from atlas.mcp.news_tool import TOOL_NAME as NEWS_TOOL
+from atlas.mcp.news_tool import NewsError, call_news
 from atlas.mcp.weather_tool import TOOL_NAME as WEATHER_TOOL
 from atlas.mcp.weather_tool import call_weather
+from atlas.tickers import valid_ticker
 
 log = logging.getLogger("atlas.mcp.service")
 
 WEATHER_PER_HOUR: Final = 6
 SEARCH_PER_HOUR: Final = 6
+NEWS_PER_HOUR: Final = 40  # one per ticker
 SEARCH_TOOL: Final = "search.queue"
 MAX_ARGS_BYTES: Final = 4_096
 MAX_QUESTION: Final = 500
@@ -35,6 +39,7 @@ TOOLS: Final[tuple[ToolInfo, ...]] = (
         SEARCH_TOOL,
         "Enqueue a web research summary for the owner's question; does not return page text.",
     ),
+    ToolInfo(NEWS_TOOL, "Recent headlines for one ticker, for a news job the owner approved; untrusted text."),
 )
 
 
@@ -61,6 +66,7 @@ class McpService:
         self._allow = allow if allow is not None else names
         self._weather_rate = RateBucket(WEATHER_PER_HOUR)
         self._search_rate = RateBucket(SEARCH_PER_HOUR)
+        self._news_rate = RateBucket(NEWS_PER_HOUR)
 
     def list_tools(self) -> list[dict[str, str]]:
         return [{"name": t.name, "description": t.description} for t in TOOLS if t.name in self._allow]
@@ -88,6 +94,17 @@ class McpService:
                 log.warning("weather.get failed (I/O)")
                 return {"ok": False, "code": "NOT_AVAILABLE", "message": "weather unavailable"}
             return {"ok": True, "result": result}
+        if name == NEWS_TOOL:
+            ticker = args.get("ticker")
+            if set(args) != {"ticker"} or not isinstance(ticker, str) or not valid_ticker(ticker):
+                return {"ok": False, "code": "INVALID_ARGS", "message": "one ticker required"}
+            if not self._news_rate.allow():
+                return {"ok": False, "code": "RATE_LIMITED"}
+            try:
+                return {"ok": True, "result": await call_news(ticker)}
+            except NewsError as exc:
+                log.warning("news.headlines failed: %s", exc)  # fixed text or an exception name, never the feed
+                return {"ok": False, "code": "NOT_AVAILABLE", "message": "news unavailable"}
         if name == SEARCH_TOOL:
             question = args.get("question")
             if not isinstance(question, str) or not question.strip() or len(question) > MAX_QUESTION:

@@ -34,7 +34,7 @@
     },
     "atlas-mcp": {
       "port": 3137,
-      "hosts": ["api.open-meteo.com"]
+      "hosts": ["api.open-meteo.com", "feeds.finance.yahoo.com"]
     },
     "atlas-health": {
       "port": 3138,

@@ -109,9 +109,9 @@
   {/if}
 {:else}
   <p class="lead">
-    Reminders and briefings you asked for. Nothing runs until you approve it. Pause does not need the PIN.
+    Reminders, briefings and stock news posts you asked for. Nothing runs until you approve it, and each news post asks again. Pause does not need the PIN.
   </p>
-  <p class="hint">Say what and when in one sentence: “Remind me Friday to renew the registration”, “Every weekday at 8, give me a briefing”, “Every morning at 7, tell me the weather” or “Remind me every day at 9 to take my vitamins”.</p>
+  <p class="hint">Say what and when in one sentence: “Remind me Friday to renew the registration”, “Every weekday at 8, give me a briefing”, “Every morning at 7, tell me the weather”, “Remind me every day at 9 to take my vitamins” or “Every weekday at 9, post news about AAPL and MSFT to Discord”.</p>
 
   {#if listed && jobs.length === 0}
     <p class="hint empty">No jobs yet.</p>
@@ -131,6 +131,7 @@
               <span>{job.id}</span>
             </div>
             <p class="text">{safeText(job.prompt, 300)}</p>
+            {#if job.tickers}<p class="hint">Tickers: {job.tickers.join(', ')}</p>{/if}
             <p class="hint">Runs {repeats(job)}. Next run: {when(job)}</p>
             {#if missedRun(job)}<p class="hint">{safeText(missedRun(job), 300)}</p>{/if}
             {#if editing === job.id}

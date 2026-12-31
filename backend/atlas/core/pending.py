@@ -385,8 +385,16 @@ class ActionProposer:
         return bool(self._store.pending())
 
     async def propose(
-        self, draft: Draft, decision: Decision, summary: str, *, context: Context, correlation_id: str
+        self,
+        draft: Draft,
+        decision: Decision,
+        summary: str,
+        *,
+        context: Context,
+        correlation_id: str,
+        ttl_ms: int | None = None,
     ) -> PendingAction:
+        """``ttl_ms``: a longer or shorter life for this card than the default. Set by code, never by the planner."""
         if decision.verdict is not Verdict.PROPOSE:
             raise ProposalFailed("NOT_A_PROPOSAL")
         if not self._store.has_capacity():
@@ -406,7 +414,7 @@ class ActionProposer:
             provenance=decision.provenance,
             warnings=decision.warnings,
             created_at_ms=now,
-            expires_at_ms=now + self._ttl,
+            expires_at_ms=now + (self._ttl if ttl_ms is None else ttl_ms),
             origin_context=context,
             correlation_id=correlation_id,
         )

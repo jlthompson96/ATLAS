@@ -3,7 +3,7 @@
   "$id": "urn:atlas:contracts:events:v1",
   "title": "ATLAS backend <-> HUD event stream, v1",
   "description": "Every WebSocket text frame on /ws/events is one JSON envelope. Validate server->client frames against #/$defs/ServerMessage and client->server frames against #/$defs/ClientMessage. Source: PLAN.md §4.5. Versioning rules: contracts/README.md.",
-  "x-atlas-schema-revision": "1.24.0",
+  "x-atlas-schema-revision": "1.25.0",
   "oneOf": [
     { "$ref": "#/$defs/ServerMessage" },
     { "$ref": "#/$defs/ClientMessage" }
@@ -1625,7 +1625,8 @@
       "description": "Since 1.21.0. One job for the Jobs tab. Text is plain text, never Markdown or links.",
       "properties": {
         "id": { "$ref": "#/$defs/JobId" },
-        "kind": { "enum": ["reminder", "briefing"] },
+        "kind": { "enum": ["reminder", "briefing", "news"] },
+        "tickers": { "type": "array", "minItems": 1, "maxItems": 5, "uniqueItems": true, "items": { "type": "string", "pattern": "^[A-Z]{1,5}(\\.[A-Z])?$" }, "description": "Since 1.25.0. Present when kind is news.", "x-atlas-sensitive": true },
         "title": { "type": "string", "minLength": 1, "maxLength": 300, "x-atlas-sensitive": true },
         "prompt": { "type": "string", "minLength": 1, "maxLength": 300, "x-atlas-sensitive": true },
         "recurrence": { "enum": ["once", "daily", "weekdays", "weekly"] },
@@ -1699,7 +1700,7 @@
       "description": "Since 1.21.0. A job result for the HUD. Withheld in privacy mode. text is sensitive.",
       "properties": {
         "job_id": { "$ref": "#/$defs/JobId" },
-        "kind": { "enum": ["reminder", "briefing", "failed", "missed"] },
+        "kind": { "enum": ["reminder", "briefing", "news", "failed", "missed"] },
         "level": { "enum": ["info", "warn"] },
         "text": { "type": "string", "minLength": 1, "maxLength": 200, "x-atlas-sensitive": true }
       }

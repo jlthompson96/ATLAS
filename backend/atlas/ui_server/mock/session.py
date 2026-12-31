@@ -249,7 +249,7 @@ def mock_learning(clock_ms: Callable[[], int]) -> LearningLog:
 
 
 def mock_jobs(clock_ms: Callable[[], int]) -> JobStore:
-    """A RAM job store with a pending reminder and an active weekday briefing (events.v1 1.21.0)."""
+    """A RAM job store with a pending reminder, an active weekday briefing and a pending news job (events.v1 1.25.0)."""
     store = JobStore(":memory:", clock_ms)
     pending = parse_job("Remind me Friday to renew the registration")
     active = parse_job("Every weekday at 8, give me a briefing")
@@ -259,6 +259,9 @@ def mock_jobs(clock_ms: Callable[[], int]) -> JobStore:
         row = store.insert_pending(active)
         if row is not None:
             store.approve(row.job_id)
+    news = parse_job("Every weekday at 9, post news about AAPL and MSFT to Discord")
+    if news is not None:
+        store.insert_pending(news)
     return store
 
 
