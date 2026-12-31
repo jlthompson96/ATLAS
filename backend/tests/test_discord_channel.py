@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import Any
 
 from atlas.core.auditing import RecordingAuditSink
 from atlas.core.control import PEER_OPS, SameUserPeers, _Refuse
@@ -218,6 +219,13 @@ def test_inbound_retries_until_core_accepts_the_dm() -> None:
             api.dm_messages = original_messages
 
     asyncio.run(go())
+
+
+async def _resumed(core: Any) -> None:
+    """Wait for the scheduled resume itself. A fixed sleep just over its 2 s delay lost the race on a busy CI runner."""
+    task = core.control._discord_resume_task
+    assert task is not None
+    await asyncio.wait_for(asyncio.shield(task), 30)
 
 
 def _assistant_replies(core: object) -> list[str]:
@@ -506,7 +514,7 @@ def test_resumed_dm_respects_privacy_mode(tmp_path: Path) -> None:
         core.control._resume_discord_pending()
         assert core.control._background == set()
         await core.control._op_privacy_announce({"on": True, "device_id": "phone"})
-        await asyncio.sleep(2.2)
+        await _resumed(core)
         await core.control.drain()
         assert _assistant_replies(core) == []
         assert sent == [PRIVACY_NOTICE]
@@ -523,7 +531,7 @@ def test_started_pending_dm_is_not_replayed(tmp_path: Path) -> None:
 
     async def go() -> None:
         await core.control._op_privacy_announce({"on": False, "device_id": "dev-a"})
-        await asyncio.sleep(2.2)
+        await _resumed(core)
         await core.control.drain()
         assert _assistant_replies(core) == []
         assert core.control._discord_seen.contains(MSG)
@@ -573,7 +581,7 @@ def test_privacy_announce_does_not_finish_an_inflight_dm() -> None:
         assert result["handled"] == "accepted"
         await asyncio.wait_for(started.wait(), 2)
         await core.control._op_privacy_announce({"on": False, "device_id": "desk"})
-        await asyncio.sleep(2.2)
+        await _resumed(core)
         assert not core.control._discord_seen.contains(MSG)
         gate.set()
         await core.control.drain()
@@ -599,7 +607,7 @@ def test_pending_dm_waits_for_every_privacy_announce(tmp_path: Path) -> None:
     async def go() -> None:
         await core.control._op_privacy_announce({"on": False, "device_id": "desk"})
         await core.control._op_privacy_announce({"on": True, "device_id": "phone"})
-        await asyncio.sleep(2.2)
+        await _resumed(core)
         await core.control.drain()
         assert _assistant_replies(core) == []
         assert sent == [PRIVACY_NOTICE]
@@ -631,7 +639,7 @@ def test_exhausted_discord_retries_are_not_resumed() -> None:
         assert core.control._discord_seen.contains(MSG)
         assert core.control._discord_pending.rows() == ()
         await core.control._op_privacy_announce({"on": False, "device_id": "desk"})
-        await asyncio.sleep(2.2)
+        await _resumed(core)
         await core.control.drain()
         assert sent == ["Check the HUD for that reply."]
 
