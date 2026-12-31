@@ -14,7 +14,7 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 Two fixes, code only:
 
 - **Settings → Health loads again.** Release 29 dropped every `health.listed` frame on the Pi (atlas-ui passed on the core.sock reply's `id`, which the contract refuses).
-- **Plain questions about the weather at home are answered from the `mcp_weather` figures**, in the asking HUD's unit, without the model and without waking the desktop (`atlas/core/weather_route.py`). This followed a Celsius reply to a HUD set to Fahrenheit; the likely cause, not confirmed, is that the model skipped the tool. Briefings and Discord replies carry no unit, so weather there is still in Celsius.
+- **Plain questions about the weather at home are answered from the `mcp_weather` figures**, in the asking HUD's unit, without the model and without waking the desktop (`atlas/core/weather_route.py`). This followed a Celsius reply to a HUD set to Fahrenheit; the likely cause, not confirmed, is that the model skipped the tool. Discord replies carry no unit, so weather there is still in Celsius. Briefings have no weather tool at all, so weather in one is not from a lookup. Fix proposed: [2026-12-30-units-without-a-hud](contracts/proposals/2026-12-30-units-without-a-hud.md).
 
 Neither has been confirmed in the HUD on the Pi yet. All 14 services were active with no restarts after the ship. Warnings in the service logs that need the owner:
 
