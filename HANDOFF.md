@@ -4,17 +4,21 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 
 ## Read this first
 
-- **The Pi runs release 32** (`9401921`, shipped 2026-12-30 21:51 ET; previous: 31, `1b88a2b`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
+- **The Pi runs release 33** (`9c4ce3a`, shipped 2026-12-30 22:00 ET; previous: 32, `9401921`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
 - **The read-only root overlay is ON** (since 2026-12-11, `pi-verify.sh` 49 PASS). A code release does not need it off; unit files, credentials and site config do (forward-ops guide A1/A2).
 - **Contracts:** events.v1 1.24.0, services.md 1.24.1, audit-record.v1 1.4.0, hostd.v1 1.1.0.
 - **Every deploy locks the portfolio** (it restarts `atlas-market`; the key lives only in RAM). Unlock it in the HUD afterwards. The value history records a close only while unlocked. Since release 27, unlocking after a missed close still records it, provided a price round ran after that close. Since release 28, a locked portfolio raises a yellow `PORTFOLIO_LOCKED` alert in the 30 minutes before each trading day's close.
 
-## Releases 30 to 32 (2026-12-30)
+## Releases 30 to 33 (2026-12-30)
+
+Release 33, code only:
+
+- **Repeating reminders are parsed in code** ("Remind me every day at 9 to take my vitamins"), without the model. It takes daily, weekday and weekly repeats, says which it understood, and refuses others such as monthly. Settings → Jobs shows the repeat and the next run. Approval with the PIN is unchanged.
+- **Gaps:** "remind me to call mom tomorrow at 9" and "remind me on Friday to…" are not parsed in code. A repeating reminder that falls due while the Pi is off is skipped without a notice.
 
 Release 32, code only:
 
 - **Jobs accept natural wordings** ("Every morning at 8, tell me the weather", "Create a job to…"), parsed in code (`atlas/jobs/parse.py`). Asking to create a job without details gets an example; before, the model said it could not. Approval with the PIN is unchanged.
-- **Gap:** a repeating reminder ("Remind me every day at 9 to…") is not parsed in code. It depends on the model fallback, so the desktop must be awake. Fixed after release 32; needs a ship.
 
 Release 31, code only ([2026-12-30-units-without-a-hud](contracts/proposals/2026-12-30-units-without-a-hud.md), services.md 1.24.1):
 
@@ -89,7 +93,7 @@ Forward track: [docs/ROADMAP.md](docs/ROADMAP.md). Owner steps: [docs/runbooks/f
 
 | Branch | State |
 | --- | --- |
-| `main` | `9401921` (2026-12-30) is what the Pi runs, as release 32. Later commits that only change docs need no ship. |
+| `main` | `9c4ce3a` (2026-12-30) is what the Pi runs, as release 33. Later commits that only change docs need no ship. |
 | `feat/kiosk` | Parked until a display exists (2 known test failures) |
 | `proposal/index-retain` | Proposal only, awaits approval |
 
