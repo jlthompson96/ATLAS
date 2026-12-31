@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { useHud } from '../ctx';
   import type { Job } from '../generated/events';
+  import { repeats } from '../format/repeat';
   import { safeText } from '../format/text';
   import PinDialog from './PinDialog.svelte';
 
@@ -110,7 +111,7 @@
   <p class="lead">
     Reminders and briefings you asked for. Nothing runs until you approve it. Pause does not need the PIN.
   </p>
-  <p class="hint">Say what and when in one sentence: “Remind me Friday to renew the registration”, “Every weekday at 8, give me a briefing” or “Every morning at 7, tell me the weather”.</p>
+  <p class="hint">Say what and when in one sentence: “Remind me Friday to renew the registration”, “Every weekday at 8, give me a briefing”, “Every morning at 7, tell me the weather” or “Remind me every day at 9 to take my vitamins”.</p>
 
   {#if listed && jobs.length === 0}
     <p class="hint empty">No jobs yet.</p>
@@ -130,7 +131,7 @@
               <span>{job.id}</span>
             </div>
             <p class="text">{safeText(job.prompt, 300)}</p>
-            <p class="hint">Next run: {when(job)}</p>
+            <p class="hint">Runs {repeats(job)}. Next run: {when(job)}</p>
             {#if editing === job.id}
               <textarea class="input" rows="3" bind:value={draftPrompt} maxlength="300"></textarea>
               <div class="row-actions">

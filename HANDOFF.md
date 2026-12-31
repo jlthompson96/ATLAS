@@ -14,7 +14,7 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 Release 32, code only:
 
 - **Jobs accept natural wordings** ("Every morning at 8, tell me the weather", "Create a job to…"), parsed in code (`atlas/jobs/parse.py`). Asking to create a job without details gets an example; before, the model said it could not. Approval with the PIN is unchanged.
-- **Gap:** a repeating reminder ("Remind me every day at 9 to…") is not parsed in code. It depends on the model fallback, so the desktop must be awake.
+- **Gap:** a repeating reminder ("Remind me every day at 9 to…") is not parsed in code. It depends on the model fallback, so the desktop must be awake. Fixed after release 32; needs a ship.
 
 Release 31, code only ([2026-12-30-units-without-a-hud](contracts/proposals/2026-12-30-units-without-a-hud.md), services.md 1.24.1):
 

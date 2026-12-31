@@ -180,6 +180,117 @@ def test_asking_for_a_job(text: str, asks: bool) -> None:
     assert asks_for_a_job(text) is asks
 
 
+VITAMINS = "take my vitamins"
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("Remind me every day at 9 to take my vitamins", (VITAMINS, "daily", 9, 0, None)),
+        ("remind me every day to take my vitamins", (VITAMINS, "daily", 9, 0, None)),
+        ("remind me to take my vitamins every day at 7:30am", (VITAMINS, "daily", 7, 30, None)),
+        ("remind me at 9 to take my vitamins every day", (VITAMINS, "daily", 9, 0, None)),
+        ("remind me at 9pm every day to take my vitamins", (VITAMINS, "daily", 21, 0, None)),
+        ("every morning remind me to take my vitamins", (VITAMINS, "daily", 8, 0, None)),
+        ("Every evening at 7, remind me to take my vitamins", (VITAMINS, "daily", 19, 0, None)),
+        ("can you remind me every weekday at 17:00 to log my hours", ("log my hours", "weekdays", 17, 0, None)),
+        ("remind me every friday about the bins", ("the bins", "weekly", 9, 0, 4)),
+        ("remind me to call mom every sunday evening", ("call mom", "weekly", 18, 0, 6)),
+        ("create a reminder to take my vitamins every day at 9", (VITAMINS, "daily", 9, 0, None)),
+        ("set a reminder for every day at 9 to take my vitamins", (VITAMINS, "daily", 9, 0, None)),
+        ("create a job to remind me every day at 9 to take my vitamins", (VITAMINS, "daily", 9, 0, None)),
+    ],
+)
+def test_repeating_reminders(text: str, want: tuple[str, str, int, int, int | None]) -> None:
+    draft = parse_job(text, now=NOW)
+    assert draft is not None
+    assert (draft.prompt, draft.recurrence, draft.hour, draft.minute, draft.weekday) == want
+    assert draft.kind == "reminder" and draft.needs_model is False  # never wakes the desktop
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "remind me what we do every day",
+        "remind me every day",
+        "remind me at 9 to take my vitamins every day at 10",
+        "remind me every morning at 9pm to take my vitamins",
+        "remind me every day at 9 to read $EMAIL_1",
+        "remind me at 9 to pay the rent every month",
+        "remind me every other day to water the plants",
+        "every 2 hours remind me to stand up",
+        "create a reminder to pay the rent every month",
+    ],
+)
+def test_never_the_wrong_repeat(text: str) -> None:
+    assert parse_job(text, now=NOW) is None
+
+
+def test_a_one_off_reminder_is_still_a_one_off() -> None:
+    for text in ("set a reminder for Friday to call the bank", "Remind me Friday to call the bank"):
+        draft = parse_job(text, now=NOW)
+        assert draft is not None and (draft.prompt, draft.recurrence) == ("call the bank", "once")
+
+
+def test_the_reply_says_that_and_how_it_repeats() -> None:
+    replies, model, stored = _said("Remind me every day at 9 to take my vitamins")
+    assert replies[0].startswith("I can do that every day at 09:00, starting ") and (model, stored) == (0, 1)
+    replies, _, _ = _said("remind me every friday at 5pm to log my hours")
+    assert replies[0].startswith("I can do that every Friday at 17:00, starting Friday 17:00.")
+    replies, _, _ = _said("Remind me Friday to renew the registration")
+    assert replies[0].startswith("I can schedule that for Friday 09:00.")
+
+
+def test_an_unsupported_repeat_is_refused_plainly() -> None:
+    replies, model, stored = _said("remind me at 9 to pay the rent every month")
+    assert replies == [
+        "I can repeat a reminder every day, every weekday, or every week on a named day like Friday, sir."
+    ]
+    assert (model, stored) == (0, 0)
+
+
+def test_a_repeating_reminder_fires_again_without_waking_the_desktop() -> None:
+    async def go() -> None:
+        clock = Clock()
+        store = JobStore(":memory:", clock, tz=LOCAL)
+        draft = parse_job("Remind me every day at 9 to take my vitamins", now=NOW)
+        assert draft is not None
+        row = store.insert_pending(draft)
+        assert row is not None
+        notices: list[dict] = []
+
+        async def emit(type_: str, payload: dict) -> None:
+            if type_ == "job.notice":
+                notices.append(payload)
+
+        harness, power = Harness(), FakePower()
+        runner = JobRunner(
+            store,
+            orchestrator=harness.runtime.orchestrator,
+            variable_store=harness.runtime.store,
+            skills=harness.runtime.skills,
+            emit=emit,
+            reply_text=reply_plain,
+            power=power,  # type: ignore[arg-type]
+            clock=clock,
+        )
+        clock.advance(hours=23, minutes=1)  # 09:01 tomorrow
+        await runner.tick()
+        assert notices == []  # not approved
+        store.approve(row.job_id)
+        for day in (1, 2):
+            clock.advance(days=1)
+            await runner.tick()
+            await runner.tick()  # once a day, not once a poll
+            assert [n["text"] for n in notices] == ["take my vitamins"] * day
+        live = store.get(row.job_id)
+        assert live is not None and live.status == "active"
+        assert power.wakes == []
+        store.close()
+
+    asyncio.run(go())
+
+
 def _said(text: str, *, privacy: bool = False) -> tuple[list[str], int, int]:
     model: list[int] = []
 
@@ -209,7 +320,7 @@ def test_every_example_atlas_gives_is_one_it_accepts() -> None:
         assert (model, stored) == (0, 1)
     hud = (Path(__file__).resolve().parents[2] / "frontend/hud/src/lib/ui/JobsTab.svelte").read_text(encoding="utf-8")
     examples = re.findall(r"\u201c([^\u201d]+)\u201d", hud)
-    assert len(examples) >= 3
+    assert len(examples) >= 4
     assert all(parse_job(example, now=NOW) is not None for example in examples)
 
 

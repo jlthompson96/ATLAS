@@ -62,6 +62,20 @@ _EVERY_LAST: Final = re.compile(rf"^{_TASK}\s*,?\s+{_EVERY}$", re.IGNORECASE)
 _BRIEFING_TASK: Final = re.compile(
     r"^(?:give me a briefing|brief me|a briefing)(?:\s+(?:on|about)\s+(?P<topic>.+))?$", re.IGNORECASE
 )
+# Repeating reminders. "to" (or "about") is required: "remind me what we do every day" is recall, not a job.
+_LINK: Final = r"(?:to|that|about|of)\s+"
+_REMIND_EVERY: Final = re.compile(
+    rf"^remind\s+me\s+(?:at\s+(?P<early>\d{{1,2}}(?::\d{{2}})?\s*(?:am|pm)?)\s+)?{_EVERY}\s*,?\s+{_LINK}(?P<task>.+)$",
+    re.IGNORECASE,
+)
+_EVERY_REMIND: Final = re.compile(rf"^{_EVERY}\s*,?\s+remind\s+me\s+{_LINK}(?P<task>.+)$", re.IGNORECASE)
+_REMIND_LAST: Final = re.compile(
+    rf"^remind\s+me\s+(?:at\s+(?P<early>\d{{1,2}}(?::\d{{2}})?\s*(?:am|pm)?)\s+)?{_LINK}(?P<task>.+?)\s*,?\s+{_EVERY}$",
+    re.IGNORECASE,
+)
+_OTHER_REPEAT: Final = re.compile(
+    r"\bevery\s+(?:other|second|third|few|\d+|minute|hour|week|weekend|month|quarter|year)\b", re.IGNORECASE
+)
 _PART_HOUR: Final = {"morning": 8, "evening": 18, "night": 21}
 _WHEN: Final = re.compile(
     r"^(?:(?P<day>today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
@@ -107,6 +121,23 @@ def asks_for_a_job(text: str) -> bool:
     return _CREATE.match(_TRAIL.sub("", _body(text))) is not None
 
 
+def asks_for_another_repeat(text: str) -> bool:
+    """A reminder on a repeat the store has no value for ("every month", "every other day")."""
+    if not text or len(text) > 2000 or "$" in text or _OTHER_REPEAT.search(text) is None:
+        return False
+    body = _reminder_words(_TRAIL.sub("", _body(text)).strip())
+    return body.casefold().startswith("remind me ") or re.match(r"^every\b.*\bremind\s+me\b", body, re.I) is not None
+
+
+def _reminder_words(body: str) -> str:
+    """Turn "create a reminder to X every day" into "remind me to X every day". Anything else is unchanged."""
+    create = _CREATE.match(body)
+    if create is None or create.group("noun").casefold() != "reminder":
+        return body
+    rest = re.sub(r"^\s*[,:]?\s*(?:for\s+(?:me\b\s*)?)?", "", body[create.end() :], flags=re.IGNORECASE)
+    return rest if rest.casefold().startswith("remind me") else f"remind me {rest}"
+
+
 def parse_job(text: str, *, now: datetime | None = None) -> JobDraft | None:
     """A reminder or briefing request in the user's own words, or None."""
     if not text or len(text) > 2000 or "$" in text:
@@ -114,7 +145,10 @@ def parse_job(text: str, *, now: datetime | None = None) -> JobDraft | None:
     body = _TRAIL.sub("", _body(text)).strip()
     if not body:
         return None
+    if asks_for_another_repeat(text):
+        return None  # never a one-off or a different repeat than the one asked for
     stamp = local_now(now)
+    body = _reminder_words(body)
     create = _CREATE.match(body)
     if create is not None:
         rest = _CREATE_LINK.sub("", body[create.end() :]).strip()
@@ -132,6 +166,9 @@ def parse_job(text: str, *, now: datetime | None = None) -> JobDraft | None:
             every = None
     if every is not None:
         return _recurring(every, source=text, now=stamp)
+    repeat = _REMIND_EVERY.match(body) or _EVERY_REMIND.match(body) or _REMIND_LAST.match(body)
+    if repeat is not None:
+        return _repeating_reminder(repeat, source=text, now=stamp)
     remind = _REMIND.match(body)
     if remind is not None:
         return _reminder(remind.group("body"), source=text, now=stamp)
@@ -213,15 +250,10 @@ def _briefing_prompt(topic: str | None) -> str:
 
 def _recurring(match: re.Match[str], *, source: str, now: datetime) -> JobDraft | None:
     """Every morning at 8, tell me the weather: in either order. The prompt is a slice of the user's words."""
-    rec_word = match.group("rec").casefold()
-    part = (match.group("part") or "").casefold()
-    if rec_word in _PART_HOUR:
-        if part:
-            return None
-        rec_word, part = "day", rec_word
-    clock = _part_clock(match.group("time"), part)
-    if clock is None:
+    slot = _slot(match, match.group("time"), default=8)
+    if slot is None:
         return None
+    rec_word, clock = slot
     task = match.group("task").strip(" ,")
     briefing = _BRIEFING_TASK.match(task)
     prompt = task if briefing is None else _briefing_prompt(briefing.group("topic"))
@@ -230,10 +262,35 @@ def _recurring(match: re.Match[str], *, source: str, now: datetime) -> JobDraft 
     return _repeat(prompt, rec_word, clock, source=source, now=now)
 
 
-def _part_clock(raw: str | None, part: str) -> tuple[int, int] | None:
+def _repeating_reminder(match: re.Match[str], *, source: str, now: datetime) -> JobDraft | None:
+    """For "remind me every day at 9 to ...", with the repeat before or after the task."""
+    early = match.groupdict().get("early")
+    if early and match.group("time"):
+        return None  # two times
+    slot = _slot(match, early or match.group("time"), default=DEFAULT_HOUR)
+    task = match.group("task").strip(" ,")
+    if slot is None or not MIN_PROMPT <= len(task) <= MAX_PROMPT:
+        return None
+    rec_word, clock = slot
+    return _repeat(task, rec_word, clock, source=source, now=now, kind="reminder")
+
+
+def _slot(match: re.Match[str], raw: str | None, *, default: int) -> tuple[str, tuple[int, int]] | None:
+    """The repeat word and the time. "Every morning" is every day, in the morning."""
+    rec_word = match.group("rec").casefold()
+    part = (match.group("part") or "").casefold()
+    if rec_word in _PART_HOUR:
+        if part:
+            return None
+        rec_word, part = "day", rec_word
+    clock = _part_clock(raw, part, default)
+    return None if clock is None else (rec_word, clock)
+
+
+def _part_clock(raw: str | None, part: str, default: int) -> tuple[int, int] | None:
     """The time, read with "morning", "evening" or "night": "every evening at 7" is 19:00."""
     if raw is None:
-        return _PART_HOUR.get(part, 8), 0
+        return _PART_HOUR.get(part, default), 0
     clock = _parse_time(raw)
     if clock is None or not part:
         return clock
@@ -246,7 +303,9 @@ def _part_clock(raw: str | None, part: str) -> tuple[int, int] | None:
     return (hour + 12, minute) if 1 <= hour < 12 else None  # 12 at night: which day? ask again
 
 
-def _repeat(prompt: str, rec_word: str, clock: tuple[int, int], *, source: str, now: datetime) -> JobDraft:
+def _repeat(
+    prompt: str, rec_word: str, clock: tuple[int, int], *, source: str, now: datetime, kind: Kind = "briefing"
+) -> JobDraft:
     hour, minute = clock
     weekday: int | None
     if rec_word == "day":
@@ -260,7 +319,7 @@ def _repeat(prompt: str, rec_word: str, clock: tuple[int, int], *, source: str, 
         weekday = WEEKDAYS[rec_word]
     nxt = next_run_at(now, recurrence=recurrence, hour=hour, minute=minute, weekday=weekday)
     return JobDraft(
-        kind="briefing",
+        kind=kind,
         title=prompt[:80],
         prompt=prompt[:MAX_PROMPT],
         recurrence=recurrence,
@@ -268,7 +327,7 @@ def _repeat(prompt: str, rec_word: str, clock: tuple[int, int], *, source: str, 
         minute=minute,
         weekday=weekday,
         next_run_at_ms=to_ms(nxt),
-        needs_model=True,
+        needs_model=kind == "briefing",
         source_text=source,
     )
 
