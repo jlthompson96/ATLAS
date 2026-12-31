@@ -4,19 +4,24 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 
 ## Read this first
 
-- **The Pi runs release 30** (`e50e59f`, shipped 2026-12-30 21:11 ET; previous: 29, `23ff4d2`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
+- **The Pi runs release 31** (`1b88a2b`, shipped 2026-12-30 21:39 ET; previous: 30, `e50e59f`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
 - **The read-only root overlay is ON** (since 2026-12-11, `pi-verify.sh` 49 PASS). A code release does not need it off; unit files, credentials and site config do (forward-ops guide A1/A2).
 - **Contracts:** events.v1 1.24.0, services.md 1.24.1, audit-record.v1 1.4.0, hostd.v1 1.1.0.
 - **Every deploy locks the portfolio** (it restarts `atlas-market`; the key lives only in RAM). Unlock it in the HUD afterwards. The value history records a close only while unlocked. Since release 27, unlocking after a missed close still records it, provided a price round ran after that close. Since release 28, a locked portfolio raises a yellow `PORTFOLIO_LOCKED` alert in the 30 minutes before each trading day's close.
 
-## Release 30 (2026-12-30)
+## Releases 30 and 31 (2026-12-30)
 
-Two fixes, code only:
+Release 31, code only ([2026-12-30-units-without-a-hud](contracts/proposals/2026-12-30-units-without-a-hud.md), services.md 1.24.1):
+
+- **Discord replies and briefings use the last unit a HUD sent.** atlas-core keeps it in `reply-units.json`. It stays metric until the first HUD question after the ship.
+- **Briefings can look up the weather** (`mcp_weather` in the unattended registry). Tested with a scripted model only: check the first real briefing that includes weather.
+
+Release 30, code only:
 
 - **Settings → Health loads again.** Release 29 dropped every `health.listed` frame on the Pi (atlas-ui passed on the core.sock reply's `id`, which the contract refuses).
-- **Plain questions about the weather at home are answered from the `mcp_weather` figures**, in the asking HUD's unit, without the model and without waking the desktop (`atlas/core/weather_route.py`). This followed a Celsius reply to a HUD set to Fahrenheit; the likely cause, not confirmed, is that the model skipped the tool. In release 30, Discord replies are still in Celsius and briefings have no weather tool, so weather in one is not from a lookup. Both are fixed after release 30 ([2026-12-30-units-without-a-hud](contracts/proposals/2026-12-30-units-without-a-hud.md)) and need a ship.
+- **Plain questions about the weather at home are answered from the `mcp_weather` figures**, in the asking HUD's unit, without the model and without waking the desktop (`atlas/core/weather_route.py`). This followed a Celsius reply to a HUD set to Fahrenheit; the likely cause, not confirmed, is that the model skipped the tool.
 
-Neither has been confirmed in the HUD on the Pi yet. All 14 services were active with no restarts after the ship. Warnings in the service logs that need the owner:
+None of these has been confirmed on the Pi yet. All 14 services were active with no restarts after each ship. Warnings in the service logs that need the owner:
 
 - **Google:** the read grant expired or was revoked (logged since at least 2026-12-21), so Gmail and Calendar are not updating. Reconnect Google in the HUD.
 - **Withings and Oura:** refresh fails; waits for the callback endpoint (item 1 below).
@@ -79,7 +84,7 @@ Forward track: [docs/ROADMAP.md](docs/ROADMAP.md). Owner steps: [docs/runbooks/f
 
 | Branch | State |
 | --- | --- |
-| `main` | `e50e59f` (2026-12-30) is what the Pi runs, as release 30. Later commits that only change docs need no ship. |
+| `main` | `1b88a2b` (2026-12-30) is what the Pi runs, as release 31. Later commits that only change docs need no ship. |
 | `feat/kiosk` | Parked until a display exists (2 known test failures) |
 | `proposal/index-retain` | Proposal only, awaits approval |
 
