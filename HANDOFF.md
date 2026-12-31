@@ -1,21 +1,37 @@
-# ATLAS — Session Handoff (2026-12-30)
+# ATLAS — Session Handoff (2026-12-31)
 
 Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runbooks/forward-ops-guide.md`. Continue from the first open item."**
 
 ## Read this first
 
-- **The Pi runs release 34** (`160cc84`, shipped 2026-12-31 10:01 ET; previous: 33, `9c4ce3a`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
+- **The Pi runs release 37** (`0ae309a`, shipped 2026-12-31 12:02 ET; previous: 36, `f2f262a`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
 - **The read-only root overlay is ON** (since 2026-12-11, `pi-verify.sh` 49 PASS). A code release does not need it off; unit files, credentials and site config do (forward-ops guide A1/A2).
 - **Contracts:** events.v1 1.25.0, services.md 1.25.0, audit-record.v1 1.4.0, hostd.v1 1.1.0.
 - **Every deploy locks the portfolio** (it restarts `atlas-market`; the key lives only in RAM). Unlock it in the HUD afterwards. The value history records a close only while unlocked. Since release 27, unlocking after a missed close still records it, provided a price round ran after that close. Since release 28, a locked portfolio raises a yellow `PORTFOLIO_LOCKED` alert in the 30 minutes before each trading day's close.
 
-## Releases 30 to 34 (2026-12-30 and 2026-12-31)
+## Releases 30 to 37 (2026-12-30 and 2026-12-31)
+
+Release 37, code only. The jobs table was upgraded on the Pi without errors (it held no jobs):
+
+- **Stock news jobs** ("Every weekday at 9, post news about AAPL and MSFT to Discord"; [proposal](contracts/proposals/2026-12-31-stock-news-jobs.md), events.v1 and services.md 1.25.0). Each run reads Yahoo Finance's feed through atlas-mcp and proposes one Discord post, which waits 4 hours for Approve + PIN. **Not yet run on the Pi**, so the feed has not been read through atlas-egress there. Before rolling back to release 36 or earlier, delete news jobs. Whether Yahoo's general terms allow automated reading of the feed is unclear (see the proposal).
+- **Plain questions about unread mail are answered in one step** without the model or a wake (`atlas/core/inbox_route.py`): the count and the newest three, then "Shall I summarise them?". The listing has worked on the Pi (12:07 ET); the summaries are not confirmed.
+- **A desktop wake may take 120 seconds** instead of 60 ([ADR 0006](docs/adr/0006-wake-deadline.md)).
+- **Two faults seen after the ship:** a wake asked the model server only after `atlas-hostd` answered, so a core that was up could be reported only once the wake had timed out (`fix/wake-checks-model`); and the first Gmail sync after a restart exceeds the egress limit, so mail takes about 5 minutes to come back (`fix/gmail-first-sync`). Both fixes need a ship.
+
+Release 36, code only:
+
+- **A schedule no job can do is refused plainly**, without the model, which had invented reasons.
+
+Release 35, code only:
+
+- **Reminders for "tonight" or with only a time** ("remind me to call mom at 9") are parsed in code. A bare 1 to 6 in a reminder is the afternoon.
+- **A repeating reminder missed while ATLAS was off** says so in Settings → Jobs and with one alert.
 
 Release 34, code only:
 
 - **One-off reminders take the day after the task, or after "on"** ("Remind me to call mom tomorrow at 9", "Remind me on Friday to…"), parsed in code. Phrases where the date could be wrong ("by Friday", "next Friday", "the day after tomorrow") create no job.
 - **"9 p.m." is read as 21:00** in reminders and briefings. Before, it became 09:00 with "p.m." in the reminder text.
-- **Gaps:** a reminder with only a time at the end ("remind me to call mom at 9") and "tonight" are not parsed in code. "Tomorrow at 3" means 03:00. A repeating reminder that falls due while the Pi is off is skipped without a notice. All four are fixed after release 34; needs a ship.
+- **Gaps:** a reminder with only a time at the end ("remind me to call mom at 9") and "tonight" are not parsed in code. "Tomorrow at 3" means 03:00. A repeating reminder that falls due while the Pi is off is skipped without a notice. All four were fixed in release 35.
 
 Release 33, code only:
 
@@ -37,7 +53,6 @@ Release 30, code only:
 
 On the Pi, one weather question was answered from a real lookup (release 31, 21:40 ET; the log does not show the unit). The rest has not been confirmed there yet. All 14 services were active with no restarts after each ship. Warnings in the service logs that need the owner:
 
-- **Google:** the read grant expired or was revoked (logged since at least 2026-12-21), so Gmail and Calendar are not updating. Reconnect Google in the HUD. The owner's attempt on 2026-12-30 ended in `access_denied` from Google: retry, choosing Continue on the "unverified app" page, and if it still refuses check that the account is listed under Test users ([google-dev.md](docs/runbooks/google-dev.md)).
 - **Withings and Oura:** refresh fails; waits for the callback endpoint (item 1 below).
 - **Discord owner channel:** `/etc/atlas/discord-owner.json` is missing (needs an overlay-off window), so no owner DM or health alert can be sent. Whether `/var/lib/atlas/core/discord-owner.json` exists is not checked (needs sudo).
 
@@ -87,9 +102,10 @@ Forward track: [docs/ROADMAP.md](docs/ROADMAP.md). Owner steps: [docs/runbooks/f
 2. **R1 leftovers:** guide B2 (HUD voice and research smoke) and B4 (wake spot-check).
 3. **R3:** guide Part D: 7-night overnight research trial; Pi write allowlists and email/Discord with Approve + PIN.
 4. **Proposals awaiting the owner:**
-   - `proposal/index-retain` (branch, not merged): `core.sock` `items.retain` for Google and Discord, closes DR-N6. Needs retargeting to the next free services.md revision (current: 1.24.0).
+   - `proposal/index-retain` (branch, not merged): `core.sock` `items.retain` for Google and Discord, closes DR-N6. Needs retargeting to the next free services.md revision (current: 1.25.0).
    - `contracts/proposals/2026-12-08-stepup-action-id.md` (draft): binds a step-up token to one action, closes PR-F11.
    - `contracts/proposals/2026-12-08-index-eviction.md` (draft): an earlier approach to DR-N6; choose it or `index-retain`, not both.
+   - `contracts/proposals/2026-12-31-wake-deadline-wording.md` (draft): two contract texts still say 60 s for a wake. Wording only.
 5. **R4, hardware:** backup USB drives, a display for the kiosk, the RTC battery (P2).
 
 **Cleanup (R5):** D4 (socket-activate the egress proxy listeners; security-critical, needs a review); record PC-3, PC-4 and PR-F5b as accepted. Optional: security review of the health egress and reauth path.
@@ -98,7 +114,7 @@ Forward track: [docs/ROADMAP.md](docs/ROADMAP.md). Owner steps: [docs/runbooks/f
 
 | Branch | State |
 | --- | --- |
-| `main` | `160cc84` (2026-12-31) is what the Pi runs, as release 34. Later commits that only change docs need no ship. |
+| `main` | `0ae309a` (2026-12-31) is what the Pi runs, as release 37. Later commits that only change docs need no ship. |
 | `feat/kiosk` | Parked until a display exists (2 known test failures) |
 | `proposal/index-retain` | Proposal only, awaits approval |
 
