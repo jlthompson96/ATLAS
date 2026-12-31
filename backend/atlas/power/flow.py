@@ -6,7 +6,8 @@
 2. Otherwise ask the ``PowerController`` to wake the host (policy checked, audited, packets at
    0/2/5/10/20 s) and poll once a second until the hard deadline (120 s, ADR 0006):
    ``packet`` (nothing answers) -> ``link`` (hostd answers) -> ``api`` (authenticated /v1/models) ->
-   ``model`` (a 1-token completion succeeded, the only proof of readiness).
+   ``model`` (a 1-token completion succeeded, the only proof of readiness). hostd and the model server are asked
+   at the same time: hostd is a separate program on the desktop, and the model can be up without it.
 3. On the way it checks free VRAM through hostd before the model is loaded (D16): too little means
    ``HOST_BUSY`` immediately, not a wait.
 4. On failure the request is queued (FIFO, 24 h TTL) and the UI told why. A later success, even long
@@ -20,6 +21,8 @@ clock; deadlines handed to the backend are ``clock.monotonic()`` values, which e
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import secrets
 from collections import deque
 from dataclasses import dataclass
@@ -32,8 +35,13 @@ from atlas.power.controller import WAKE_DEADLINE_S, Clock, HostPowerController
 from atlas.power.hostd import HostdApi, HostdError, HostdForbidden, HostdUnreachable
 from atlas.power.interface import WakeAttempt, WakeReason, WakeRefusal, WakeRefused
 
+log = logging.getLogger("atlas.power.flow")
+
 POLL_S: Final = 1.0
 PROGRESS_EVERY_S: Final = 5.0
+# One warm-up try. A request sent while the desktop resumes can hang, and must not use up the whole wake.
+WARMUP_LOADED_S: Final = 10.0  # the model is in memory: one token takes well under a second
+WARMUP_LOADING_S: Final = 45.0  # the request may first have to load the model
 FAST_PATH_TTL_S: Final = 60.0
 QUEUE_TTL_S: Final = 24 * 3600.0
 QUEUE_MAX: Final = 20
@@ -223,45 +231,43 @@ class HostGate:
         stage = ReadinessStage.PACKET
         last_emit = -1e18
         last_stage: ReadinessStage | None = None
-        vram_checked = False
+        last_reason = "none"  # why the last warm-up failed (the backend's fixed words, never content)
+        vram_checked = hostd_seen = False
         while True:
             now = self._clock.monotonic()
             elapsed = now - started
             if now >= deadline:
                 break
             self._controller.tick()
-            try:
-                await self._hostd.health()
-                stage = max(stage, ReadinessStage.LINK, key=_STAGES.index)
-            except HostdUnreachable:
-                pass
-            except HostdForbidden:
+            hostd_answer, health = await asyncio.gather(self._hostd_answer(), self._backend.health(deadline))
+            hostd_seen = hostd_seen or hostd_answer is not None
+            if hostd_answer is False and not health.reachable:
                 return await self._fail(GateCode.LINK_DOWN, stage, started, request_text, wake_attempt=attempt)
-            except HostdError:
+            if hostd_answer is not None:
                 stage = max(stage, ReadinessStage.LINK, key=_STAGES.index)
 
-            if stage is not ReadinessStage.PACKET:
-                health = await self._backend.health(deadline)
-                if health.reachable and not health.authenticated:
+            if health.reachable:
+                if not health.authenticated:
                     return await self._fail(
                         GateCode.LLM_AUTH_FAILED, stage, started, request_text, wake_attempt=attempt
                     )
-                if health.reachable:
-                    stage = max(stage, ReadinessStage.API, key=_STAGES.index)
-                    if not vram_checked and health.model_loaded != self._model:
-                        vram_checked = True
-                        if await self._vram_short():
-                            return await self._fail(
-                                GateCode.HOST_BUSY, stage, started, request_text, wake_attempt=attempt
-                            )
-                    result = await self._backend.ensure_ready(self._model, deadline)
-                    if isinstance(result, Ready):
-                        return await self._succeed(attempt, started, result)
-                    if result.reason == "auth_failed":
-                        return await self._fail(
-                            GateCode.LLM_AUTH_FAILED, stage, started, request_text, wake_attempt=attempt
-                        )
-                    stage = max(stage, _backend_stage(result), key=_STAGES.index)
+                stage = max(stage, ReadinessStage.API, key=_STAGES.index)
+                loaded = health.model_loaded == self._model
+                if not vram_checked and not loaded:
+                    vram_checked = True
+                    if await self._vram_short():
+                        return await self._fail(GateCode.HOST_BUSY, stage, started, request_text, wake_attempt=attempt)
+                limit = self._clock.monotonic() + (WARMUP_LOADED_S if loaded else WARMUP_LOADING_S)
+                result = await self._backend.ensure_ready(self._model, min(deadline, limit))
+                if isinstance(result, Ready):
+                    log.info("wake: ready, hostd %s", "answered" if hostd_seen else "never answered")
+                    return await self._succeed(attempt, started, result)
+                last_reason = result.reason
+                if result.reason == "auth_failed":
+                    return await self._fail(
+                        GateCode.LLM_AUTH_FAILED, stage, started, request_text, wake_attempt=attempt
+                    )
+                stage = max(stage, _backend_stage(result), key=_STAGES.index)
 
             if stage is not last_stage or now - last_emit >= PROGRESS_EVERY_S:
                 last_stage, last_emit = stage, now
@@ -276,10 +282,28 @@ class HostGate:
                 )
             await self._clock.sleep(self._poll)
 
+        log.warning(
+            "wake: gave up at stage %s; hostd %s, last warm-up: %s",
+            stage.value,
+            "answered" if hostd_seen else "never answered",
+            last_reason,
+        )
         code = GateCode.WAKE_FAILED
         if stage is ReadinessStage.LINK and await self._signed_out():
             code = GateCode.SIGNED_OUT
         return await self._fail(code, stage, started, request_text, wake_attempt=attempt)
+
+    async def _hostd_answer(self) -> bool | None:
+        """True: hostd answered. False: it refused this source address. None: nothing answered."""
+        try:
+            await self._hostd.health()
+        except HostdUnreachable:
+            return None
+        except HostdForbidden:
+            return False
+        except HostdError:
+            return True  # it answered, just badly
+        return True
 
     async def _signed_out(self) -> bool:
         try:
