@@ -127,7 +127,7 @@ def test_weather_missing_field_is_na() -> None:
             return {"ok": True, "result": {"location_label": "Home", "temp_c": 5.0, "condition": "Clear"}}
 
     assert say(McpWeather(Mcp())) == (  # type: ignore[arg-type]
-        "weather at Home: 5.0 C (feels n/a), Clear, high n/a / low n/a, wind n/a kph"
+        "weather at Home: 5.0 degrees Celsius (feels n/a), Clear, high n/a / low n/a, wind n/a kph"
     )
 
 

@@ -117,6 +117,7 @@ class ToolOutput:
     influence: Provenance = EMPTY_PROVENANCE
     status: str = "ok"  # audit result status
     code: str | None = None
+    figures: Mapping[str, Any] | None = None  # ATLAS's own numbers for a routed reply (weather); never prompt text
 
     def parts(self) -> list[PromptPart]:
         out: list[PromptPart] = []
@@ -980,26 +981,42 @@ class McpWeather(Tool):
 
         imperial = rc.units == "imperial"  # converted here, so the model never does the arithmetic (1.17.0)
 
-        def _n(key: str, convert: Callable[[float], float]) -> str:
+        def _figure(key: str, convert: Callable[[float], float]) -> float | None:
             value = result.get(key)
             if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
-                return f"{convert(float(value)) if imperial else float(value):.1f}"
-            return "n/a"  # gen() refuses "?"
+                return convert(float(value)) if imperial else float(value)
+            return None
 
-        return text_output(
+        figures = {
+            "units": "imperial" if imperial else "metric",
+            "condition": result.get("condition"),
+            "temp": _figure("temp_c", c_to_f),
+            "feels_like": _figure("feels_like_c", c_to_f),
+            "high": _figure("high_c", c_to_f),
+            "low": _figure("low_c", c_to_f),
+            "wind": _figure("wind_kph", kph_to_mph),
+        }
+
+        def _n(key: str) -> str:
+            value = figures[key]
+            return f"{value:.1f}" if isinstance(value, float) else "n/a"  # gen() refuses "?"
+
+        out = text_output(
             gen(
-                "weather at {label}: {temp} {t} (feels {feels}), {condition}, high {high} / low {low}, wind {wind} {w}",
+                "weather at {label}: {temp} degrees {t} (feels {feels}), {condition}, high {high} / low {low}, "
+                "wind {wind} {w}",
                 label=label,
-                temp=_n("temp_c", c_to_f),
-                t="F" if imperial else "C",
-                feels=_n("feels_like_c", c_to_f),
+                temp=_n("temp"),
+                t="Fahrenheit" if imperial else "Celsius",
+                feels=_n("feels_like"),
                 condition=condition,
-                high=_n("high_c", c_to_f),
-                low=_n("low_c", c_to_f),
-                wind=_n("wind_kph", kph_to_mph),
+                high=_n("high"),
+                low=_n("low"),
+                wind=_n("wind"),
                 w="mph" if imperial else "kph",
             )
         )
+        return replace(out, figures=figures)
 
 
 def c_to_f(c: float) -> float:

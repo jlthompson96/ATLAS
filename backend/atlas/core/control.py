@@ -175,6 +175,7 @@ from atlas.core.prompt import PromptPart, TrustedText, job_parse_messages
 from atlas.core.reader import ReaderTask
 from atlas.core.taint import EMPTY_PROVENANCE, Source, SourceKind, TaintedStr, UntrustedContent, VariableStore
 from atlas.core.tools import ResearchQueue
+from atlas.core.weather_route import match_weather_question, weather_call, weather_reply
 from atlas.core.writing_route import acknowledgement, match_writing_request
 from atlas.jobs.parse import JobDraft, looks_like_job, parse_job, parse_model_json
 from atlas.jobs.runner import JobRunner
@@ -192,6 +193,7 @@ from atlas.memory.pending import pending_payload
 from atlas.memory.review import ReviewGate, run_review
 from atlas.memory.settings import MemorySettings, save_settings
 from atlas.memory.skill_draft import TurnTrace, draft_skill, match_remember_how
+from atlas.memory.skill_match import match_skill
 from atlas.memory.skills import skill_payload
 from atlas.memory.store import MAX_EDIT_CHARS, row_payload
 from atlas.policy.engine import ArgTaint, PolicyInput, ProposedAction, Verdict, decide
@@ -2261,6 +2263,10 @@ class ControlServer:
                 return
             if self._hub.model.state["state"] != "thinking":
                 await emit("state.changed", {"state": "thinking"})
+            weather = await self._route_weather(text, units, pin)  # no model, so the desktop isn't woken for it
+            if weather is not None:
+                spoken += await self._say(f"a{self._utterance}", weather, source)
+                return
             ready = await hooks.ensure_ready(text) if hooks is not None else Readiness(None)
             if ready.line is not None:
                 if self._hub.model.state["state"] == "llm_unreachable":
@@ -2305,6 +2311,27 @@ class ControlServer:
             ttl_ms=self._memory_settings.history_ttl_ms,
             privacy=self._turn_privacy,
         )
+
+    async def _route_weather(self, text: str, units: str, pin: str | None) -> str | None:
+        """A plain question about the weather at home is answered from ``mcp_weather``'s figures in the asking
+        device's units: the model could skip the tool and make them up. Same dispatch, policy and audit as a model
+        call. ``None`` leaves the question to the model."""
+        deps = self._orchestrator.deps
+        if pin is not None or deps.mcp is None or not match_weather_question(text):
+            return None
+        if match_skill(deps.skills, text) is not None:
+            return None  # a skill the owner approved for these words wins
+        out = await self._orchestrator.dispatch_routed(
+            text, weather_call(f"route-{self._utterance}"), store=self._store, units=units
+        )
+        line = None if out.figures is None else weather_reply(out.figures, persona=self._orchestrator.persona)
+        if line is None:
+            line = f"The weather isn't available right now ({out.code or 'NOT_AVAILABLE'})."
+        log.info("weather question routed to mcp_weather: %s", out.code or "ok")
+        self._remember(text, (TrustedText(line),))
+        self._record_turn(text, line, tainted=False)
+        self._last_trace = None
+        return line
 
     async def _route_writing(self, text: str) -> str | None:
         """An essay or report asked for in plain words goes straight to queue_research (B6: the model wrote the call
