@@ -4,12 +4,17 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 
 ## Read this first
 
-- **The Pi runs release 31** (`1b88a2b`, shipped 2026-12-30 21:39 ET; previous: 30, `e50e59f`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
+- **The Pi runs release 32** (`9401921`, shipped 2026-12-30 21:51 ET; previous: 31, `1b88a2b`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
 - **The read-only root overlay is ON** (since 2026-12-11, `pi-verify.sh` 49 PASS). A code release does not need it off; unit files, credentials and site config do (forward-ops guide A1/A2).
 - **Contracts:** events.v1 1.24.0, services.md 1.24.1, audit-record.v1 1.4.0, hostd.v1 1.1.0.
 - **Every deploy locks the portfolio** (it restarts `atlas-market`; the key lives only in RAM). Unlock it in the HUD afterwards. The value history records a close only while unlocked. Since release 27, unlocking after a missed close still records it, provided a price round ran after that close. Since release 28, a locked portfolio raises a yellow `PORTFOLIO_LOCKED` alert in the 30 minutes before each trading day's close.
 
-## Releases 30 and 31 (2026-12-30)
+## Releases 30 to 32 (2026-12-30)
+
+Release 32, code only:
+
+- **Jobs accept natural wordings** ("Every morning at 8, tell me the weather", "Create a job to…"), parsed in code (`atlas/jobs/parse.py`). Asking to create a job without details gets an example; before, the model said it could not. Approval with the PIN is unchanged.
+- **Gap:** a repeating reminder ("Remind me every day at 9 to…") is not parsed in code. It depends on the model fallback, so the desktop must be awake.
 
 Release 31, code only ([2026-12-30-units-without-a-hud](contracts/proposals/2026-12-30-units-without-a-hud.md), services.md 1.24.1):
 
@@ -21,9 +26,9 @@ Release 30, code only:
 - **Settings → Health loads again.** Release 29 dropped every `health.listed` frame on the Pi (atlas-ui passed on the core.sock reply's `id`, which the contract refuses).
 - **Plain questions about the weather at home are answered from the `mcp_weather` figures**, in the asking HUD's unit, without the model and without waking the desktop (`atlas/core/weather_route.py`). This followed a Celsius reply to a HUD set to Fahrenheit; the likely cause, not confirmed, is that the model skipped the tool.
 
-None of these has been confirmed on the Pi yet. All 14 services were active with no restarts after each ship. Warnings in the service logs that need the owner:
+On the Pi, one weather question was answered from a real lookup (release 31, 21:40 ET; the log does not show the unit). The rest has not been confirmed there yet. All 14 services were active with no restarts after each ship. Warnings in the service logs that need the owner:
 
-- **Google:** the read grant expired or was revoked (logged since at least 2026-12-21), so Gmail and Calendar are not updating. Reconnect Google in the HUD.
+- **Google:** the read grant expired or was revoked (logged since at least 2026-12-21), so Gmail and Calendar are not updating. Reconnect Google in the HUD. The owner's attempt on 2026-12-30 ended in `access_denied` from Google: retry, choosing Continue on the "unverified app" page, and if it still refuses check that the account is listed under Test users ([google-dev.md](docs/runbooks/google-dev.md)).
 - **Withings and Oura:** refresh fails; waits for the callback endpoint (item 1 below).
 - **Discord owner channel:** `/etc/atlas/discord-owner.json` is missing (needs an overlay-off window), so no owner DM or health alert can be sent. Whether `/var/lib/atlas/core/discord-owner.json` exists is not checked (needs sudo).
 
@@ -84,7 +89,7 @@ Forward track: [docs/ROADMAP.md](docs/ROADMAP.md). Owner steps: [docs/runbooks/f
 
 | Branch | State |
 | --- | --- |
-| `main` | `1b88a2b` (2026-12-30) is what the Pi runs, as release 31. Later commits that only change docs need no ship. |
+| `main` | `9401921` (2026-12-30) is what the Pi runs, as release 32. Later commits that only change docs need no ship. |
 | `feat/kiosk` | Parked until a display exists (2 known test failures) |
 | `proposal/index-retain` | Proposal only, awaits approval |
 
