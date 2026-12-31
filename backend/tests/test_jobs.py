@@ -98,7 +98,7 @@ def test_parse_reminder_friday_and_weekday_briefing() -> None:
     assert tomorrow is not None
     due = datetime.fromtimestamp(tomorrow.next_run_at_ms / 1000, tz=LOCAL)
     assert due.date() == (NOW + timedelta(days=1)).date()
-    assert due.hour == 3
+    assert due.hour == 15  # a bare 3 is the afternoon
     store = JobStore(":memory:", Clock(), tz=LOCAL)
     row = store.insert_pending(tomorrow)
     assert row is not None
@@ -277,7 +277,13 @@ def test_one_off_reminders_with_the_day_first_or_last(text: str, want: tuple[str
         "remind me to call mom on Fridays",
         "remind me to call mom on Friday the 13th",
         "remind me to pay the rent on the 5th at 9",
-        "remind me to call mom today at 9",  # already past
+        "remind me to call mom today at 9 am",  # already past
+        "remind me to call mom this morning at 9",
+        "remind me to call mom tonight at 2",
+        "remind me to call mom in two weeks at 9",
+        "remind me to call mom on weekdays at 9",
+        "remind me to call mom on January 5 at 9",
+        "remind me to call mom next week at 9",
         "remind me at 9 on Friday at 10 to call mom",
         "remind me what we said on Friday",
         "remind me of what we said on Friday",
@@ -310,6 +316,89 @@ def test_a_m_and_p_m_with_periods(text: str, want: tuple[str, str, int, int]) ->
     draft = parse_job(text, now=NOW)
     assert draft is not None
     assert (draft.prompt, draft.recurrence, draft.hour, draft.minute) == want
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),  # NOW is Tuesday 2026-12-29, 10:00
+    [
+        ("remind me to call mom at 9", (MOM, datetime(2026, 12, 29, 21, 0, tzinfo=LOCAL))),
+        ("remind me at 9 to call mom", (MOM, datetime(2026, 12, 29, 21, 0, tzinfo=LOCAL))),
+        ("remind me to call mom today at 9", (MOM, datetime(2026, 12, 29, 21, 0, tzinfo=LOCAL))),
+        ("remind me to call mom at 11", (MOM, datetime(2026, 12, 29, 11, 0, tzinfo=LOCAL))),
+        ("remind me to call mom at 9 a.m.", (MOM, datetime(2026, 12, 30, 9, 0, tzinfo=LOCAL))),
+        ("remind me to call mom at 5:30", (MOM, datetime(2026, 12, 29, 17, 30, tzinfo=LOCAL))),
+        ("remind me to call mom tonight", (MOM, datetime(2026, 12, 29, 21, 0, tzinfo=LOCAL))),
+        ("remind me tonight at 8 to call mom", (MOM, datetime(2026, 12, 29, 20, 0, tzinfo=LOCAL))),
+        ("remind me to call mom at 8 tonight", (MOM, datetime(2026, 12, 29, 20, 0, tzinfo=LOCAL))),
+        ("remind me this evening to call mom", (MOM, datetime(2026, 12, 29, 18, 0, tzinfo=LOCAL))),
+        ("remind me tomorrow at 3 to call mom", (MOM, datetime(2026, 12, 30, 15, 0, tzinfo=LOCAL))),
+        ("remind me tomorrow at 3 a.m. to call mom", (MOM, datetime(2026, 12, 30, 3, 0, tzinfo=LOCAL))),
+        ("remind me tomorrow at 03:00 to call mom", (MOM, datetime(2026, 12, 30, 3, 0, tzinfo=LOCAL))),
+        ("remind me tomorrow morning at 6 to call mom", (MOM, datetime(2026, 12, 30, 6, 0, tzinfo=LOCAL))),
+        ("remind me to call mom on Friday at 3", (MOM, datetime(2027, 1, 1, 15, 0, tzinfo=LOCAL))),
+        ("remind me at 11 to call mom tomorrow", (MOM, datetime(2026, 12, 30, 11, 0, tzinfo=LOCAL))),
+        ("remind me at 11 to pack for tomorrow", ("pack for tomorrow", datetime(2026, 12, 29, 11, 0, tzinfo=LOCAL))),
+        ("remind me every day at 3 to call mom", (MOM, datetime(2026, 12, 29, 15, 0, tzinfo=LOCAL))),
+        ("remind me every morning at 6 to call mom", (MOM, datetime(2026, 12, 30, 6, 0, tzinfo=LOCAL))),
+    ],
+)
+def test_the_time_a_reminder_means(text: str, want: tuple[str, datetime]) -> None:
+    draft = parse_job(text, now=NOW)
+    assert draft is not None
+    assert (draft.prompt, draft.next_run_at_ms) == (want[0], int(want[1].timestamp() * 1000))
+    assert (draft.hour, draft.minute) == (want[1].hour, want[1].minute)  # approval recomputes from these
+
+
+def test_a_briefing_hour_is_taken_as_said() -> None:
+    draft = parse_job("Every weekday at 6, give me a briefing", now=NOW)
+    assert draft is not None and draft.hour == 6
+
+
+def test_a_missed_repeat_says_so_once_a_hud_connects() -> None:
+    async def go() -> None:
+        clock = Clock()
+        store = JobStore(":memory:", clock, tz=LOCAL)
+        for task in ("take my vitamins", "water the plants"):
+            draft = parse_job(f"Remind me every day at 9 am to {task}", now=NOW)
+            assert draft is not None
+            row = store.insert_pending(draft)
+            assert row is not None
+            store.approve(row.job_id)
+        sent: list[tuple[str, dict]] = []
+
+        async def emit(type_: str, payload: dict) -> None:
+            sent.append((type_, payload))
+
+        harness = Harness()
+        runner = JobRunner(
+            store,
+            orchestrator=harness.runtime.orchestrator,
+            variable_store=harness.runtime.store,
+            skills=harness.runtime.skills,
+            emit=emit,
+            reply_text=reply_plain,
+            clock=clock,
+        )
+        await runner.catch_up()
+        assert sent == []  # nothing was due
+        clock.advance(days=2)  # off over two mornings
+        await runner.catch_up()
+        assert sorted(p["text"] for t, p in sent if t == "job.notice") == [
+            "Missed: take my vitamins",
+            "Missed: water the plants",
+        ]
+        alerts = [p for t, p in sent if t == "alert"]
+        assert len(alerts) == 1 and alerts[0]["code"] == "JOB_FAILED"
+        assert "vitamins" not in str(alerts) and "plants" not in str(alerts)
+        for job in store.list_jobs()[0]:
+            assert job.last_status == "skipped" and job.last_result == "Missed Wednesday 09:00 while ATLAS was off."
+            assert job.next_run_at_ms > clock.wall_ms() and job.status == "active"
+        sent.clear()
+        await runner.catch_up()
+        assert sent == []  # said once
+        store.close()
+
+    asyncio.run(go())
 
 
 def test_a_one_off_reminder_needs_no_model() -> None:

@@ -15,7 +15,7 @@ Release 34, code only:
 
 - **One-off reminders take the day after the task, or after "on"** ("Remind me to call mom tomorrow at 9", "Remind me on Friday to…"), parsed in code. Phrases where the date could be wrong ("by Friday", "next Friday", "the day after tomorrow") create no job.
 - **"9 p.m." is read as 21:00** in reminders and briefings. Before, it became 09:00 with "p.m." in the reminder text.
-- **Gaps:** a reminder with only a time at the end ("remind me to call mom at 9") and "tonight" are not parsed in code. "Tomorrow at 3" means 03:00. A repeating reminder that falls due while the Pi is off is skipped without a notice.
+- **Gaps:** a reminder with only a time at the end ("remind me to call mom at 9") and "tonight" are not parsed in code. "Tomorrow at 3" means 03:00. A repeating reminder that falls due while the Pi is off is skipped without a notice. All four are fixed after release 34; needs a ship.
 
 Release 33, code only:
 

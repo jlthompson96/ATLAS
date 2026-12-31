@@ -106,6 +106,7 @@ class JobRunner:
             await self._notice(job, "missed", "warn", f"Missed reminder: {job.prompt}"[:200])
         now = self._clock.now()
         jobs, _ = self._store.list_jobs()
+        skipped = 0
         for job in jobs:
             if job.status != "active" or job.recurrence == "once":
                 continue
@@ -123,10 +124,16 @@ class JobRunner:
                     job.job_id,
                     now_ms=now_ms,
                     status="skipped",
-                    result="Skipped a missed run after downtime.",
+                    result=f"Missed {due:%A %H:%M} while ATLAS was off.",  # the Jobs tab shows this
                     next_run_at_ms=to_ms(nxt),
                     done=False,
                 )
+                skipped += 1
+                await self._emit("job.notice", self._notice_payload(job, "missed", "warn", f"Missed: {job.prompt}"))
+        if skipped:
+            # At startup no HUD is connected yet, so the notices above are often lost. The alert is in the snapshot
+            # a HUD gets when it connects. One for all of them, so they cannot push other alerts out.
+            await self._alert("JOB_FAILED", "A repeating job was missed while ATLAS was off. See Settings, Jobs.")
 
     async def tick(self) -> None:
         if self._running or self._busy():
@@ -286,19 +293,23 @@ class JobRunner:
             await self._notice(target, "failed", "warn", COULD_NOT_RUN)
 
     async def _notice(self, job: Job, kind: str, level: str, text: str) -> None:
-        await self._emit(
-            "job.notice",
-            {"job_id": job.resource_id, "kind": kind, "level": level, "text": text[:200]},
-        )
+        await self._emit("job.notice", self._notice_payload(job, kind, level, text))
         code = "JOB_FAILED" if kind in ("failed", "missed") or level == "warn" else "JOB_DUE"
-        generic = "A scheduled job could not run." if code == "JOB_FAILED" else "A scheduled job ran."
+        await self._alert(code, "A scheduled job could not run." if code == "JOB_FAILED" else "A scheduled job ran.")
+
+    @staticmethod
+    def _notice_payload(job: Job, kind: str, level: str, text: str) -> dict[str, Any]:
+        return {"job_id": job.resource_id, "kind": kind, "level": level, "text": text[:200]}
+
+    async def _alert(self, code: str, message: str) -> None:
+        """Alerts stay in the snapshot, so they carry no job text."""
         await self._emit(
             "alert",
             {
                 "alert_id": f"j{secrets.token_hex(4)}",
                 "level": "warn" if code == "JOB_FAILED" else "info",
                 "code": code,
-                "message": generic,
+                "message": message,
             },
         )
 
