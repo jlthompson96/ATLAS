@@ -215,6 +215,7 @@ def test_repeating_reminders(text: str, want: tuple[str, str, int, int, int | No
         "remind me every day",
         "remind me at 9 to take my vitamins every day at 10",
         "remind me every morning at 9pm to take my vitamins",
+        "remind me every morning at 9 p.m. to take my vitamins",
         "remind me every day at 9 to read $EMAIL_1",
         "remind me at 9 to pay the rent every month",
         "remind me every other day to water the plants",
@@ -286,6 +287,29 @@ def test_one_off_reminders_with_the_day_first_or_last(text: str, want: tuple[str
 )
 def test_never_the_wrong_day(text: str) -> None:
     assert parse_job(text, now=NOW) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ("remind me tomorrow at 9 p.m. to call mom", (MOM, "once", 21, 0)),
+        ("remind me tomorrow at 9 a.m. to call mom", (MOM, "once", 9, 0)),
+        ("Remind me to call mom tomorrow at 9:30 P.M.", (MOM, "once", 21, 30)),
+        ("remind me to call mom at 9 p.m. tomorrow", (MOM, "once", 21, 0)),
+        ("remind me at 12 a.m. to call mom", (MOM, "once", 0, 0)),
+        ("remind me every day at 9 p.m. to call mom", (MOM, "daily", 21, 0)),
+        ("remind me every evening at 7 p.m. to call mom", (MOM, "daily", 19, 0)),
+        ("remind me to call mom every Friday at 5 p.m.", (MOM, "weekly", 17, 0)),
+        ("Every weekday at 6 p.m., tell me the weather", ("tell me the weather", "weekdays", 18, 0)),
+        ("every day at 6 p.m. give me a briefing", ("Give me a briefing", "daily", 18, 0)),
+        # A time inside the task keeps the words as said.
+        ("remind me tomorrow to catch the 9 p.m. train", ("catch the 9 p.m. train", "once", 9, 0)),
+    ],
+)
+def test_a_m_and_p_m_with_periods(text: str, want: tuple[str, str, int, int]) -> None:
+    draft = parse_job(text, now=NOW)
+    assert draft is not None
+    assert (draft.prompt, draft.recurrence, draft.hour, draft.minute) == want
 
 
 def test_a_one_off_reminder_needs_no_model() -> None:

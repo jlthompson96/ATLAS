@@ -46,7 +46,7 @@ _REMIND: Final = re.compile(
 )
 _BRIEF: Final = re.compile(
     r"^(?:every\s+(?P<rec>weekday|day|monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
-    r"(?:\s+at\s+(?P<time>\d{1,2}(?::\d{2})?\s*(?:am|pm)?))?"
+    r"(?:\s+at\s+(?P<time>\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?))?"
     r"\s*[,:]?\s*(?:give me a briefing|brief me|a briefing)(?:\s+(?:on|about)\s+(?P<topic>.+))?)$",
     re.IGNORECASE,
 )
@@ -63,7 +63,7 @@ _CREATE_LINK: Final = re.compile(r"^\s*[,:]?\s*(?:for\s+me\b\s*)?(?:(?:to|that|f
 _EVERY: Final = (
     r"every\s+(?P<rec>weekday|day|monday|tuesday|wednesday|thursday|friday|saturday|sunday|morning|evening|night)"
     r"(?:\s+(?P<part>morning|evening|night))?"
-    r"(?:\s+at\s+(?P<time>\d{1,2}(?::\d{2})?\s*(?:am|pm)?))?"
+    r"(?:\s+at\s+(?P<time>\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?))?"
 )
 _TASK: Final = r"(?P<task>(?:(?:tell|give|show|read)\s+me|brief\s+me|a\s+briefing)\b.*?)"
 _EVERY_FIRST: Final = re.compile(rf"^{_EVERY}\s*[,:]?\s+{_TASK}$", re.IGNORECASE)
@@ -74,21 +74,21 @@ _BRIEFING_TASK: Final = re.compile(
 # Repeating reminders. "to" (or "about") is required: "remind me what we do every day" is recall, not a job.
 _LINK: Final = r"(?:to|that|about|of)\s+"
 _REMIND_EVERY: Final = re.compile(
-    rf"^remind\s+me\s+(?:at\s+(?P<early>\d{{1,2}}(?::\d{{2}})?\s*(?:am|pm)?)\s+)?{_EVERY}\s*,?\s+{_LINK}(?P<task>.+)$",
+    rf"^remind\s+me\s+(?:at\s+(?P<early>\d{{1,2}}(?::\d{{2}})?\s*(?:[ap]\.?m\.?)?)\s+)?{_EVERY}\s*,?\s+{_LINK}(?P<task>.+)$",
     re.IGNORECASE,
 )
 _EVERY_REMIND: Final = re.compile(rf"^{_EVERY}\s*,?\s+remind\s+me\s+{_LINK}(?P<task>.+)$", re.IGNORECASE)
 _REMIND_LAST: Final = re.compile(
-    rf"^remind\s+me\s+(?:at\s+(?P<early>\d{{1,2}}(?::\d{{2}})?\s*(?:am|pm)?)\s+)?{_LINK}(?P<task>.+?)\s*,?\s+{_EVERY}$",
+    rf"^remind\s+me\s+(?:at\s+(?P<early>\d{{1,2}}(?::\d{{2}})?\s*(?:[ap]\.?m\.?)?)\s+)?{_LINK}(?P<task>.+?)\s*,?\s+{_EVERY}$",
     re.IGNORECASE,
 )
 # One-off reminders with the day before or after the task. A day is required: "at 9" alone at the end could belong
 # to a date this grammar does not read ("on the 5th at 9").
 _ONCE: Final = (
-    r"(?:at\s+(?P<early>\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s+)?(?:(?:on|this)\s+)?"
+    r"(?:at\s+(?P<early>\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?)\s+)?(?:(?:on|this)\s+)?"
     r"(?P<day>today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
     r"(?:\s+(?P<part>morning|evening|night))?"
-    r"(?:\s+at\s+(?P<time>\d{1,2}(?::\d{2})?\s*(?:am|pm)?))?"
+    r"(?:\s+at\s+(?P<time>\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?))?"
 )
 _REMIND_ONCE: Final = re.compile(rf"^remind\s+me\s+{_ONCE}\s*,?\s+{_LINK}(?P<task>.+)$", re.IGNORECASE)
 _ONCE_LAST: Final = re.compile(rf"^remind\s+me\s+to\s+(?P<task>.+?)\s*,?\s+{_ONCE}$", re.IGNORECASE)
@@ -105,13 +105,13 @@ _OTHER_REPEAT: Final = re.compile(
 _PART_HOUR: Final = {"morning": 8, "evening": 18, "night": 21}
 _WHEN: Final = re.compile(
     r"^(?:(?P<day>today|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)"
-    r"(?:\s+at\s+(?P<time1>\d{1,2}(?::\d{2})?\s*(?:am|pm)?))?"
-    r"|at\s+(?P<time2>\d{1,2}(?::\d{2})?\s*(?:am|pm)?))"
+    r"(?:\s+at\s+(?P<time1>\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?))?"
+    r"|at\s+(?P<time2>\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)?))"
     r"(?:\s+to\s+|\s+)(?P<text>.+)$",
     re.IGNORECASE,
 )
 _TIME: Final = re.compile(
-    r"^(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<ampm>am|pm)?$",
+    r"^(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?\s*(?P<ampm>[ap]\.?m\.?)?$",
     re.IGNORECASE,
 )
 
@@ -347,7 +347,7 @@ def _part_clock(raw: str | None, part: str, default: int) -> tuple[int, int] | N
     if clock is None or not part:
         return clock
     hour, minute = clock
-    explicit = raw.strip()[-1].casefold() == "m"
+    explicit = raw.strip().rstrip(".")[-1].casefold() == "m"
     if part == "morning":
         return clock if hour < 12 else None
     if explicit or hour > 12:
@@ -448,7 +448,7 @@ def _parse_time(raw: str | None) -> tuple[int, int] | None:
         return None
     hour = int(match.group("hour"))
     minute = int(match.group("minute") or 0)
-    ampm = (match.group("ampm") or "").casefold()
+    ampm = (match.group("ampm") or "").casefold().replace(".", "")
     if minute > 59:
         return None
     if ampm:
