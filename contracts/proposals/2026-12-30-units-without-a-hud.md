@@ -1,9 +1,9 @@
 # Proposal: reply units for Discord and briefings, and weather in briefings
 
 **Date:** 2026-12-30  
-**Target:** the "Reply units" rule in `contracts/README.md` (amends proposal 2026-12-11-reply-units). No message shape changes in events.v1 or services.md. The revision number is set when this is applied, under the README's versioning rules.  
+**Target:** the "Reply units" rule in `contracts/README.md` (amends proposal 2026-12-11-reply-units). No message shape changes in events.v1 or services.md. Recorded as services.md PATCH 1.24.1.  
 **Affected:** `atlas-core` only (`atlas/core/control.py`, `atlas/core/registry.py`, `atlas/jobs/runner.py`). No change to atlas-ui, the HUD, atlas-discord or atlas-mcp.  
-**Status:** Proposed. Awaits the owner's approval.
+**Status:** Approved by the owner as proposed, both parts (2026-12-30). Applied as services.md 1.24.1.
 
 ## Why
 

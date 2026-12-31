@@ -6,7 +6,7 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 
 - **The Pi runs release 30** (`e50e59f`, shipped 2026-12-30 21:11 ET; previous: 29, `23ff4d2`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
 - **The read-only root overlay is ON** (since 2026-12-11, `pi-verify.sh` 49 PASS). A code release does not need it off; unit files, credentials and site config do (forward-ops guide A1/A2).
-- **Contracts:** events.v1 1.24.0, services.md 1.24.0, audit-record.v1 1.4.0, hostd.v1 1.1.0.
+- **Contracts:** events.v1 1.24.0, services.md 1.24.1, audit-record.v1 1.4.0, hostd.v1 1.1.0.
 - **Every deploy locks the portfolio** (it restarts `atlas-market`; the key lives only in RAM). Unlock it in the HUD afterwards. The value history records a close only while unlocked. Since release 27, unlocking after a missed close still records it, provided a price round ran after that close. Since release 28, a locked portfolio raises a yellow `PORTFOLIO_LOCKED` alert in the 30 minutes before each trading day's close.
 
 ## Release 30 (2026-12-30)
@@ -14,7 +14,7 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 Two fixes, code only:
 
 - **Settings → Health loads again.** Release 29 dropped every `health.listed` frame on the Pi (atlas-ui passed on the core.sock reply's `id`, which the contract refuses).
-- **Plain questions about the weather at home are answered from the `mcp_weather` figures**, in the asking HUD's unit, without the model and without waking the desktop (`atlas/core/weather_route.py`). This followed a Celsius reply to a HUD set to Fahrenheit; the likely cause, not confirmed, is that the model skipped the tool. Discord replies carry no unit, so weather there is still in Celsius. Briefings have no weather tool at all, so weather in one is not from a lookup. Fix proposed: [2026-12-30-units-without-a-hud](contracts/proposals/2026-12-30-units-without-a-hud.md).
+- **Plain questions about the weather at home are answered from the `mcp_weather` figures**, in the asking HUD's unit, without the model and without waking the desktop (`atlas/core/weather_route.py`). This followed a Celsius reply to a HUD set to Fahrenheit; the likely cause, not confirmed, is that the model skipped the tool. In release 30, Discord replies are still in Celsius and briefings have no weather tool, so weather in one is not from a lookup. Both are fixed after release 30 ([2026-12-30-units-without-a-hud](contracts/proposals/2026-12-30-units-without-a-hud.md)) and need a ship.
 
 Neither has been confirmed in the HUD on the Pi yet. All 14 services were active with no restarts after the ship. Warnings in the service logs that need the owner:
 

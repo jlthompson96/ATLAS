@@ -57,7 +57,14 @@ def test_uw1_no_registry_contains_a_write_tool(context: Context) -> None:
 
 def test_uw1_unattended_registry_is_exactly_read_reader_and_propose() -> None:
     registry = REGISTRY_BUILDERS[Context.UNATTENDED](_deps())
-    assert registry.names() == ["ask_reader", "get_time", "propose_action", "read_index", "search_memory"]
+    assert registry.names() == [
+        "ask_reader",
+        "get_time",
+        "mcp_weather",
+        "propose_action",
+        "read_index",
+        "search_memory",
+    ]
     assert {t.tag for t in registry.tools()} == {ToolTag.READ, ToolTag.READER, ToolTag.PROPOSE}
 
 
