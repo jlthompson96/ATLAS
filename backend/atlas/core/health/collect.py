@@ -65,7 +65,7 @@ def _store_sizes(state_dir: Path | None) -> list[Json]:
 def _wg_interface_up(wg: Path = Path("/sys/class/net/wg0")) -> str:
     if wg.exists():
         return "up"
-    return "down" if Path("/sys/class/net").exists() else "unknown"
+    return "down" if wg.parent.exists() else "unknown"
 
 
 def _job_failures(jobs: JobStore | None) -> tuple[int, int, list[Json]]:
