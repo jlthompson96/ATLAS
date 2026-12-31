@@ -14,7 +14,7 @@ Rules every implementation follows:
 * **Readiness is not this interface's job.** ``wake`` sends packets; ``LLMBackend.ensure_ready``
   proves the model is usable.
 
-Contract revision: 1.0.0. Changes follow contracts/README.md.
+Contract revision: 1.0.1. Changes follow contracts/README.md.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final
 
-CONTRACT_REVISION: Final = "1.0.0"
+CONTRACT_REVISION: Final = "1.0.1"
 
 
 class PowerState(StrEnum):
@@ -63,7 +63,7 @@ class WakeAttempt:
     wake_id: str
     reason: WakeReason
     started_at_monotonic: float
-    deadline_monotonic: float  # 60 s interactive, 120 s unattended
+    deadline_monotonic: float  # 120 s (ADR 0006)
 
 
 @dataclass(frozen=True, slots=True)

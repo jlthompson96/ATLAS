@@ -33,7 +33,7 @@ release 38 (`08472c9`) with the read-only root overlay on and 14 services `activ
 `atlas-egress`, `atlas-core`, `atlas-ui`, `atlas-voice`, `atlas-panels`, `atlas-google`, `atlas-discord`,
 `atlas-market`, `atlas-executor`, `atlas-search`, `atlas-research`, `atlas-mcp` and `atlas-health`. LM Studio
 `google/gemma-4-e4b` and `atlas-hostd` run on the Windows Desktop over WireGuard. `atlas-fallback`,
-`atlas-kiosk` and USB `atlas-backup` remain off. Contracts: events.v1 1.25.0, services.md 1.25.0,
+`atlas-kiosk` and USB `atlas-backup` remain off. Contracts: events.v1 1.25.1, services.md 1.25.0,
 audit-record.v1 1.4.0. See [HANDOFF.md](HANDOFF.md) and [docs/ROADMAP.md](docs/ROADMAP.md).**
 
 - **Built:**
@@ -518,7 +518,7 @@ proposal in [contracts/proposals/](contracts/proposals/) with a revision bump, r
 | [`hostd.v1.yaml`](contracts/hostd.v1.yaml) | The Pi ↔ `atlas-hostd` API (OpenAPI) | 1.1.0 |
 | [`audit-record.v1.schema.json`](contracts/audit-record.v1.schema.json) | The audit record format | 1.4.0 |
 | [`services.md`](contracts/services.md) | Service names, users, sockets, ports, secrets and egress allowlists | 1.18.0 |
-| [`llm/interface.py`](backend/atlas/llm/interface.py), [`power/interface.py`](backend/atlas/power/interface.py) | `LLMBackend` and `PowerController` | 1.0.0 |
+| [`llm/interface.py`](backend/atlas/llm/interface.py), [`power/interface.py`](backend/atlas/power/interface.py) | `LLMBackend` and `PowerController` | 1.0.0 and 1.0.1 |
 
 ## Layout
 
