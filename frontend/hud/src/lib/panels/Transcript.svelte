@@ -4,6 +4,7 @@
   import { humanReply, sourceChipLabel } from '../format/reply';
   import { safeText } from '../format/text';
   import Markdown from '../ui/Markdown.svelte';
+  import Working from '../ui/Working.svelte';
   import { calendarResourceIds, emailResourceId, type HudPin } from '../pin';
   import { typed, type CalendarPanel, type EmailPanel, type PortfolioPanel } from './data';
   import { known } from './data';
@@ -21,6 +22,9 @@
   const hasChat = $derived(entries.length > 0 || store.streaming !== null || store.partial !== null);
   const live = $derived(store.connection === 'open');
   const listening = $derived(store.pttActive);
+  const waking = $derived(store.orb.state === 'waking_host');
+  /** ATLAS is working on a reply and none of its text is on screen yet. */
+  const working = $derived(live && (waking || store.orb.state === 'thinking') && store.streaming === null);
   const voiceDown = $derived(
     store.device?.can_talk !== undefined
       ? !store.device.can_talk
@@ -44,6 +48,7 @@
   $effect(() => {
     void entries.length;
     void store.streaming?.text;
+    void working;
     if (log && pinned) log.scrollTop = log.scrollHeight;
   });
 
@@ -101,10 +106,11 @@
 {#snippet body()}
   {#if hidden}
     <p class="empty">Transcript hidden in privacy mode. You can still type.</p>
+    {#if working}<Working {waking} />{/if}
   {:else}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div class="log" class:page bind:this={log} onscroll={onScroll} tabindex="0" role="log" aria-label="Conversation transcript" aria-live="polite" aria-relevant="additions">
-      {#if entries.length === 0 && !store.streaming && !store.partial}
+      {#if entries.length === 0 && !store.streaming && !store.partial && !working}
         <p class="empty">
           No conversation yet. Hold Space or tap Talk, or type below. Say “remember that …”, “forget that …”, or “what do you remember”.
         </p>
@@ -136,6 +142,7 @@
       {#if store.streaming}
         <div class="line assistant live" aria-hidden="true"><span class="who mono">atlas ▸</span> <span class="txt untrusted plain">{safeText(store.streaming.text, 4000)}<span class="cursor">▌</span></span></div>
       {/if}
+      {#if working}<Working {waking} />{/if}
     </div>
   {/if}
   {#if store.pin && !hidden}
