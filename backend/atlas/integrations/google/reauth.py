@@ -89,6 +89,7 @@ class ReauthFlows:
         self._flow: Flow | None = None
         self._starts: list[int] = []
         self._lock = asyncio.Lock()
+        self._refresh: asyncio.Future[None] | None = None  # the panels being read after the last reconnect
 
     # --- operations ------------------------------------------------------------------------------------------
 
@@ -226,11 +227,16 @@ class ReauthFlows:
         flow.status, flow.grant_expires_at = "done", grant.expires_at
         log.info("google reauth: renewed in %.1f s", time.monotonic() - started)
         if self._on_granted is not None:
-            try:
-                await self._on_granted(grant)
-            except Exception as exc:  # the grant is stored; the panels catch up at the next poll
-                log.error("google reauth: panels not refreshed: %s", type(exc).__name__)
+            # Not awaited: a first mail sync is paced and takes about a minute, and the HUD waits for this answer.
+            self._refresh = asyncio.ensure_future(self._refresh_panels(self._on_granted, grant))
         return {"expires_at": grant.expires_at}
+
+    @staticmethod
+    async def _refresh_panels(on_granted: OnGranted, grant: oauth.Grant) -> None:
+        try:
+            await on_granted(grant)
+        except Exception as exc:  # the grant is stored; the panels catch up at the next poll
+            log.error("google reauth: panels not refreshed: %s", type(exc).__name__)
 
     async def _exchange(self, flow: Flow, code: str) -> oauth.Grant:
         client = self._client()

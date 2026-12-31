@@ -41,6 +41,10 @@ MAIL_EVERY_S: Final = 120.0
 CALENDAR_EVERY_S: Final = 300.0
 PANEL_MAIL: Final = 25  # events.v1 EmailData.items maxItems
 PANEL_EVENTS: Final = 20  # events.v1 CalendarData.events maxItems
+# Every call opens its own connection, and atlas-egress allows a caller 30 at once, then 2 a second (egress/proxy.py
+# ``Limits``). A first sync needs over 100, so it is paced below that; a refused call would discard the whole sync.
+CALL_BURST: Final = 20
+CALLS_PER_S: Final = 1.5
 BATCH: Final = 60  # core.sock items.publish
 MAX_ITEM_BODY: Final = 64 * 1024  # atlas.core.control.check_item
 _PLAIN: Final = re.compile(r"^[A-Za-z0-9_-]{1,60}$")
@@ -68,8 +72,14 @@ class GoogleReader:
         *,
         clock: Callable[[], int] = _now_ms,
         publish_alert: PublishAlert | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._store = store
+        self._mail_lock = asyncio.Lock()
+        self._monotonic = monotonic
+        self._sleep = sleep
+        self._next_free = float("-inf")  # when the pace, with no burst left, allows the next call
         self._publish_panel = publish_panel
         self._publish_items = publish_items
         self._publish_alert = publish_alert
@@ -150,12 +160,22 @@ class GoogleReader:
                 return None
         return self._access[0]
 
+    async def _pace(self) -> None:
+        """Wait for this call's turn. The turn is taken before waiting, so polls that overlap share one pace."""
+        now = self._monotonic()
+        gap = 1.0 / CALLS_PER_S
+        turn = max(self._next_free, now - (CALL_BURST - 1) * gap)
+        self._next_free = turn + gap
+        if turn > now:
+            await self._sleep(turn - now)
+
     async def _call(self, fn: Callable[..., Any], *args: Any) -> Any:
         """One API call with the access token; one refresh and retry on 401."""
         for attempt in (0, 1):
             token = await self._token()
             if token is None:
                 raise oauth.GrantExpired("no usable grant")
+            await self._pace()
             try:
                 return await asyncio.to_thread(fn, token, *args)
             except api.AccessExpired:
@@ -167,6 +187,11 @@ class GoogleReader:
     # --- mail ------------------------------------------------------------------------------------------------
 
     async def poll_mail(self) -> None:
+        """One check at a time: a reconnect during a long first sync waits, then finds little left to fetch."""
+        async with self._mail_lock:
+            await self._poll_mail()
+
+    async def _poll_mail(self) -> None:
         now = self._clock()
         self._load()  # a fresh `authorize` applies at the next check
         try:
@@ -326,7 +351,8 @@ class GoogleReader:
     async def run(self) -> None:
         next_cal = 0.0
         while True:
-            for poll, due in ((self.poll_mail, True), (self.poll_calendar, time.monotonic() >= next_cal)):
+            # The calendar first: it is one call, and the first mail sync takes about a minute at its pace.
+            for poll, due in ((self.poll_calendar, time.monotonic() >= next_cal), (self.poll_mail, True)):
                 if not due:
                     continue
                 try:
