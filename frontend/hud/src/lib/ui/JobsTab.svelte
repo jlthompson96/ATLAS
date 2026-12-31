@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { useHud } from '../ctx';
   import type { Job } from '../generated/events';
-  import { repeats } from '../format/repeat';
+  import { missedRun, repeats } from '../format/repeat';
   import { safeText } from '../format/text';
   import PinDialog from './PinDialog.svelte';
 
@@ -132,6 +132,7 @@
             </div>
             <p class="text">{safeText(job.prompt, 300)}</p>
             <p class="hint">Runs {repeats(job)}. Next run: {when(job)}</p>
+            {#if missedRun(job)}<p class="hint">{safeText(missedRun(job), 300)}</p>{/if}
             {#if editing === job.id}
               <textarea class="input" rows="3" bind:value={draftPrompt} maxlength="300"></textarea>
               <div class="row-actions">

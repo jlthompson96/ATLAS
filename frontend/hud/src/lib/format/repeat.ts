@@ -19,3 +19,9 @@ export function repeats(job: Pick<Job, 'recurrence' | 'weekday'>): string {
       return 'unknown'; // a newer server's value: say so rather than guess
   }
 }
+
+/** What to say when the last run was missed because ATLAS was off; empty when it was not. */
+export function missedRun(job: Pick<Job, 'last_status' | 'last_result'>): string {
+  if (job.last_status !== 'skipped' && job.last_status !== 'missed') return '';
+  return job.last_result ?? 'Missed while ATLAS was off.';
+}
