@@ -130,6 +130,11 @@ def _units(p: Json) -> Json:
     return {"units": units} if units in REPLY_UNITS else {}
 
 
+def _health_payload(reply: Json) -> Json:
+    """The ``health.listed`` payload in a core.sock reply: everything but the envelope (``id``, ``ok``)."""
+    return {k: v for k, v in reply.items() if k not in ("id", "ok")}
+
+
 def _consent_ok(consent: Json) -> bool:
     url, flow_id, expires = consent.get("consent_url"), consent.get("flow_id"), consent.get("expires_at")
     return (
@@ -1184,7 +1189,7 @@ class Session:
             return
         from atlas.core.health.collect import reduce_snapshot
 
-        snap = {k: v for k, v in reply.items() if k != "ok"}
+        snap = _health_payload(reply)
         if self.device.role != "remote":
             snap = reduce_snapshot(snap)
         await self.emit("health.listed", snap)
@@ -1200,7 +1205,7 @@ class Session:
             return
         listed = await self._backend.core_call("health.get")
         if listed is not None and listed.get("ok"):
-            await self.emit("health.listed", {k: v for k, v in listed.items() if k != "ok"})
+            await self.emit("health.listed", _health_payload(listed))
 
     async def closed(self) -> None:
         """The connection ended: a recording it held is dropped; a reconnect watch stops (the flow runs out)."""
