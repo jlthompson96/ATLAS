@@ -173,6 +173,7 @@ from atlas.core.portfolio_answer import alert_notice, portfolio_answer
 from atlas.core.portfolio_figures import FiguresRefused
 from atlas.core.prompt import PromptPart, TrustedText, job_parse_messages
 from atlas.core.reader import ReaderTask
+from atlas.core.reply_units import LastUnits
 from atlas.core.taint import EMPTY_PROVENANCE, Source, SourceKind, TaintedStr, UntrustedContent, VariableStore
 from atlas.core.tools import ResearchQueue
 from atlas.core.weather_route import match_weather_question, weather_call, weather_reply
@@ -661,6 +662,7 @@ class ControlServer:
         self._review_task: asyncio.Task[None] | None = None
         self._curator_task: asyncio.Task[None] | None = None
         self._curator_day: str | None = None
+        self._last_units = LastUnits(memory_settings_dir)  # for turns without a HUD: Discord DMs, jobs
         self._discord_owner = load_owner_channel(memory_settings_dir)
         self._discord_rate = RateGate(clock_ms)
         seen_dir = state_dir if state_dir is not None else memory_settings_dir
@@ -706,6 +708,7 @@ class ControlServer:
             power=power,
             busy=lambda: self._busy or self._listening is not None,
             hold=self._hold_job,
+            units=lambda: self._last_units.value,
         )
         self._orchestrator.inject_memory = self._memory_settings.inject
         self._chat: list[tuple[str, tuple[PromptPart, ...]]] = []  # recent turns, parts only (not revealed text)
@@ -1391,7 +1394,9 @@ class ControlServer:
                     finished = True
                     return
             framing = planner_framing(topic, ref.name)
-            outcome = await self._orchestrator.handle(framing, store=self._store, discord=True)
+            outcome = await self._orchestrator.handle(
+                framing, store=self._store, discord=True, units=self._last_units.value
+            )
             reply = ""
             tainted = True
             tools: tuple[str, ...] = ()
@@ -2163,6 +2168,7 @@ class ControlServer:
             await self._stop_speaking()  # typing while ATLAS talks moves on, like barge-in
         if self._busy or self._hub.model.state["state"] not in ("idle", "llm_unreachable"):
             raise _Refuse("BUSY")
+        self._last_units.note(req.get("units"))
         self._busy = True
         self._spawn(
             self._run_text(
@@ -2512,6 +2518,7 @@ class ControlServer:
         if self._busy:
             raise _Refuse("BUSY")
         self._listening = None
+        self._last_units.note(req.get("units"))
         self._busy = True
         self._spawn(
             self._run_text(

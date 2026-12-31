@@ -69,6 +69,7 @@ class JobRunner:
         busy: Callable[[], bool] | None = None,
         hold: Callable[[bool], None] | None = None,
         poll_s: float = POLL_S,
+        units: Callable[[], str] = lambda: "metric",
     ) -> None:
         self._store = store
         self._orchestrator = orchestrator
@@ -80,6 +81,7 @@ class JobRunner:
         self._clock: _Clock = clock or SystemJobClock()
         self._busy = busy or (lambda: False)
         self._hold = hold
+        self._units = units  # the last unit a HUD sent; a job has no HUD of its own
         self._poll_s = max(0.01, poll_s)
         self._running = False
         self._wake_failures = 0
@@ -204,6 +206,7 @@ class JobRunner:
             store=self._vars,
             context=Context.UNATTENDED,
             attached_skill=skill,
+            units=self._units(),
         )
         if outcome.reply:
             return self._reply_text(outcome.reply)[:200]

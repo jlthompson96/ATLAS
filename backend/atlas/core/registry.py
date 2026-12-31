@@ -5,7 +5,7 @@ One registry per execution context (audit-record.v1 ``context``):
 | Context       | Tools                                                                 |
 |---------------|-----------------------------------------------------------------------|
 | interactive   | get_time, get_portfolio, read_index, search_memory, search_history, ask_reader, queue_research, mcp_weather, mcp_search, get_withings, get_oura, get_hevy, propose_action |
-| unattended    | get_time, read_index, search_memory, ask_reader, propose_action       |
+| unattended    | get_time, read_index, search_memory, ask_reader, mcp_weather, propose_action |
 | quarantined   | none (the reader has no tools)                                         |
 | system        | none                                                                   |
 
@@ -124,6 +124,7 @@ def unattended_registry(deps: ToolDeps) -> ToolRegistry:
             ReadIndex(deps.index),
             SearchMemory(deps.memory),
             AskReader(deps.reader),
+            McpWeather(deps.mcp),  # no arguments, ATLAS's own text (proposal 2026-12-30-units-without-a-hud)
             ProposeAction(deps.proposer, deps.channel_labels, self_address=deps.allowlists.self_address),
         ],
     )
