@@ -11,14 +11,18 @@ from collections.abc import Coroutine
 from dataclasses import dataclass
 from typing import Any
 
+import pytest
+
 from atlas.core.auditing import RecordingAuditSink
 from atlas.core.fallback import Intent, LocalResponder, parse_intent
-from atlas.llm.interface import ReadinessStage
+from atlas.llm.interface import NotReady, ReadinessStage, Ready
 from atlas.power.controller import HostPowerController
 from atlas.power.flow import (
     LINE_BUSY,
     LINE_SIGNED_OUT,
     LINE_WAKE_FAILED,
+    WARMUP_LOADED_S,
+    WARMUP_LOADING_S,
     GateCode,
     HostGate,
     HostReady,
@@ -90,6 +94,49 @@ def test_wake_packets_go_out_at_0_2_5_10_20_seconds() -> None:
     all_up(r, 40)
     run(r.gate.ensure_ready())
     assert [round(t - 1000.0) for t in r.sender.sent_at] == [0, 2, 5, 10, 20]
+
+
+def test_the_model_is_found_even_if_hostd_never_answers() -> None:
+    """The owner's report of 2026-12-31: the core "came back" only once the wake had timed out."""
+    r = rig()
+    r.world.api_up_at = r.world.model_up_at = r.clock.t + 80
+    result = run(r.gate.ensure_ready(request_text="hello"))
+    assert isinstance(result, HostReady) and 80_000 <= result.elapsed_ms <= 82_000
+    assert r.events.states()[-1] == "thinking" and len(r.gate.queue) == 0
+
+
+def test_hostd_refusing_us_does_not_hide_a_model_that_answers() -> None:
+    r = rig()
+    all_up(r)
+    r.hostd.forbidden = True
+    assert isinstance(run(r.gate.ensure_ready()), HostReady)
+
+
+def test_a_stuck_warm_up_is_tried_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    for loaded, limit in ((True, WARMUP_LOADED_S), (False, WARMUP_LOADING_S)):
+        r = rig(model_loaded_at_start=loaded)
+        r.world.hostd_up_at = r.world.api_up_at = r.clock.t + 20
+        tries: list[float] = []
+
+        async def stuck_once(model: str, deadline: float, r: Rig = r, tries: list[float] = tries) -> Ready | NotReady:
+            tries.append(deadline - r.clock.t)
+            if len(tries) > 1:
+                return Ready(model, 500)
+            r.clock.t = deadline  # hangs until its limit
+            return NotReady(ReadinessStage.MODEL, "deadline")
+
+        monkeypatch.setattr(r.backend, "ensure_ready", stuck_once)
+        result = run(r.gate.ensure_ready(request_text="hello"))
+        assert isinstance(result, HostReady) and tries == [limit, limit]
+        assert result.elapsed_ms <= (22 + limit) * 1000
+
+
+def test_a_failed_wake_logs_what_was_missing(caplog: pytest.LogCaptureFixture) -> None:
+    r = rig()
+    r.world.hostd_up_at = r.clock.t + 5
+    with caplog.at_level("INFO", "atlas.power.flow"):
+        run(r.gate.ensure_ready(request_text="a private question"))
+    assert "stage link; hostd answered, last warm-up: none" in caplog.text and "private" not in caplog.text
 
 
 # --- CT-2: ack within 2 s ---------------------------------------------------------------------------------
