@@ -2,7 +2,7 @@
 // Source: contracts/events.v1.schema.json (via `npm run gen:types`).
 // A test and `npm run lint` fail if this file is stale.
 
-export const SCHEMA_REVISION = "1.24.0" as const;
+export const SCHEMA_REVISION = "1.25.0" as const;
 
 export const SERVER_TYPES = ["state.changed","audio.level","transcript.partial","transcript.final","assistant.delta","panel.update","host.status","task.progress","action.pending","action.resolved","alert","privacy.mode","clock.pong","sync.snapshot","stepup.granted","request.result","tts.audio","portfolio.preview","google.reauth.state","health.reauth.state","pairing.code","pairing.redeemed","devices.listed","task.trail","memory.exported","memory.listed","history.found","skill.listed","memory.review.listed","job.listed","job.notice","learning.timeline.listed","health.listed"] as const;
 export type ServerType = (typeof SERVER_TYPES)[number];
@@ -10,7 +10,7 @@ export const CLIENT_TYPES = ["text.input","ptt.start","ptt.stop","action.decide"
 export type ClientType = (typeof CLIENT_TYPES)[number];
 
 /** Fields that must never be logged (x-atlas-sensitive). */
-export const SENSITIVE_KEYS: readonly string[] = ["assistant_text","csv","description","device_name","instruction","keywords","last_result","markdown","pairing_code","passphrase","pcm","pin","prompt","query","redirect_url","step_up_token","text","title","token","triggers","url","user_text"];
+export const SENSITIVE_KEYS: readonly string[] = ["assistant_text","csv","description","device_name","instruction","keywords","last_result","markdown","pairing_code","passphrase","pcm","pin","prompt","query","redirect_url","step_up_token","text","tickers","title","token","triggers","url","user_text"];
 
 export const STATE_TRANSITIONS: Readonly<Record<string, readonly string[]>> = {
   "idle": [
@@ -1138,7 +1138,9 @@ export type JobId = string;
 /** Since 1.21.0. One job for the Jobs tab. Text is plain text, never Markdown or links. */
 export type Job = {
   id: JobId;
-  kind: "reminder" | "briefing";
+  kind: "reminder" | "briefing" | "news";
+  /** Since 1.25.0. Present when kind is news. */
+  tickers?: string[];
   title: string;
   prompt: string;
   recurrence: "once" | "daily" | "weekdays" | "weekly";
@@ -1200,7 +1202,7 @@ export type JobListed = {
 /** Since 1.21.0. A job result for the HUD. Withheld in privacy mode. text is sensitive. */
 export type JobNotice = {
   job_id: JobId;
-  kind: "reminder" | "briefing" | "failed" | "missed";
+  kind: "reminder" | "briefing" | "news" | "failed" | "missed";
   level: "info" | "warn";
   text: string;
 };

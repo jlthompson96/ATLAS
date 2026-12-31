@@ -3,7 +3,7 @@
 - **Date:** 2026-12-31 (revision 2, same day)
 - **Contracts:** events.v1 MINOR **1.25.0** (from 1.24.0), services.md MINOR **1.25.0** (from 1.24.1), and the Jobs rule in `contracts/README.md`.
 - **Affected:** atlas-core, atlas-mcp, the atlas-egress allowlist, atlas-ui and the HUD. No change to atlas-research, atlas-search, atlas-executor, atlas-discord or atlas-market. No new service or credential. **One new egress host.**
-- **Status:** Draft. Revision 1 was approved by the owner on the condition that a date limit works in our search. It does not (below), so this revision needs a new approval before any code. The egress change also needs the reviewer agent.
+- **Status:** Approved by the owner 2026-12-31 (revision 2, both decisions). Two changes while it was built are listed under "As built".
 
 ## Why
 
@@ -86,3 +86,12 @@ Revision 1 used web search with a date limit. It was tested on 2026-12-31, on th
 - **Summaries by the model.** Needs the desktop awake and page fetches that news sites often block. Could be added later.
 - **Read the tickers from the portfolio.** It would send the real holdings out, and it fails while the portfolio is locked, as after every deploy.
 - **Post without approval.** Breaks the rule that nothing is sent without a person approving it.
+
+## As built
+
+Two differences from the approved text:
+
+- **Discord only.** The `hud` destination and the `deliver` field are left out. Yahoo's feed terms ask for a link to the full article, and a HUD notice is 200 characters of plain text without links.
+- **Titles are not cut.** The terms also ask that feed content is not modified. A title that is too long, or that contains a link or control characters, is dropped. Markdown is escaped, so a title reads as Yahoo wrote it. The post ends with "Headlines from Yahoo Finance."
+
+Yahoo's general terms separately bar collecting data "using any automated means" without permission. How that applies to its RSS feeds is not stated, and only part of the terms could be read.

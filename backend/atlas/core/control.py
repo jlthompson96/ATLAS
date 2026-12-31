@@ -178,11 +178,13 @@ from atlas.core.taint import EMPTY_PROVENANCE, Source, SourceKind, TaintedStr, U
 from atlas.core.tools import ResearchQueue
 from atlas.core.weather_route import match_weather_question, weather_call, weather_reply
 from atlas.core.writing_route import acknowledgement, match_writing_request
+from atlas.jobs.news import NewsPoster
 from atlas.jobs.parse import (
     JobDraft,
     asks_for_a_job,
     asks_for_an_impossible_job,
     asks_for_another_repeat,
+    asks_for_news_job,
     looks_like_job,
     parse_job,
     parse_model_json,
@@ -707,6 +709,17 @@ class ControlServer:
         )
         self._health_stop = asyncio.Event()
         self._health_task: asyncio.Task[None] | None = None
+        deps = orchestrator.deps
+        self._news = (
+            None
+            if deps.mcp is None
+            else NewsPoster(
+                deps.mcp,
+                deps.proposer,
+                allowlists=lambda: orchestrator.deps.allowlists,
+                channel_labels=deps.channel_labels,
+            )
+        )
         self._job_runner = JobRunner(
             self._jobs,
             orchestrator=orchestrator,
@@ -718,6 +731,7 @@ class ControlServer:
             busy=lambda: self._busy or self._listening is not None,
             hold=self._hold_job,
             units=lambda: self._last_units.value,
+            news=self._news,
         )
         self._orchestrator.inject_memory = self._memory_settings.inject
         self._chat: list[tuple[str, tuple[PromptPart, ...]]] = []  # recent turns, parts only (not revealed text)
@@ -1953,12 +1967,22 @@ class ControlServer:
             if privacy:
                 return f"I don't schedule jobs in privacy mode{sir}."
             return f"I can repeat a reminder every day, every weekday, or every week on a named day like Friday{sir}."
-        if asks_for_an_impossible_job(text):
+        now = datetime.fromtimestamp(self._clock() / 1000).astimezone()
+        draft = parse_job(text, now=now)
+        if draft is not None and draft.kind == "news":
+            if not privacy and (self._news is None or not self._news.has_channel()):
+                return f"I need exactly one Discord channel set up before I can post news{sir}."
+        elif asks_for_news_job(text):
             return (
-                f"I can't schedule that{sir}. On a schedule I can remind you of something, or give you a briefing such "
-                "as the weather. I have no news source for jobs, and I can't post or send anything without you."
+                f"Name one to five stocks by ticker{sir}, and I can post their headlines to Discord. For example: "
+                "Every weekday at 9, post news about AAPL and MSFT to Discord. I ask you before each post."
             )
-        draft = parse_job(text, now=datetime.fromtimestamp(self._clock() / 1000).astimezone())
+        elif asks_for_an_impossible_job(text):
+            return (
+                f"I can't schedule that{sir}. On a schedule I can remind you of something, give you a briefing such "
+                "as the weather, or put stock headlines in a Discord post for you to approve. I can't post or send "
+                "anything without you."
+            )
         if draft is None and looks_like_job(text) and not privacy and self._llm is not None and self._llm_up():
             draft = await self._parse_job_with_model(text)
         if draft is None and not asks_for_a_job(text):
@@ -1977,6 +2001,11 @@ class ControlServer:
         when = datetime.fromtimestamp(stored.next_run_at_ms / 1000).astimezone()
         stamp = when.strftime("%A %H:%M")
         repeat = describe_repeat(stored.recurrence, stored.weekday)
+        if stored.kind == "news":
+            return (
+                f"I can read headlines for {', '.join(stored.tickers)} {repeat} at {when.strftime('%H:%M')}, starting "
+                f"{stamp}, and ask you before each Discord post. Approve the job in Settings, Jobs{sir}."
+            )
         if repeat is not None:
             return f"I can do that {repeat} at {when.strftime('%H:%M')}, starting {stamp}. Approve it in Settings, Jobs{sir}."
         return f"I can schedule that for {stamp}. Approve it in Settings, Jobs{sir}."

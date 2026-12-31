@@ -423,10 +423,6 @@ def test_the_reply_says_that_and_how_it_repeats() -> None:
 @pytest.mark.parametrize(
     "text",
     [
-        # The owner's two requests of 2026-12-31.
-        "create a job every morning to post news about my stocks in the discord channel at 9am",
-        "every morning to post news about my stocks in the discord channel at 9am",
-        "every morning at 9am, tell me the news about my stocks",
         "Every weekday at 8, give me a briefing on my portfolio",
         "post the weather to Discord every day at 9",
         "every Friday at 5 p.m., email Dana the report",
