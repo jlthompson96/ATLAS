@@ -14,7 +14,7 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 Release 33, code only:
 
 - **Repeating reminders are parsed in code** ("Remind me every day at 9 to take my vitamins"), without the model. It takes daily, weekday and weekly repeats, says which it understood, and refuses others such as monthly. Settings → Jobs shows the repeat and the next run. Approval with the PIN is unchanged.
-- **Gaps:** "remind me to call mom tomorrow at 9" and "remind me on Friday to…" are not parsed in code. A repeating reminder that falls due while the Pi is off is skipped without a notice.
+- **Gaps:** "remind me to call mom tomorrow at 9" and "remind me on Friday to…" are not parsed in code. Fixed after release 33; needs a ship. A repeating reminder that falls due while the Pi is off is skipped without a notice.
 
 Release 32, code only:
 
