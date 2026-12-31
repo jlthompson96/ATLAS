@@ -1,6 +1,6 @@
 # Forward ops guide (R1 → R3)
 
-Detailed owner walkthrough for [ROADMAP.md](../ROADMAP.md). Use current `main` (`9c4ce3a` or later). Hevy, health reauth, and the mcp/health enable flags landed at `9debb1e`. Shorter checklists: [r1-ops-hygiene.md](r1-ops-hygiene.md), [r2-health-enable.md](r2-health-enable.md), [r3-phase56-close.md](r3-phase56-close.md).
+Detailed owner walkthrough for [ROADMAP.md](../ROADMAP.md). Use current `main` (`160cc84` or later). Hevy, health reauth, and the mcp/health enable flags landed at `9debb1e`. Shorter checklists: [r1-ops-hygiene.md](r1-ops-hygiene.md), [r2-health-enable.md](r2-health-enable.md), [r3-phase56-close.md](r3-phase56-close.md).
 
 **Rules**
 
@@ -8,7 +8,7 @@ Detailed owner walkthrough for [ROADMAP.md](../ROADMAP.md). Use current `main` (
 - Overlay on = normal day. Overlay off = maintenance window (provision, `/etc` edits, new credentials). Deploys do **not** need overlay off (releases live on `/var/lib/atlas`).
 - Tick boxes as you go. If something fails, stop and fix before the next section.
 
-**Where things stand (2026-12-30, Pi release 33).** Done: B1 (overlay on, `pi-verify.sh` 49 PASS, 2026-12-11), B3 (firewall cleaned up, HOST reports, 2026-12-11), C0 except the callback address, C1 and C2 (2026-12-10/11), the C3 weather and Hevy checks, D3 (typed replies are spoken, 2026-12-11). Open: B2, B4, C3 search and memory checks, C4 (waits for the `https://` callback endpoint; see HANDOFF item 1), C5, Part D (D1, D2). The ticks below record only what was confirmed.
+**Where things stand (2026-12-31, Pi release 34).** Done: B1 (overlay on, `pi-verify.sh` 49 PASS, 2026-12-11), B3 (firewall cleaned up, HOST reports, 2026-12-11), C0 except the callback address, C1 and C2 (2026-12-10/11), the C3 weather and Hevy checks, D3 (typed replies are spoken, 2026-12-11). Open: B2, B4, C3 search and memory checks, C4 (waits for the `https://` callback endpoint; see HANDOFF item 1), C5, Part D (D1, D2). The ticks below record only what was confirmed.
 
 ---
 
@@ -16,7 +16,7 @@ Detailed owner walkthrough for [ROADMAP.md](../ROADMAP.md). Use current `main` (
 
 | Need | Check |
 |---|---|
-| Mac with this repo on `main` (`9c4ce3a` or later) | `git log -1 --oneline` |
+| Mac with this repo on `main` (`160cc84` or later) | `git log -1 --oneline` |
 | SSH to the Pi as admin | `ssh atlas-pi` (or your host alias) |
 | Windows desktop on WireGuard + LM Studio + hostd | HUD can reach the model when awake |
 | Paired HUD browser (remote role, can Approve) | Settings → Approvals: allowed |
