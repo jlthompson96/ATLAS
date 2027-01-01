@@ -146,6 +146,7 @@ from typing import Any, Final, Literal, Protocol
 
 from atlas.audit.peercred import KernelPeerCredentials, PasswdDirectory, PeerCredentialError, SockLike
 from atlas.core.approvals import ApprovalService, DeviceDirectory, ExecutorLink, StepUpRegistry
+from atlas.core.conversation import MAX_CONVERSATION_TURNS, is_conversation
 from atlas.core.discord_channel import (
     CHECK_HUD,
     PENDING_FILE,
@@ -176,7 +177,7 @@ from atlas.core.inbox_route import (
     summary_call,
     summary_reply,
 )
-from atlas.core.orchestrator import Orchestrator, Phase
+from atlas.core.orchestrator import Orchestrator, Outcome, Phase
 from atlas.core.pending import Draft, PendingActionStore, ProposalFailed
 from atlas.core.pin import pin_for_turn
 from atlas.core.portfolio_answer import alert_notice, portfolio_answer
@@ -250,7 +251,7 @@ SUBSCRIBER_QUEUE: Final = 2000
 EXPIRY_SWEEP_S: Final = 5.0
 MAX_TEXT: Final = 2000
 MAIL_FRESH_MS: Final = 10 * 60 * 1000  # atlas-google checks every two minutes
-MAX_CHAT_TURNS: Final = 6  # kept in RAM; the planner sees these parts, never the revealed reply text
+MAX_CHAT_TURNS: Final = MAX_CONVERSATION_TURNS  # the planner takes its last 6; kept in RAM; the planner sees these parts, never the revealed reply text
 SPEAKING_MIN_S: Final = 5.0
 SPEAKING_MAX_S: Final = 300.0
 # Speech reads about 15 characters a second, and Kokoro on the Pi makes the whole utterance before the first sample
@@ -2534,9 +2535,11 @@ class ControlServer:
         return line
 
     async def _ask(self, text: str, units: str = "metric", pin: str | None = None) -> Reply:
-        outcome = await self._orchestrator.handle(
-            text, store=self._store, history=tuple(self._chat), units=units, pin=pin
-        )
+        outcome = await self._converse(text, pin)
+        if outcome is None:
+            outcome = await self._orchestrator.handle(
+                text, store=self._store, history=tuple(self._chat), units=units, pin=pin
+            )
         if outcome.reply:
             reply = reply_text(outcome.reply, self._store)
             parts = outcome.reply
@@ -2566,6 +2569,22 @@ class ControlServer:
             self._background.add(task)
             task.add_done_callback(self._background.discard)
         return reply
+
+    async def _converse(self, text: str, pin: str | None) -> Outcome | None:
+        """Plain conversation gets its own prompt and no tools; ``None`` leaves the request to the planner."""
+        last = self._chat[-1] if self._chat else None
+        trace = self._last_trace
+        after_data = last is not None and (
+            any(isinstance(part, VarRef) for part in last[1])
+            or (trace is not None and trace.user_text == last[0] and bool(trace.tools))
+        )
+        if pin is not None or not is_conversation(text, after_data=after_data):
+            return None
+        if match_skill(self._orchestrator.deps.skills, text) is not None:
+            return None  # a skill the owner approved for these words wins
+        outcome = await self._orchestrator.converse(text, store=self._store, history=tuple(self._chat))
+        log.info("conversation turn: %s", "handed to the planner" if outcome is None else outcome.phase.value)
+        return outcome
 
     async def _wait_for_draft(self) -> None:
         task = self._draft_task

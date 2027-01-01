@@ -41,7 +41,7 @@ def _spy(core: Any) -> list[tuple[Any, str]]:
 
 
 async def _ask(core: Any, **fields: Any) -> None:
-    await core.control._op_text_input({"device_id": "hud-1", "text": "tell me a joke", **fields})
+    await core.control._op_text_input({"device_id": "hud-1", "text": "anything new from Dana", **fields})
     await core.control.drain()
 
 

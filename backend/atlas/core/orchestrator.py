@@ -35,6 +35,7 @@ from typing import Any, Final
 from atlas.audit.client import AuditError
 from atlas.core.auditing import AuditSink, tool_call_record
 from atlas.core.claims import NO_ACTION_REPLY, NO_WRITING_REPLY, claims_unmade_action, claims_unstarted_writing
+from atlas.core.conversation import conversation_prompt, recent_history, wants_tools
 from atlas.core.health.latency import record_turn_ms
 from atlas.core.pending import MAX_REFUSAL_DETAIL, ProposalFailed
 from atlas.core.persona import DEFAULT_PERSONA, compose_system_prompt
@@ -161,6 +162,7 @@ class Orchestrator:
         self._system_prompt = (
             SYSTEM_PROMPT if persona == DEFAULT_PERSONA else TrustedText(compose_system_prompt(persona))
         )
+        self._conversation_prompt = TrustedText(conversation_prompt(persona))
         self._registries: dict[Context, ToolRegistry] = {}
         #: ``inject`` in memory-settings.json (events.v1 1.15.0). Off: rows are kept but not shown to the model.
         self.inject_memory = True
@@ -284,6 +286,54 @@ class Orchestrator:
         finally:
             outcome.steps, outcome.tokens = rc.steps, rc.tokens
             outcome.pending_actions = list(rc.pending_actions)
+        return outcome
+
+    async def converse(
+        self, text: str, *, store: VariableStore, history: Sequence[tuple[str, tuple[PromptPart, ...]]] = ()
+    ) -> Outcome | None:
+        """One conversation turn (``atlas.core.conversation``): its own prompt, no tools, one model call.
+
+        ``None``: this needs the planner after all, so the caller runs ``handle``. That covers a reply that asks
+        for tools, tries to call one, or claims an action, and a prompt the taint scan refuses (``handle`` then
+        refuses and records it). A model failure is an outcome, not ``None``: asking again would only wait twice.
+        """
+        budget = self._budgets[Context.INTERACTIVE]
+        outcome = Outcome(self._new_id(), Context.INTERACTIVE)
+        rc = RequestCtx(
+            store=store,
+            context=Context.INTERACTIVE,
+            correlation_id=outcome.request_id,
+            deadline=self._monotonic() + budget.wall_s,
+            audit=self._audit,
+            request_text=text,
+        )
+        store.prune(self._deps.index.resource_ids())
+        planner = PlannerContext(self._conversation_prompt, store)
+        if self.inject_memory:
+            held = self._deps.index.list(None, limit=self._deps.index.MAX_ITEMS, unread_only=False)
+            remembered = injection_parts(self._deps.memory, store.index, held, query=text)
+            if remembered is not None:
+                planner.add_user_parts(remembered)
+        for earlier, reply in recent_history(history):
+            planner.add_exchange(earlier, reply)
+        planner.add_user(TrustedText(text))
+        outcome.go(Phase.PLANNING)
+        try:
+            out, calls = await self._call_model(planner.render(), (), budget.per_call_max_tokens, rc)
+        except TaintLeak:
+            return None
+        except _Stop as stop:
+            outcome.code = stop.code
+            outcome.go(stop.phase)
+            return outcome
+        if calls or not out.strip() or wants_tools(out):
+            return None
+        if claims_unmade_action(out) or claims_unstarted_writing(out):
+            return None
+        outcome.go(Phase.RESPONDING)
+        outcome.steps, outcome.tokens = rc.steps, rc.tokens
+        outcome.reply = reply_parts(out, store)
+        outcome.go(Phase.DONE)
         return outcome
 
     def _pin_parts(self, store: VariableStore, pin: str | None) -> tuple[PromptPart, ...] | None:
