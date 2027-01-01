@@ -39,14 +39,18 @@ function cspPlugin(): Plugin {
   };
 }
 
-const mock = { target: 'ws://127.0.0.1:8765', ws: true, changeOrigin: false };
+// The mock event server (atlas.ui_server.mock): the event stream, and the few /api settings the HUD writes.
+const proxy = {
+  '/ws/events': { target: 'ws://127.0.0.1:8765', ws: true, changeOrigin: false },
+  '/api': { target: 'http://127.0.0.1:8765', changeOrigin: false }
+};
 
 export default defineConfig(({ mode }) => ({
   plugins: [svelte(), cspPlugin()],
   // Svelte's client build is selected by the "browser" condition; vitest needs it for mount().
   ...(mode === 'test' ? { resolve: { conditions: ['browser'] } } : {}),
-  server: { host: '127.0.0.1', proxy: { '/ws/events': mock } },
-  preview: { host: '127.0.0.1', proxy: { '/ws/events': mock } },
+  server: { host: '127.0.0.1', proxy },
+  preview: { host: '127.0.0.1', proxy },
   build: {
     target: 'es2022',
     sourcemap: false,

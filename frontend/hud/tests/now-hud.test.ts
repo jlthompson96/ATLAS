@@ -50,7 +50,7 @@ describe('Now HUD: pin, mail states, portfolio empty, human replies', () => {
     h = mountHud(Shell, { snapshot: fullSnapshot() });
     h.settings.viewportWidth = 1920;
     await settle();
-    const row = q(document.body, 'button[aria-label^="Pin email"]') as HTMLButtonElement;
+    const row = q(document.body, 'button.mail-row') as HTMLButtonElement;
     row.click();
     await settle();
     expect(h.store.pin?.resource).toBe('gmail:msg/aabbcc01');
@@ -65,6 +65,19 @@ describe('Now HUD: pin, mail states, portfolio empty, human replies', () => {
     expect(sent.text).toContain('Summarize this');
     expect(sent.text).toContain('[[atlas-pin:gmail:msg/aabbcc01]]');
     expect(sent.text).not.toContain('Saturday');
+  });
+
+  it('reads a mail or calendar row out as it is shown, warnings included', async () => {
+    h = mountHud(Shell, { snapshot: fullSnapshot() });
+    h.settings.viewportWidth = 1920;
+    await settle();
+    // An aria-label on the button would replace all of this for a screen reader.
+    const rows = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button.mail-row, button.cal-row'));
+    expect(rows.every((r) => !r.hasAttribute('aria-label'))).toBe(true);
+    const mail = rows.find((r) => r.querySelector('.flag'));
+    expect(mail?.textContent?.trim()).toMatch(/^Pin email: /);
+    expect(mail?.textContent).toContain('NEW SENDER');
+    expect(rows.find((r) => r.matches('.cal-row'))?.textContent?.trim()).toMatch(/^Pin event: /);
   });
 
   it('opens a reader sheet without a body and drafts stay behind approval copy', async () => {
@@ -165,7 +178,7 @@ describe('Now HUD: pin, mail states, portfolio empty, human replies', () => {
     h = mountHud(Shell, { snapshot: fullSnapshot() });
     h.settings.viewportWidth = 1920;
     await settle();
-    (q(document.body, 'button[aria-label^="Pin email"]') as HTMLButtonElement).click();
+    (q(document.body, 'button.mail-row') as HTMLButtonElement).click();
     await settle();
     const unread = [...document.body.querySelectorAll('.suggest button')].find((b) => b.textContent === 'Unread');
     (unread as HTMLButtonElement | undefined)?.click();
@@ -216,7 +229,7 @@ describe('Now HUD: pin, mail states, portfolio empty, human replies', () => {
     h = mountHud(Shell, { snapshot: snap });
     h.settings.viewportWidth = 1920;
     await settle();
-    (q(document.body, 'button[aria-label^="Pin email"]') as HTMLButtonElement).click();
+    (q(document.body, 'button.mail-row') as HTMLButtonElement).click();
     await settle();
     const chip = q(document.body, 'button.chip.source') as HTMLButtonElement;
     expect(chip.textContent).toContain('URGENT');
@@ -247,7 +260,7 @@ describe('Now HUD: pin, mail states, portfolio empty, human replies', () => {
     h = mountHud(Shell, { snapshot: fullSnapshot() });
     h.settings.viewportWidth = 1920;
     await settle();
-    (q(document.body, 'button[aria-label^="Pin email"]') as HTMLButtonElement).click();
+    (q(document.body, 'button.mail-row') as HTMLButtonElement).click();
     await settle(5);
     expect(h.store.pin).toBeNull();
     expect(document.body.textContent).not.toContain('About:');
@@ -317,7 +330,7 @@ describe('Now HUD: pin, mail states, portfolio empty, human replies', () => {
     h = mountHud(Shell, { snapshot: snap });
     h.settings.viewportWidth = 1920;
     await settle();
-    expect(q(document.body, 'button[aria-label^="Pin email"]')).toBeNull();
+    expect(q(document.body, 'button.mail-row')).toBeNull();
     expect(h.store.pin).toBeNull();
   });
 });

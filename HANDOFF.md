@@ -15,7 +15,7 @@ Release 43, HUD only:
 
 - **State sounds** (`frontend/hud/src/lib/voice/cues.ts`, PLAN §4.3): short tones when ATLAS starts listening, wakes the desktop, finishes a reply that took 3 s or more and isn't spoken, or fails. Only the device that asked makes a sound. Settings → Display → Sounds turns them off; portfolio alerts chime either way. Not yet heard by the owner, and the listening chirp has not been tried with a real microphone.
 - **A textured orb** (`frontend/hud/src/lib/orb/webgl.ts`), large while the conversation is empty and a mark once it isn't. Checked in headless Chrome on the Mac only; its cost on the Pi's own display (B8) is not measured.
-- **Known gap:** `npm run acceptance` fails all six runs, and did on `e0e097c` before this release. Causes: 404s for `/api/pin`, `/api/tts-voice`, `/api/speak-replies` and `/host-profile.json` on the test servers, and axe's `label-content-name-mismatch` on the mail rows.
+- **Browser acceptance** (`npm run acceptance`) failed all six runs at this release and passes again on main since 2027-01-01: the mock server now answers the `/api` settings the HUD writes, and mail and calendar rows no longer hide their text (sender, `▲` flags) from screen readers. The row change ships with the next release.
 
 Release 42, code only:
 
