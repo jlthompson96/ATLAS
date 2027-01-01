@@ -8,7 +8,7 @@ Secrets never enter chat or the repo. Store Pi credentials with `store-credentia
 
 ## Baseline
 
-**Live on Pi (release 42, 2027-01-01, overlay on):** `atlas-audit`, `atlas-egress`, `atlas-core`, `atlas-ui`, `atlas-voice`, `atlas-panels`, `atlas-google`, `atlas-discord`, `atlas-market`, `atlas-executor`, `atlas-search`, `atlas-research` (interactive), `atlas-mcp`, `atlas-health`. Durable memory and the Memory tab (since release 17). Contracts: events.v1 1.25.1, services.md 1.25.0.
+**Live on Pi (release 43, 2027-01-01, overlay on):** `atlas-audit`, `atlas-egress`, `atlas-core`, `atlas-ui`, `atlas-voice`, `atlas-panels`, `atlas-google`, `atlas-discord`, `atlas-market`, `atlas-executor`, `atlas-search`, `atlas-research` (interactive), `atlas-mcp`, `atlas-health`. Durable memory and the Memory tab (since release 17). Contracts: events.v1 1.25.1, services.md 1.25.0.
 
 **Hermes-style memory:** Phases 1–5 are deployed (release 29), not yet tried on the Pi. Phase 1 history (#28), Phase 2 skills (#29), Phase 3 learning review (#30), Phase 4 jobs (#31), Phase 5.1 skill curation and 5.2 learning timeline (#32), Phase 5.3 private Discord channel (#33, #34; needs `discord-owner.json` on the Pi; the `/etc/atlas` copy is missing).
 
