@@ -14,7 +14,7 @@ Secrets never enter chat or the repo. Store Pi credentials with `store-credentia
 
 **System health:** deployed (release 29; the page loads since the release 30 fix, not yet confirmed on the Pi). Settings → Health and Discord break/recover alerts (proposal `2026-12-30-system-health`, events.v1 1.24.0). Checks never wake the desktop. Runbook: [system-health.md](runbooks/system-health.md).
 
-**Conversation mode:** deployed (release 40), first turns answered on the Pi. Speech starts sooner since release 41, not yet measured there. Next: benchmark Qwen 3.5 9B on the desktop (B5) before any model change.
+**Conversation mode:** deployed (release 40), first turns answered on the Pi. Speech starts sooner since release 41 (measured on the Pi: 4.4 s instead of 15.4 s for 263 characters). Next: benchmark Qwen 3.5 9B on the desktop (B5) before any model change.
 
 **Stock news jobs:** deployed (release 37), not yet run on the Pi. Proposal `2026-12-31-stock-news-jobs`, events.v1 1.25.0.
 

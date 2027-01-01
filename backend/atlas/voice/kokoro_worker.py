@@ -38,7 +38,9 @@ _FADE_S = 0.005
 # Streaming (2026-12-31). The Pi speaks only a little faster than real time, so a phrase sent the moment it is ready
 # can run out before the next one is. START_MARGIN is how much slower than measured the rest may turn out to be.
 START_MARGIN = 1.15
-UNIT_OVERHEAD_CHARS = 12  # every phrase costs, and lasts, a little more than its letters suggest
+# Every phrase costs, and lasts, more than its letters suggest. Measured on the Pi (2027-01-01, 41 phrases): 17 letters'
+# worth to make, 14 to hear. Too low, and a short opener ("sir.") makes the Pi look slow and holds a short reply back.
+UNIT_OVERHEAD_CHARS = 17
 
 _SENTENCE_END = ".!?\u2026"
 _CLAUSE_END = ",;:\u2014"
