@@ -22,7 +22,7 @@ Release 41, code only:
   | 564 characters | 31 s (visible) | not measured | 2.7 s |
 
   Playback never ran dry. Hiding `/proc/cpuinfo` costs about 3%, so `ProcSubset=pid` stays. One long phrase without commas still delays the start. No spoken reply had gone through the service on release 41 when this was measured: compare `first audio` with `total` in `journalctl -u atlas-voice | grep tts:`.
-- **Merged after release 41, needs a ship:** short replies with a short opener ("Good evening, sir. …") start sooner (`UNIT_OVERHEAD_CHARS` 12 to 17, the cost measured on the Pi). Replaying ten short replies from recorded Pi timings, one improved (6.1 s to 3.5 s), nine were unchanged, and none ran dry, even 15% slower. The changed worker itself has not been run on the Pi.
+- **Merged after release 41, needs a ship:** short replies with a short opener ("Good evening, sir. …") start sooner (`UNIT_OVERHEAD_CHARS` 12 to 17, the cost measured on the Pi). Replaying ten short replies from recorded Pi timings, one improved (6.1 s to 3.5 s), nine were unchanged, and none ran dry, even 15% slower. The changed worker was then run by hand on the Pi with `/proc/cpuinfo` hidden: first sound at 3.5 s (94 characters), 4.4 s (263) and 2.8 s (564), and it never ran dry.
 
 Release 40, code only:
 
