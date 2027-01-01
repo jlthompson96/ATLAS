@@ -101,7 +101,10 @@ if [ -z "$code" ] || [ -z "$cookie" ]; then
   results+=("FAIL  real atlas-ui: pairing (code ${code:+found}${code:-missing}, cookie ${cookie:+set}${cookie:-missing})")
   failed=1
 else
-  check "real atlas-ui over HTTPS/WSS, paired remote device, axe" "$origin/" --insecure --cookie "$cookie" --width 1600 --height 900 --wait 8000 --axe --expect-profile remote
+  # 404 by design in this run: it has no voice service, and host-profile.json exists only when the dev server shows this
+  # Mac's own figures (never on the Pi).
+  check "real atlas-ui over HTTPS/WSS, paired remote device, axe" "$origin/" --insecure --cookie "$cookie" --width 1600 --height 900 --wait 8000 --axe --expect-profile remote \
+    --allow-404 /api/tts-voice --allow-404 /api/speak-replies --allow-404 /host-profile.json
 fi
 
 echo

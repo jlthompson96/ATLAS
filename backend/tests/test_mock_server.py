@@ -14,7 +14,7 @@ from websockets.exceptions import InvalidStatus
 
 from atlas.ui_server.mock import scenario as sc
 from atlas.ui_server.mock.__main__ import VALIDATION_T0, validate_scenario
-from atlas.ui_server.mock.server import Options, build_server
+from atlas.ui_server.mock.server import HttpApi, Options, build_server
 from atlas.ui_server.mock.session import MOCK_PASSPHRASE, MOCK_PIN, FakeClock, Session
 
 Json = dict[str, Any]
@@ -245,5 +245,49 @@ def test_websocket_end_to_end() -> None:
                 async with connect(f"ws://127.0.0.1:{port}/ws/events", origin="https://evil.example"):  # type: ignore[arg-type]
                     pass
             assert foreign.value.response.status_code == 403
+
+    run(go())
+
+
+def test_http_settings_answer_like_atlas_ui() -> None:
+    """The HUD writes these on every connect; without them every browser check logs a failed request."""
+    api = HttpApi("remote")
+
+    def get(target: str) -> Json:
+        status, body = api.answer(target)
+        assert status == 200, body
+        return dict(json.loads(body))
+
+    pin = "gmail:msg/aabbcc01"
+    assert get(f"/api/pin?set={pin}")["pin"] == pin
+    assert get("/api/pin")["pin"] == pin
+    assert get("/api/pin?set=")["pin"] is None
+    assert get("/api/tts-voice?set=bm_george")["current"] == "bm_george"
+    assert "jarvis-deep" in [v["id"] for v in get("/api/tts-voice")["voices"]]
+    assert get("/api/speak-replies?set=on")["speak_text_replies"] is True
+    assert get("/api/speak-replies?set=off")["speak_text_replies"] is False
+    for bad in ("/api/pin?set=nope", "/api/tts-voice?set=nope", "/api/speak-replies?set=maybe"):
+        assert api.answer(bad)[0] == 400
+    assert api.answer("/api/journal")[0] == 404
+
+
+def test_http_settings_refuse_the_kiosk_like_atlas_ui() -> None:
+    api = HttpApi("kiosk")
+    assert api.answer("/api/pin?set=")[0] == 200
+    assert api.answer("/api/tts-voice?set=bm_george")[0] == 403
+    assert api.answer("/api/speak-replies?set=on")[0] == 403
+
+
+def test_http_settings_over_a_real_connection() -> None:
+    async def go() -> None:
+        async with build_server(Options(port=0)) as server:
+            port = server.sockets[0].getsockname()[1]
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(f"GET /api/pin?set= HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n".encode())
+            head, _, body = (await asyncio.wait_for(reader.read(), 5)).decode().partition("\r\n\r\n")
+            writer.close()
+            assert head.startswith("HTTP/1.1 200")
+            assert head.lower().count("content-type:") == 1 and "application/json" in head
+            assert json.loads(body) == {"ok": True, "pin": None}
 
     run(go())

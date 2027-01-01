@@ -4,6 +4,8 @@
 // --all-states samples the orb during the wait and fails unless every events.v1 state was rendered
 // (with the mock's `--scenario all --loop`); --reduced-motion emulates prefers-reduced-motion and fails
 // if the full animated tier ever runs (A11Y-2); --expect-profile checks the device profile (kiosk/remote).
+// --allow-404 /path (repeatable) accepts a 404 from this origin for exactly that path: something the server under test
+// says it doesn't have. Every other failed request still fails the check.
 // scripts/phase2-acceptance.sh runs all of this in one go.
 //
 // Needs a local Chrome/Chromium (CHROME_BIN, or the macOS default path) and a running HUD:
@@ -28,7 +30,7 @@ const args = process.argv.slice(2);
 const url = args.find((a) => /^https?:/.test(a));
 const opt = (name, d) => (args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : d);
 if (!url) {
-  console.error('usage: node scripts/browser-check.mjs <url> [--width N] [--height N] [--wait ms] [--axe] [--shot prefix] [--eval js] [--all-states] [--reduced-motion] [--expect-profile P]');
+  console.error('usage: node scripts/browser-check.mjs <url> [--width N] [--height N] [--wait ms] [--axe] [--shot prefix] [--eval js] [--all-states] [--reduced-motion] [--expect-profile P] [--allow-404 /path]...');
   process.exit(2);
 }
 const width = Number(opt('width', 1600));
@@ -42,6 +44,7 @@ const evalExpr = opt('eval');
 const allStates = args.includes('--all-states');
 const reducedMotion = args.includes('--reduced-motion');
 const expectProfile = opt('expect-profile');
+const allowed404 = new Set(args.flatMap((a, i) => (a === '--allow-404' ? [args[i + 1]] : [])));
 // The orb states come from the contract, so a new state can't be forgotten here.
 const contract = JSON.parse(readFileSync(new URL('../../../contracts/events.v1.schema.json', import.meta.url), 'utf8'));
 const contractStates = contract.$defs.State.enum;
@@ -79,6 +82,11 @@ try {
   const waiting = new Map();
   const origin = new URL(url).origin;
   const requests = new Set();
+  const isAllowed404 = (entry) => {
+    if (entry.source !== 'network' || !/status of 404\b/.test(entry.text) || !URL.canParse(entry.url ?? '')) return false;
+    const u = new URL(entry.url);
+    return u.origin === origin && allowed404.has(u.pathname);
+  };
   ws.onmessage = (ev) => {
     const m = JSON.parse(ev.data);
     if (m.id && waiting.has(m.id)) return waiting.get(m.id)(m.result ?? m.error), waiting.delete(m.id);
@@ -92,6 +100,7 @@ try {
     if (m.method === 'Log.entryAdded') {
       const t = `${p.entry.text} ${p.entry.url ?? ''}`;
       if (/Content Security Policy|violat/i.test(t) || p.entry.source === 'security') failures.push(`CSP/security: ${t}`);
+      else if (isAllowed404(p.entry)) notes.push(`expected 404: ${new URL(p.entry.url).pathname}`);
       else if (p.entry.level === 'error') failures.push(`log error [${p.entry.source}]: ${t}`);
       else if (!/GPU stall|ReadPixels/.test(t)) notes.push(`log ${p.entry.level} [${p.entry.source}]: ${t}`);
     }

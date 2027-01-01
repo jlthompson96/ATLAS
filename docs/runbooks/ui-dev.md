@@ -72,7 +72,7 @@ cd frontend/hud && npm run acceptance     # about 2 minutes; Chrome and backend/
 - the kiosk role
 - the real `atlas-ui` over HTTPS, after pairing through `/api/pair` like a browser
 
-Each run fails on a CSP violation, an off-origin request, a console error, an uncaught exception, or a serious or critical axe finding. These deliberate faults were each reported: a missing state, the wrong profile, an off-site `fetch`, script and image.
+Each run fails on a CSP violation, an off-origin request, a console error, an uncaught exception, or a serious or critical axe finding. The run against the real `atlas-ui` accepts three 404s by exact path (`--allow-404`), for things that run does not have: `/api/tts-voice` and `/api/speak-replies` (no voice service) and `/host-profile.json` (only when the dev server shows this Mac's figures). These deliberate faults were each reported: a missing state, the wrong profile, an off-site `fetch`, script and image.
 
 | Test (PLAN Phase 2, §8.9) | How | 2026-11-23 |
 |---|---|---|

@@ -51,8 +51,9 @@
               onclick={() => pinRow(m)}
               ondblclick={() => openRow(m)}
               aria-pressed={store.pin?.id === m.id}
-              aria-label={`Pin email ${safeText(m.subject, 80)}`}
             >
+              <!-- No aria-label: it would replace the row's own text, sender and ▲ flags included. -->
+              <span class="sr-only">Pin email: </span>
               <div class="row">
                 <span class="grow truncate untrusted" class:unread={m.unread}>
                   <span aria-hidden="true">{m.unread ? '●' : '○'}</span>

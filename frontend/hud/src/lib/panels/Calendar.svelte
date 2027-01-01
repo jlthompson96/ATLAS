@@ -51,8 +51,8 @@
               class:pinned={store.pin?.id === e.id}
               onclick={() => pinRow(e)}
               aria-pressed={store.pin?.id === e.id}
-              aria-label={`Pin event ${safeText(e.title, 80)}`}
             >
+              <span class="sr-only">Pin event: </span>
               <div class="row">
                 <span class="grow truncate untrusted">{safeText(e.title, 120)}</span>
                 <span class="sub mono">{e.all_day ? 'ALL DAY' : formatClock(e.start)}</span>
