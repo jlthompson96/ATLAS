@@ -22,7 +22,7 @@ Release 39, HUD only:
 
 Release 38, code only:
 
-- **A wake asks the model server directly**, at the same time as `atlas-hostd` (`backend/atlas/power/flow.py`). Before, it asked only after hostd had answered, so a core that was up could be reported only once the wake had timed out. A stuck warm-up request is cut off and tried again. **Not yet confirmed with a real wake.** atlas-core now logs how each wake that polls the desktop ended (`journalctl -u atlas-core | grep wake:`): ready, or the stage it gave up at and whether hostd answered.
+- **A wake asks the model server directly**, at the same time as `atlas-hostd` (`backend/atlas/power/flow.py`). Before, it asked only after hostd had answered, so a core that was up could be reported only once the wake had timed out. A stuck warm-up request is cut off and tried again. **Confirmed on the Pi with a real wake** (2026-12-31 23:12 ET, release 39: `wake: ready, hostd never answered`). `atlas-hostd` did not answer during that wake; check that it is running on the desktop. atlas-core now logs how each wake that polls the desktop ended (`journalctl -u atlas-core | grep wake:`): ready, or the stage it gave up at and whether hostd answered.
 - **The first Gmail sync after a restart is paced** below the atlas-egress limit, which is unchanged. Confirmed on the Pi: 50 messages were back 60 seconds after the restart, where it took about 5 minutes before. Reconnecting Google now answers at once and refreshes the panels in the background.
 
 Release 37, code only. The jobs table was upgraded on the Pi without errors (it held no jobs):
