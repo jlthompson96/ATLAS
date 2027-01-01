@@ -65,7 +65,7 @@ sudo $S atlas-health hevy-api-key          # paste the key at "secret for atlas-
 sudo systemctl restart atlas-health
 ```
 
-Restarting `atlas-core` (for the LM Studio token) drops any conversation in progress and the six-turn chat window; memory on the Pi is kept.
+Restarting `atlas-core` (for the LM Studio token) drops any conversation in progress and the chat window; memory on the Pi is kept.
 
 ## OAuth clients (JSON: `client_id` + `client_secret`)
 
