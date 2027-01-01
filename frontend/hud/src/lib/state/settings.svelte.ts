@@ -67,6 +67,8 @@ export class Settings {
   ttsVoice = $state<TtsVoiceSetting>('jarvis-deep');
   /** Speak assistant replies even when the user typed (atlas-ui VoiceDesk). */
   speakTextReplies = $state(false);
+  /** State sounds: listening, waking the desktop, a slow reply, a failure. Portfolio alerts chime either way. */
+  sounds = $state(true);
   /** Live value of the OS-level prefers-reduced-motion media query. */
   systemReducedMotion = $state(false);
   viewportWidth = $state(1280);
@@ -88,6 +90,7 @@ export class Settings {
         const saved = pick(TTS_VOICE, o.ttsVoice, 'jarvis-deep');
         this.ttsVoice = saved === 'jarvis-prime' ? 'jarvis-deep' : saved;
         this.speakTextReplies = o.speakTextReplies === true;
+        this.sounds = o.sounds !== false;
       }
     } catch {
       /* corrupt or blocked storage: defaults */
@@ -111,6 +114,7 @@ export class Settings {
       temperature: TemperatureSetting;
       ttsVoice: TtsVoiceSetting;
       speakTextReplies: boolean;
+      sounds: boolean;
     }>
   ): void {
     if (patch.quality) this.quality = pick(QUALITY, patch.quality, 'auto');
@@ -119,6 +123,7 @@ export class Settings {
     if (patch.temperature) this.temperature = pick(TEMPERATURE, patch.temperature, 'auto');
     if (patch.ttsVoice) this.ttsVoice = pick(TTS_VOICE, patch.ttsVoice, 'jarvis-deep');
     if (patch.speakTextReplies !== undefined) this.speakTextReplies = patch.speakTextReplies;
+    if (patch.sounds !== undefined) this.sounds = patch.sounds;
     try {
       this.storage?.setItem(
         KEY,
@@ -128,7 +133,8 @@ export class Settings {
           profile: this.profile,
           temperature: this.temperature,
           ttsVoice: this.ttsVoice,
-          speakTextReplies: this.speakTextReplies
+          speakTextReplies: this.speakTextReplies,
+          sounds: this.sounds
         })
       );
     } catch {

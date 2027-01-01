@@ -6,6 +6,7 @@ import { EnvelopeBuffer } from '../src/lib/orb/envelope';
 import { QualityGovernor } from '../src/lib/orb/governor';
 import Orb from '../src/lib/orb/Orb.svelte';
 import { describeOrb, ALL_STATES } from '../src/lib/orb/spec';
+import { orbDetail } from '../src/lib/orb/webgl';
 import { frame, mountHud, q, settle, snapshot, type Harness } from './helpers';
 
 describe('describeOrb: one distinct, labelled look per state (§4.3)', () => {
@@ -88,6 +89,34 @@ describe('OrbAnimator', () => {
     a.setSpec(describeOrb({ state: 'listening' }), 1);
     for (let i = 0; i < 20; i++) a.step(0.016, 1 + i * 0.016, { level: 1 });
     expect(a.frame.level).toBeGreaterThan(0.8);
+  });
+});
+
+describe('the textured layer', () => {
+  it('is left out on the small mark and full on a large orb', () => {
+    expect(orbDetail(64)).toBe(0); // the 18 px mark draws on a 64 px canvas
+    expect(orbDetail(460)).toBe(1);
+  });
+
+  it('assembles once, and is simply there under reduced motion', () => {
+    const a = new OrbAnimator(false);
+    a.setSpec(describeOrb({ state: 'idle' }), 0);
+    expect(a.step(0.1, 0.1, { level: 0 }).open).toBeLessThan(0.2);
+    for (let i = 0; i < 30; i++) a.step(0.1, i * 0.1, { level: 0 });
+    expect(a.frame.open).toBe(1);
+    a.setSpec(describeOrb({ state: 'thinking' }), 4);
+    expect(a.step(0.1, 4, { level: 0 }).open).toBe(1);
+    const r = new OrbAnimator(true);
+    r.setSpec(describeOrb({ state: 'idle' }), 0);
+    expect(r.step(0.016, 0, { level: 0 }).open).toBe(1);
+    expect(r.step(1, 1, { level: 0 }).phase).toBe(0);
+  });
+
+  it('stands still while failed or offline (§4.3: a static broken ring)', () => {
+    const a = new OrbAnimator(false);
+    a.setSpec(describeOrb({ state: 'error', code: 'X' }), 0);
+    const f = a.step(1, 1, { level: 0 });
+    expect([f.phase, f.radarAngle]).toEqual([0, 0]);
   });
 });
 

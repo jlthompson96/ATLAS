@@ -40,6 +40,7 @@ import { REQUEST_RESULT_MESSAGES, resultMessage } from '../format/codes';
 import { safeText } from '../format/text';
 import { applyHudPin, withPin, type HudPin } from '../pin';
 import { EnvelopeBuffer } from '../orb/envelope';
+import { TurnCues, type Cue } from '../voice/cues';
 import { Endpointer } from '../voice/endpoint';
 import { announceText } from '../orb/spec';
 import type { ClockSync } from '../protocol/clock';
@@ -70,6 +71,8 @@ export interface VoiceIO {
   stopPlayback(): void;
   /** The alert earcon (optional: a device without audio just doesn't chime). */
   chime?(): void;
+  /** A state sound: listening, waking, done, failed (optional, and off in Settings → Sounds). */
+  cue?(name: Cue): void;
 }
 
 /** events.v1 PortfolioImport.csv maxLength. */
@@ -250,6 +253,7 @@ export class HudStore {
   private noticeSeq = 0;
   private transport: Transport | null = null;
   private voiceIO: VoiceIO | null = null;
+  private readonly turnCues = new TurnCues();
   private talk: {
     chunk: number;
     accepted: boolean;
@@ -339,6 +343,7 @@ export class HudStore {
   /** The socket dropped or reopened: forget per-connection state (a snapshot will follow). */
   onConnection(open: boolean): void {
     this.synced = false;
+    this.turnCues.reset();
     this.endTalkLocally();
     this.silent.clear();
     this.audio.tts.clear();
@@ -531,10 +536,12 @@ export class HudStore {
   }
 
   private setOrb(p: StateChanged): void {
+    const cue = this.turnCues.onState(this.orb.state, p.state, this.clientNow());
     this.orb = p;
     this.orbAt = this.clientNow();
     if (p.state === 'listening' || p.state === 'thinking') this.voiceIO?.stopPlayback(); // a new turn: stop talking
     if (p.state !== 'listening' && this.pttActive) this.endTalkLocally();
+    if (cue) this.voiceIO?.cue?.(cue);
     this.announceOrb(p);
   }
 
@@ -700,6 +707,7 @@ export class HudStore {
   async sendText(text: string, opts: { pin?: boolean } = {}): Promise<Outcome> {
     // User gesture: unlock TTS so "Speak typed replies" can play when Talk was never pressed.
     this.voiceIO?.unlock();
+    this.turnCues.asked(this.clientNow());
     const usePin = opts.pin !== false;
     const resource = !usePin || this.privacy.on ? null : (this.pin?.resource ?? null);
     return this.ask('text.input', { text: withPin(text, resource), units: this.replyUnits() }, { silent: false });
@@ -819,6 +827,7 @@ export class HudStore {
         if (this.talk === talk) this.endTalkLocally();
         return;
       }
+      this.turnCues.asked(this.clientNow());
       const r = await this.ask('ptt.start', { units: this.replyUnits() });
       const micError = mic ? await mic : null;
       if (this.talkCancel) {
@@ -840,6 +849,7 @@ export class HudStore {
       for (const pcm of talk.queued.splice(0)) this.sendAudio(talk, pcm);
       talk.timer = setTimeout(() => void this.stopTalk(), MAX_TALK_MS);
       this.pttActive = true;
+      this.voiceIO?.cue?.('listen'); // only now is the microphone open and accepted
     } finally {
       this.talkStarting = null;
       this.talkBusy = false;

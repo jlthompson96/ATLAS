@@ -33,6 +33,9 @@
     !!egress && egress.data.egress.proxy === 'up' && egress.data.audit.chain === 'ok' && egress.data.egress.blocked_24h === 0
   );
 
+  /** The conversation has something in it: the orb shrinks to a mark so the words get the room. */
+  const talking = $derived(store.transcript.length > 0 || store.streaming !== null || store.partial !== null);
+
   let moreOpen = $state(false);
 
   $effect(() => {
@@ -79,7 +82,7 @@
     </nav>
     <main id="main" tabindex="-1" class="phone-main">
       {#if store.phoneTab === 'talk'}
-        <Orb mark />
+        <Orb mark={talking} />
         {#if store.privacy.on}
           <p class="privacy-tag mono"><span aria-hidden="true">◐</span> PRIVACY</p>
         {/if}
@@ -106,7 +109,7 @@
         {@render panel('portfolio')}
       </aside>
       <section class="center conversation" aria-label="Conversation">
-        <Orb mark />
+        <Orb mark={talking} />
         {#if store.privacy.on}
           <p class="privacy-tag mono" title="Privacy mode is on: sensitive panels and transcripts are hidden on this device.">
             <span aria-hidden="true">◐</span> PRIVACY
@@ -267,7 +270,7 @@
     min-height: 0;
   }
   .center.conversation {
-    --orb-size: 18px;
+    --orb-size: min(40vh, 380px); /* while the conversation is empty; the mark sets its own size */
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -304,6 +307,7 @@
     border-bottom-color: var(--accent);
   }
   .phone-main {
+    --orb-size: min(28vh, 220px);
     display: flex;
     flex-direction: column;
     overflow: hidden;

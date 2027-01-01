@@ -1004,6 +1004,8 @@ stateDiagram-v2
 | llm_unreachable | Desaturated grey, broken segment | Slow blink (0.5 Hz) | Same | Static | `CORE OFFLINE · LOCAL MODE` | — |
 | privacy (overlay) | Dimmed panels | Panels blur and fade | Fade | Instant | `PRIVACY` | — |
 
+*Built 2027-01-01:* the audio cues play only on the device that asked, so an overnight wake or a turn from another device is silent. One cue was added to this table: two falling notes when a reply that took 3 s or more arrives without being spoken. Code: `frontend/hud/src/lib/voice/cues.ts`.
+
 ### 4.4 Audio-reactive synchronization design
 
 The TTS audio is synthesized on the Pi **before** it plays, so the backend computes the RMS envelope ahead of time (16 ms frames, 0–1 normalized). It sends envelope batches **≥ 100 ms ahead of playback**, each stamped with `t_play`: the server-clock time at which that frame becomes audible. That time accounts for the PipeWire output latency measured in B9.

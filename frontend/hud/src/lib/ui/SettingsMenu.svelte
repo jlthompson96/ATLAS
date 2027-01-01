@@ -238,6 +238,12 @@
         </label>
         <p class="hint">When on, ATLAS reads answers aloud even if you typed instead of using Talk.</p>
         {#if voiceNote}<p class="hint">{voiceNote}</p>{/if}
+
+        <label class="check" for="set-sounds">
+          <input id="set-sounds" type="checkbox" checked={settings.sounds} onchange={(e) => settings.set({ sounds: e.currentTarget.checked })} />
+          Sounds
+        </label>
+        <p class="hint">Short tones when ATLAS starts listening, wakes the desktop, finishes a slow reply or fails. Portfolio alerts chime either way.</p>
       </div>
 
       <div class="actions">
