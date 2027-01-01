@@ -4,12 +4,18 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 
 ## Read this first
 
-- **The Pi runs release 42** (`153235b`, shipped 2027-01-01 10:53 ET; previous: 41, `0f146fd`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
+- **The Pi runs release 43** (`8166f84`, shipped 2027-01-01 11:30 ET; previous: 42, `153235b`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
 - **The read-only root overlay is ON** (since 2026-12-11, `pi-verify.sh` 49 PASS). A code release does not need it off; unit files, credentials and site config do (forward-ops guide A1/A2).
 - **Contracts:** events.v1 1.25.1, services.md 1.25.0, audit-record.v1 1.4.0, hostd.v1 1.1.0.
 - **Every deploy locks the portfolio** (it restarts `atlas-market`; the key lives only in RAM). Unlock it in the HUD afterwards. The value history records a close only while unlocked. Since release 27, unlocking after a missed close still records it, provided a price round ran after that close. Since release 28, a locked portfolio raises a yellow `PORTFOLIO_LOCKED` alert in the 30 minutes before each trading day's close.
 
-## Releases 30 to 42 (2026-12-30 to 2027-01-01)
+## Releases 30 to 43 (2026-12-30 to 2027-01-01)
+
+Release 43, HUD only:
+
+- **State sounds** (`frontend/hud/src/lib/voice/cues.ts`, PLAN §4.3): short tones when ATLAS starts listening, wakes the desktop, finishes a reply that took 3 s or more and isn't spoken, or fails. Only the device that asked makes a sound. Settings → Display → Sounds turns them off; portfolio alerts chime either way. Not yet heard by the owner, and the listening chirp has not been tried with a real microphone.
+- **A textured orb** (`frontend/hud/src/lib/orb/webgl.ts`), large while the conversation is empty and a mark once it isn't. Checked in headless Chrome on the Mac only; its cost on the Pi's own display (B8) is not measured.
+- **Known gap:** `npm run acceptance` fails all six runs, and did on `e0e097c` before this release. Causes: 404s for `/api/pin`, `/api/tts-voice`, `/api/speak-replies` and `/host-profile.json` on the test servers, and axe's `label-content-name-mismatch` on the mail rows.
 
 Release 42, code only:
 
@@ -142,7 +148,7 @@ Forward track: [docs/ROADMAP.md](docs/ROADMAP.md). Owner steps: [docs/runbooks/f
 
 | Branch | State |
 | --- | --- |
-| `main` | `153235b` (2027-01-01) is what the Pi runs, as release 42. Later commits that only change docs need no ship. |
+| `main` | `8166f84` (2027-01-01) is what the Pi runs, as release 43. Later commits that only change docs need no ship. |
 | `feat/kiosk` | Parked until a display exists (2 known test failures) |
 | `proposal/index-retain` | Proposal only, awaits approval |
 
