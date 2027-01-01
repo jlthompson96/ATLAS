@@ -82,6 +82,8 @@ Get-Content C:\ProgramData\ATLAS\hostd\logs\helper.log -Tail 50
 Get-Content C:\ProgramData\ATLAS\hostd\logs\hostd.log -Tail 20 -Wait     # follow live; Ctrl+C stops
 ```
 
+If the log ends with `waiting for the WireGuard tunnel`, hostd is running but `10.77.0.2` doesn't exist yet: fix the tunnel (1.1) and hostd starts listening within about 2 seconds.
+
 hostd starts at boot as SYSTEM; the helper starts when you sign in. At the sign-in screen hostd still answers, with `helper_connected: false`.
 
 ### 1.4 Firewall

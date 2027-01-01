@@ -112,6 +112,7 @@ The desktop runs `atlas-hostd` and `atlas-hostd-helper` via Windows Task Schedul
 
 - `scripts/desktop-hostd.ps1 -Apply` installs `C:\ProgramData\ATLAS\hostd\config.toml`, registers `ATLAS-hostd` (`NT AUTHORITY\SYSTEM`, `AtStartup`) and `ATLAS-hostd-helper` (`BUILTIN\Users`, `AtLogOn`), disables Fast Startup and NIC `Wake on Pattern Match`, and starts both tasks.
 - `scripts/run_task.py` launches `atlas_hostd` / `atlas_hostd.helper` directly as Python child processes with `RotatingFileHandler` logs under `C:\ProgramData\ATLAS\hostd\logs\`.
+- At boot hostd can start before WireGuard. It waits until `listener.address` exists, then binds it; it never binds another address.
 
 ## Windows test checklist (owner, on the desktop)
 
