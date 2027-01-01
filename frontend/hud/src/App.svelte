@@ -50,7 +50,10 @@
     unlock: () => player.unlock(),
     play: (p) => player.enqueue(p),
     stopPlayback: () => player.stop(),
-    chime: () => player.chime()
+    chime: () => player.chime(),
+    cue: (name) => {
+      if (settings.sounds) player.cue(name);
+    }
   });
 
   /** Hold Space to talk (not while typing or on a focused control), Escape to cancel. */

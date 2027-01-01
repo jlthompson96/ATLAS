@@ -1,5 +1,11 @@
 import type { TtsAudio } from '../generated/events';
+import { CUE_NOTES, type Cue, type Note } from './cues';
 import { fromBase64, s16leToFloat } from './pcm';
+
+const ALERT_NOTES: readonly Note[] = [
+  { at: 0, freq: 880, dur: 0.22, gain: 0.12 },
+  { at: 0.16, freq: 1320, dur: 0.22, gain: 0.12 }
+];
 
 /**
  * Plays `tts.audio` at its `t_play` (server clock), so the voice lines up with the orb's `audio.level` envelope
@@ -59,23 +65,32 @@ export class Player {
    * had a user gesture (browsers block audio before that), and never over a reply that is playing.
    */
   chime(): void {
+    this.notes(ALERT_NOTES);
+  }
+
+  /** A state sound (see cues.ts). Same rules as the chime. */
+  cue(name: Cue): void {
+    this.notes(CUE_NOTES[name]);
+  }
+
+  private notes(notes: readonly Note[]): void {
     if (!Player.supported || this.playing) return;
     this.unlock();
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
     const t0 = ctx.currentTime + 0.02;
-    for (const [i, freq] of [880, 1320].entries()) {
-      const start = t0 + i * 0.16;
+    for (const n of notes) {
+      const start = t0 + n.at;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.value = freq;
+      osc.frequency.value = n.freq;
       gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(0.12, start + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.22);
+      gain.gain.exponentialRampToValueAtTime(n.gain, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + n.dur);
       osc.connect(gain).connect(ctx.destination);
       osc.start(start);
-      osc.stop(start + 0.24);
+      osc.stop(start + n.dur + 0.02);
     }
   }
 

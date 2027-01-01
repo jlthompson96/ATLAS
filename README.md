@@ -241,6 +241,14 @@ stateDiagram-v2
 | error | `ERROR: <reason>` | One 300 ms red flash, then a broken ring |
 | llm_unreachable | `CORE OFFLINE · LOCAL MODE` | Desaturated, slow blink |
 
+While the conversation is empty the orb is large, with an uneven rim, drifting dust, a soft
+radar wedge and a woven core (WebGL only). Once there is something to read it shrinks to a
+mark beside the status word, and **Clear** brings it back. The kiosk layout always shows it large.
+
+Short tones say when ATLAS starts listening, wakes the desktop, finishes a slow reply that
+isn't spoken, or fails. Only the device that asked makes a sound. Turn them off in
+**Settings → Display → Sounds**; portfolio alerts chime either way.
+
 Full, lite (Canvas2D) and static renderers share the same states. The kiosk drops a level
 on its own if frames run long or the Pi passes 75 °C.
 

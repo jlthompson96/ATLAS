@@ -1,4 +1,12 @@
-import { WAVE_POINTS, type OrbFrame } from './animator';
+import { PHASE_WRAP, WAVE_POINTS, type OrbFrame } from './animator';
+
+/**
+ * How much fine texture (uneven rim, dust, woven core) a canvas this many pixels wide can show. None on the small
+ * mark beside the conversation, where it would only be noise.
+ */
+export function orbDetail(px: number): number {
+  return Math.min(1, Math.max(0, (px - 120) / 120));
+}
 
 const VERT = `#version 300 es
 in vec2 aPos;
@@ -7,11 +15,13 @@ void main() { gl_Position = vec4(aPos, 0.0, 1.0); }
 
 /**
  * One full-screen quad, everything drawn analytically in the fragment shader (PLAN.md §2.14).
- * Polar coordinates: rings, tick marks, arcs, wake segments, a radial waveform and a few particles.
+ * Polar coordinates: rings, tick marks, arcs, wake segments, a radial waveform and a few particles. On a large canvas
+ * also a textured layer (uDetail): an uneven, worn rim shedding dust, a soft radar wedge and a woven core.
  */
 const FRAG = `#version 300 es
-precision mediump float;
+precision highp float;
 #define TAU 6.2831853
+#define WRAP ${PHASE_WRAP}.0
 #define WAVE ${WAVE_POINTS}
 uniform vec2 uRes;
 uniform float uTime;
@@ -33,6 +43,10 @@ uniform float uCounter;
 uniform float uSweep;
 uniform float uSpeaking;
 uniform float uFx;
+uniform float uDetail;
+uniform float uPhase;
+uniform float uRadar;
+uniform float uOpen;
 uniform float uWave[WAVE];
 out vec4 outColor;
 
@@ -42,6 +56,35 @@ float arc(float a, float start, float len) {
   float x = mod(a - start, TAU);
   float e = 0.05;
   return smoothstep(0.0, e, x) * (1.0 - smoothstep(len - e, len, x));
+}
+
+float hash(vec2 c) {
+  vec3 q = fract(vec3(c.xyx) * 0.1031);
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+// Smooth noise around the circle, -1..1. 'n' cells per turn, so there is no seam; 'speed' must be a whole number so
+// that it repeats when uPhase wraps.
+float rim(float turn, float n, float speed) {
+  vec2 q = vec2(turn * n, uPhase * speed);
+  vec2 i = floor(q);
+  vec2 f = fract(q);
+  f = f * f * (3.0 - 2.0 * f);
+  float x1 = mod(i.x + 1.0, n);
+  float y0 = mod(i.y, WRAP);
+  float y1 = mod(i.y + 1.0, WRAP);
+  return 2.0 * mix(mix(hash(vec2(i.x, y0)), hash(vec2(x1, y0)), f.x), mix(hash(vec2(i.x, y1)), hash(vec2(x1, y1)), f.x), f.y) - 1.0;
+}
+// One layer of dust: at most one grain per polar cell, thinning out with distance 'h' beyond the rim.
+float dust(float turn, float h, float n, float size, float dir) {
+  vec2 q = vec2(fract(turn + dir * uPhase / WRAP) * n, h / size);
+  vec2 c = floor(q);
+  float r1 = hash(c + n);
+  float r2 = hash(c + n + 57.0);
+  vec2 at = vec2(0.25 + 0.5 * r1, 0.25 + 0.5 * r2);
+  float grain = 1.0 - smoothstep(0.05, 0.3, length(fract(q) - at));
+  float keep = step(r2, 0.75 * exp(-abs(h) * 16.0));
+  return grain * keep * (0.45 + 0.55 * sin(uPhase / WRAP * TAU * floor(6.0 + 20.0 * r1) + r2 * TAU));
 }
 
 void main() {
@@ -59,14 +102,53 @@ void main() {
   float w = mix(uWave[i0], uWave[i1], fract(fi));
   float rr = R + uSpeaking * w * 0.2;
 
+  // The rim wanders and wears thin in places. Only worth computing near the ring.
+  float turn = a / TAU;
+  float worn = 1.0;
+  float whole = 1.0 - uBroken;
+  // While waking, the rim steps back so the four progress segments stay readable.
+  float back = 1.0 - 0.65 * uDetail * step(0.5, uSegments);
+  bool nearRim = uDetail > 0.0 && abs(d - rr) < 0.3;
+  if (nearRim) {
+    rr += uDetail * (0.016 * rim(turn, 5.0, 1.0) + 0.008 * rim(turn, 14.0, 2.0) + 0.004 * rim(turn, 40.0, 3.0));
+    worn = mix(1.0, 0.72 + 0.5 * rim(turn, 9.0, 1.0), uDetail);
+  }
+
   float v = 0.0;
+  float hot = 0.0; // light that runs toward white
 
   // Main ring: segmented dashes drifting with arc angle; solid while speaking.
   float dash = mix(smoothstep(-0.3, 0.1, sin((a - uArc) * 24.0)), 1.0, uSpeaking);
   float gapMask = 1.0 - uBroken * arc(a, 0.9, 0.7);
   float ring = band(d, rr, 0.012) * mix(1.0, dash, 0.55) * gapMask;
-  v += ring * 0.95;
+  v += ring * 0.95 * worn * back;
   v += band(d, rr, 0.05) * 0.18 * gapMask;
+
+  if (nearRim) {
+    float h = d - rr;
+    float calm = gapMask * (1.0 - 0.6 * uBroken) * back;
+    // A wider glow with an inner wall, so the ring reads as a tube and not as a drawn line.
+    v += uDetail * (exp(-h * h * 900.0) * 0.3 * worn + band(h, -0.045, 0.02) * 0.22) * calm;
+    float grains = (dust(turn, h, 170.0, 0.024, 1.0) + dust(turn, h, 110.0, 0.036, -1.0)) * uDetail * calm * (0.75 + uLevel);
+    // Radar wedge: bright at its head, fading behind it, and it lights the dust it passes.
+    float lag = mod(uRadar - a, TAU);
+    float wedge = exp(-lag * 1.5) * smoothstep(0.0, 0.05, lag) * uDetail * whole * (1.0 - step(0.5, uSegments));
+    v += wedge * band(d, rr - 0.02, 0.1) * 0.5;
+    v += grains * (1.0 + wedge * 1.5);
+    hot += grains * 0.5 + wedge * ring * 0.9;
+  }
+
+  // Inside: fine lines and a woven disc that turns both ways at once.
+  if (uDetail > 0.0 && d < R) {
+    v += uDetail * (band(d, R * 0.76, 0.005) * 0.3 + band(d, R * 0.68, 0.004) * 0.18) * (1.0 - 0.6 * uBroken);
+    float disc = 1.0 - smoothstep(R * 0.5, R * 0.53, d);
+    float spin = uPhase / WRAP * TAU;
+    float weave = (0.5 + 0.5 * sin(a * 48.0 + spin * 24.0)) * (0.5 + 0.5 * sin(d * 150.0))
+                + (0.5 + 0.5 * sin(a * 36.0 - spin * 18.0)) * (0.5 + 0.5 * sin(d * 105.0 - spin * 12.0));
+    weave *= smoothstep(0.03, 0.16, d); // the spokes would run together at the centre
+    v += uDetail * disc * weave * (0.06 + 0.22 * uCore) * (0.7 + 0.8 * uLevel) * (1.0 - 0.7 * uBroken);
+    v += uDetail * band(d, R * 0.52, 0.01) * (0.28 + 0.4 * uLevel) * (1.0 - 0.6 * uBroken);
+  }
 
   // Tick marks outside the ring.
   float ticks = step(fract(a / TAU * 72.0), 0.12) * band(d, R * 1.13, 0.01);
@@ -106,7 +188,10 @@ void main() {
   float core = exp(-d * d * 9.0) * uCore + exp(-d * d * 60.0) * uCore * 0.6;
   v += core;
 
-  vec3 col = uColor * v;
+  // Power-up: everything appears from the centre outwards. At uOpen = 1 this is exactly 1.
+  float shown = smoothstep(0.0, 0.3, uOpen * 1.3 - d);
+  v *= shown;
+  vec3 col = mix(uColor, vec3(1.0), clamp(hot, 0.0, 1.0) * 0.6) * v;
   // Error flash: red wash from the centre.
   col += vec3(1.0, 0.3, 0.36) * uFlash * exp(-d * d * 2.5) * 0.8;
   // Soft vignette so the quad never shows a hard edge.
@@ -137,7 +222,8 @@ export class WebglOrb {
     this.program = program;
     for (const name of [
       'uRes', 'uTime', 'uColor', 'uCore', 'uRadius', 'uAlpha', 'uArc', 'uCounterAngle', 'uSweepAngle', 'uSegments',
-      'uSegActive', 'uSegPulse', 'uBroken', 'uFlash', 'uLevel', 'uParticles', 'uCounter', 'uSweep', 'uSpeaking', 'uFx', 'uWave'
+      'uSegActive', 'uSegPulse', 'uBroken', 'uFlash', 'uLevel', 'uParticles', 'uCounter', 'uSweep', 'uSpeaking', 'uFx',
+      'uDetail', 'uPhase', 'uRadar', 'uOpen', 'uWave'
     ]) {
       this.u[name] = gl.getUniformLocation(program, name);
     }
@@ -226,6 +312,10 @@ export class WebglOrb {
     gl.uniform1f(u.uSweep ?? null, f.sweep);
     gl.uniform1f(u.uSpeaking ?? null, f.speaking);
     gl.uniform1f(u.uFx ?? null, f.fx);
+    gl.uniform1f(u.uDetail ?? null, orbDetail(Math.min(this.canvas.width, this.canvas.height)) * f.fx);
+    gl.uniform1f(u.uPhase ?? null, f.phase);
+    gl.uniform1f(u.uRadar ?? null, f.radarAngle);
+    gl.uniform1f(u.uOpen ?? null, f.open);
     for (let i = 0; i < WAVE_POINTS; i++) this.waveBuf[i] = f.wave[i] ?? 0;
     gl.uniform1fv(u.uWave ?? null, this.waveBuf);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

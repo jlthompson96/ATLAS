@@ -28,6 +28,12 @@ export interface OrbFrame {
   wave: number[];
   /** Scanline/grain strength: 0 in lite and static modes. */
   fx: number;
+  /** Drives the uneven rim and the drifting dust. Stands still with the arcs (error, offline). */
+  phase: number;
+  /** Head of the soft radar wedge. */
+  radarAngle: number;
+  /** 0..1 power-up: the orb assembles from the centre outwards, once. */
+  open: number;
 }
 
 export interface AudioInput {
@@ -40,6 +46,10 @@ export interface AudioInput {
 const TAU = Math.PI * 2;
 /** Time constant for state transitions: ~63% in 80 ms, ~95% in 240 ms (inside the 150-250 ms spec). */
 const TAU_TRANSITION = 0.08;
+/** How long the orb takes to assemble when it first appears. */
+const OPEN_S = 1.4;
+/** `phase` wraps here. The shader's noise repeats after the same number of steps, so the wrap is invisible. */
+export const PHASE_WRAP = 64;
 
 const lerp = (a: number, b: number, k: number): number => a + (b - a) * k;
 
@@ -64,7 +74,10 @@ export function newFrame(): OrbFrame {
     sweep: 0,
     speaking: 0,
     wave: new Array<number>(WAVE_POINTS).fill(0),
-    fx: 0
+    fx: 0,
+    phase: 0,
+    radarAngle: 0,
+    open: 0
   };
 }
 
@@ -128,6 +141,10 @@ export class OrbAnimator {
     f.arcAngle = (f.arcAngle + speed * dt) % TAU;
     f.counterAngle = (f.counterAngle + (s.counterArcs && !rm ? speed * 1.3 * dt : 0)) % TAU;
     f.sweepAngle = (f.sweepAngle + (s.sweep && !rm ? 2.4 * dt : 0)) % TAU;
+    // Integrated like the angles, so a louder voice speeds the rim up without making it jump.
+    f.phase = (f.phase + (speed > 0 ? 0.3 + speed * 0.25 + f.level * 0.6 : 0) * dt) % PHASE_WRAP;
+    f.radarAngle = (f.radarAngle + (speed > 0 ? 0.4 + speed * 0.7 : 0) * dt) % TAU;
+    f.open = rm ? 1 : Math.min(1, f.open + dt / OPEN_S);
     f.sweep = s.sweep && !rm ? 1 : 0;
     f.counter = s.counterArcs ? 1 : 0;
     f.particles = s.particles && !rm ? 1 : 0;
