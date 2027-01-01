@@ -13,7 +13,16 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 
 Release 41, code only:
 
-- **Speech starts before the whole reply is made** (`backend/atlas/voice/kokoro_worker.py`). The Kokoro worker used to join every phrase before sending any sound: on release 40 the first sound of two replies came 8 s (96 characters) and 16 s (263 characters) after the text. It now sends phrases once its own measured speed says playback will not run dry. Estimated from Mac timings scaled to the Pi: 7 to 8 s for 264 characters, 5 to 6 s for 533. **Not yet measured on the Pi**: compare `first audio` with `total` in `journalctl -u atlas-voice | grep tts:`. One long phrase without commas still delays the start.
+- **Speech starts before the whole reply is made** (`backend/atlas/voice/kokoro_worker.py`). The Kokoro worker used to join every phrase before sending any sound: on release 40 the first sound of two replies came 8 s (96 characters) and 16 s (263 characters) after the text. It now sends phrases once its own measured speed says playback will not run dry. **Measured on the Pi** (2027-01-01, the release's worker run by hand with `jarvis-deep` on an idle Pi, not through the service or a browser):
+
+  | Reply | Whole reply made | First sound, `/proc/cpuinfo` hidden (as in the unit) | First sound, visible |
+  | --- | --- | --- | --- |
+  | 94 characters | 6.1 s | 6.1 s | 3.3 s |
+  | 263 characters | 15.4 s | 4.4 s | 4.2 s |
+  | 564 characters | 31 s (visible) | not measured | 2.7 s |
+
+  Playback never ran dry. Hiding `/proc/cpuinfo` costs about 3%, so `ProcSubset=pid` stays. One long phrase without commas still delays the start. No spoken reply had gone through the service on release 41 when this was measured: compare `first audio` with `total` in `journalctl -u atlas-voice | grep tts:`.
+- **Merged after release 41, needs a ship:** short replies with a short opener ("Good evening, sir. …") start sooner (`UNIT_OVERHEAD_CHARS` 12 to 17, the cost measured on the Pi). Replaying ten short replies from recorded Pi timings, one improved (6.1 s to 3.5 s), nine were unchanged, and none ran dry, even 15% slower. The changed worker itself has not been run on the Pi.
 
 Release 40, code only:
 

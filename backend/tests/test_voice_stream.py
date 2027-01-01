@@ -65,3 +65,50 @@ def test_one_phrase_is_sent_as_soon_as_it_exists() -> None:
 def test_nothing_measured_yet_means_wait() -> None:
     assert not _can_start(1.0, 0.0, 0.0, [], ["next"])
     assert _can_start(0.0, 0.0, 0.0, [], [])
+
+
+# (letters, seconds to make, seconds of sound) per phrase of ten short replies: Kokoro on the Pi, 2027-01-01, with
+# /proc/cpuinfo hidden as in atlas-voice.service.
+PI_REPLIES = (
+    ((13, 1.18, 1.22), (4, 0.73, 0.80), (19, 1.53, 1.60), (55, 2.63, 3.08)),
+    ((21, 1.54, 1.69), (4, 0.73, 0.80), (44, 2.46, 2.71)),
+    ((10, 1.00, 0.98), (4, 0.74, 0.80), (35, 1.87, 2.09), (37, 1.97, 2.10)),
+    ((26, 1.95, 2.22), (18, 1.33, 1.43), (4, 0.75, 0.68), (36, 1.93, 2.04)),
+    ((4, 0.89, 0.97), (6, 0.87, 0.78), (14, 1.25, 1.27), (57, 2.88, 3.46)),
+    ((5, 0.81, 0.78), (4, 0.73, 0.80), (18, 1.38, 1.39), (55, 2.77, 3.17)),
+    ((28, 1.71, 1.84), (4, 0.73, 0.80), (18, 1.28, 1.31), (36, 2.19, 2.29)),
+    ((12, 1.19, 1.16), (7, 0.95, 0.89), (14, 1.25, 1.31), (17, 1.28, 1.42), (44, 2.22, 2.41)),
+    ((10, 1.06, 1.08), (4, 0.74, 0.80), (30, 1.98, 2.25), (25, 1.87, 2.09), (46, 2.29, 2.51)),
+    ((16, 1.44, 1.53), (4, 0.73, 0.80), (22, 1.64, 1.96), (16, 1.26, 1.20)),
+)
+
+
+def _play(reply: tuple[tuple[int, float, float], ...], slower: float) -> tuple[float, float, float]:
+    """(first sound, total time, silence between pieces) when every phrase after the start takes ``slower`` times as long."""
+    now, phrases = 0.0, iter(reply)
+    first, gap, heard_until = None, 0.0, 0.0
+
+    def create(unit: str, speed: float) -> tuple[int, bytes]:
+        nonlocal now
+        _, make, sound = next(phrases)
+        now += make * (1.0 if first is None else slower)
+        return SAMPLE_RATE, bytes(2 * int(SAMPLE_RATE * sound))
+
+    for rate, pcm in _stream([("x" * n, 1.0, 0) for n, _, _ in reply], create, lambda: now):
+        if first is None:
+            first = heard_until = now
+        gap += max(0.0, now - heard_until)
+        heard_until = max(heard_until, now) + len(pcm) / 2 / rate
+    assert first is not None
+    return first, now, gap
+
+
+@pytest.mark.parametrize("slower", [1.0, 1.15])
+@pytest.mark.parametrize("reply", PI_REPLIES)
+def test_short_replies_at_pi_speed_never_run_dry(reply: tuple[tuple[int, float, float], ...], slower: float) -> None:
+    assert _play(reply, slower)[2] == 0.0
+
+
+def test_a_short_opener_does_not_hold_the_reply_back() -> None:
+    first, total, _ = _play(PI_REPLIES[0], 1.0)  # "Good evening, sir. ...": waited for the whole reply on release 41
+    assert first < total * 0.6
