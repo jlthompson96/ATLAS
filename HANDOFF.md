@@ -4,16 +4,20 @@ Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runboo
 
 ## Read this first
 
-- **The Pi runs release 40** (`b9ce257`, shipped 2026-12-31 23:13 ET; previous: 39, `51254a0`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
+- **The Pi runs release 41** (`0f146fd`, shipped 2026-12-31 23:29 ET; previous: 40, `b9ce257`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
 - **The read-only root overlay is ON** (since 2026-12-11, `pi-verify.sh` 49 PASS). A code release does not need it off; unit files, credentials and site config do (forward-ops guide A1/A2).
 - **Contracts:** events.v1 1.25.1, services.md 1.25.0, audit-record.v1 1.4.0, hostd.v1 1.1.0.
 - **Every deploy locks the portfolio** (it restarts `atlas-market`; the key lives only in RAM). Unlock it in the HUD afterwards. The value history records a close only while unlocked. Since release 27, unlocking after a missed close still records it, provided a price round ran after that close. Since release 28, a locked portfolio raises a yellow `PORTFOLIO_LOCKED` alert in the 30 minutes before each trading day's close.
 
-## Releases 30 to 40 (2026-12-30 and 2026-12-31)
+## Releases 30 to 41 (2026-12-30 and 2026-12-31)
+
+Release 41, code only:
+
+- **Speech starts before the whole reply is made** (`backend/atlas/voice/kokoro_worker.py`). The Kokoro worker used to join every phrase before sending any sound: on release 40 the first sound of two replies came 8 s (96 characters) and 16 s (263 characters) after the text. It now sends phrases once its own measured speed says playback will not run dry. Estimated from Mac timings scaled to the Pi: 7 to 8 s for 264 characters, 5 to 6 s for 533. **Not yet measured on the Pi**: compare `first audio` with `total` in `journalctl -u atlas-voice | grep tts:`. One long phrase without commas still delays the start.
 
 Release 40, code only:
 
-- **Conversation mode** (`backend/atlas/core/conversation.py`). Plain talk gets a warmer prompt, up to 20 earlier exchanges and no tools; anything about data, live facts or actions goes to the planner as before, and a reply that needs tools or claims an action is dropped and answered by the planner. Compared on the Mac with Gemma 4 E4B through `lms chat`, which cannot offer tools. **Not yet tried on the Pi.** Known limits: E4B still gets some facts wrong and overuses "isn't it?"; the turn after a data question stays with the planner; Discord DMs do not use it.
+- **Conversation mode** (`backend/atlas/core/conversation.py`). Plain talk gets a warmer prompt, up to 20 earlier exchanges and no tools; anything about data, live facts or actions goes to the planner as before, and a reply that needs tools or claims an action is dropped and answered by the planner. Compared on the Mac with Gemma 4 E4B through `lms chat`, which cannot offer tools. Two turns answered on the Pi (2026-12-31 23:21 ET). Known limits: E4B still gets some facts wrong and overuses "isn't it?"; the turn after a data question stays with the planner; Discord DMs do not use it.
 - **Model candidates.** In the same conversations Qwen 3.5 9B was livelier and more accurate. It has not been benchmarked on the desktop (B5), and ADR 0004 is unchanged. `meta/muse-glimmer-1.5` (17.4 GB) did not fit in the 24 GB Mac, so it was not tried.
 
 Release 39, HUD only:
@@ -126,7 +130,7 @@ Forward track: [docs/ROADMAP.md](docs/ROADMAP.md). Owner steps: [docs/runbooks/f
 
 | Branch | State |
 | --- | --- |
-| `main` | `b9ce257` (2026-12-31) is what the Pi runs, as release 40. Later commits that only change docs need no ship. |
+| `main` | `0f146fd` (2026-12-31) is what the Pi runs, as release 41. Later commits that only change docs need no ship. |
 | `feat/kiosk` | Parked until a display exists (2 known test failures) |
 | `proposal/index-retain` | Proposal only, awaits approval |
 
