@@ -1,15 +1,19 @@
-# ATLAS — Session Handoff (2026-12-31)
+# ATLAS — Session Handoff (2027-01-01)
 
 Start a new chat with: **"Read `HANDOFF.md`, `docs/ROADMAP.md`, and `docs/runbooks/forward-ops-guide.md`. Continue from the first open item."**
 
 ## Read this first
 
-- **The Pi runs release 41** (`0f146fd`, shipped 2026-12-31 23:29 ET; previous: 40, `b9ce257`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
+- **The Pi runs release 42** (`153235b`, shipped 2027-01-01 10:53 ET; previous: 41, `0f146fd`). All 14 enabled services are `ok`. Check with `deploy/provisioning/ship-to-pi.sh status` before writing release numbers: the Pi numbers them, and only this Mac's `history.tsv` labels them.
 - **The read-only root overlay is ON** (since 2026-12-11, `pi-verify.sh` 49 PASS). A code release does not need it off; unit files, credentials and site config do (forward-ops guide A1/A2).
 - **Contracts:** events.v1 1.25.1, services.md 1.25.0, audit-record.v1 1.4.0, hostd.v1 1.1.0.
 - **Every deploy locks the portfolio** (it restarts `atlas-market`; the key lives only in RAM). Unlock it in the HUD afterwards. The value history records a close only while unlocked. Since release 27, unlocking after a missed close still records it, provided a price round ran after that close. Since release 28, a locked portfolio raises a yellow `PORTFOLIO_LOCKED` alert in the 30 minutes before each trading day's close.
 
-## Releases 30 to 41 (2026-12-30 and 2026-12-31)
+## Releases 30 to 42 (2026-12-30 to 2027-01-01)
+
+Release 42, code only:
+
+- **Short replies** with a short opener ("Good evening, sir. …") start sooner (`UNIT_OVERHEAD_CHARS` 12 to 17, the cost measured on the Pi). Replaying ten short replies from recorded Pi timings, one improved (6.1 s to 3.5 s), nine were unchanged, and none ran dry, even 15% slower. The changed worker was then run by hand on the Pi with `/proc/cpuinfo` hidden: first sound at 3.5 s (94 characters), 4.4 s (263) and 2.8 s (564), and it never ran dry. Not yet heard through the service.
 
 Release 41, code only:
 
@@ -22,7 +26,6 @@ Release 41, code only:
   | 564 characters | 31 s (visible) | not measured | 2.7 s |
 
   Playback never ran dry. Hiding `/proc/cpuinfo` costs about 3%, so `ProcSubset=pid` stays. One long phrase without commas still delays the start. No spoken reply had gone through the service on release 41 when this was measured: compare `first audio` with `total` in `journalctl -u atlas-voice | grep tts:`.
-- **Merged after release 41, needs a ship:** short replies with a short opener ("Good evening, sir. …") start sooner (`UNIT_OVERHEAD_CHARS` 12 to 17, the cost measured on the Pi). Replaying ten short replies from recorded Pi timings, one improved (6.1 s to 3.5 s), nine were unchanged, and none ran dry, even 15% slower. The changed worker was then run by hand on the Pi with `/proc/cpuinfo` hidden: first sound at 3.5 s (94 characters), 4.4 s (263) and 2.8 s (564), and it never ran dry.
 
 Release 40, code only:
 
@@ -139,7 +142,7 @@ Forward track: [docs/ROADMAP.md](docs/ROADMAP.md). Owner steps: [docs/runbooks/f
 
 | Branch | State |
 | --- | --- |
-| `main` | `0f146fd` (2026-12-31) is what the Pi runs, as release 41. Later commits that only change docs need no ship. |
+| `main` | `153235b` (2027-01-01) is what the Pi runs, as release 42. Later commits that only change docs need no ship. |
 | `feat/kiosk` | Parked until a display exists (2 known test failures) |
 | `proposal/index-retain` | Proposal only, awaits approval |
 
