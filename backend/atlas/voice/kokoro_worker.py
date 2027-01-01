@@ -20,6 +20,8 @@ import argparse
 import json
 import re
 import sys
+import time
+from collections.abc import Callable, Iterator, Sequence
 from typing import Any
 
 from atlas.voice.pcm import b64encode
@@ -31,8 +33,12 @@ STYLE_DIM = 256
 LEAD_IN_MS = 60
 CLAUSE_GAP_MS = 130
 SENTENCE_GAP_MS = 240
-MAX_SEGMENTS = 12
+MAX_SEGMENTS = 24  # the rest becomes one phrase; a long one delays the start (MAX_SPOKEN is 600 characters)
 _FADE_S = 0.005
+# Streaming (2026-12-31). The Pi speaks only a little faster than real time, so a phrase sent the moment it is ready
+# can run out before the next one is. START_MARGIN is how much slower than measured the rest may turn out to be.
+START_MARGIN = 1.15
+UNIT_OVERHEAD_CHARS = 12  # every phrase costs, and lasts, a little more than its letters suggest
 
 _SENTENCE_END = ".!?\u2026"
 _CLAUSE_END = ",;:\u2014"
@@ -114,6 +120,53 @@ def _plan(text: str, pace: float) -> list[tuple[str, float, int]]:
     return out
 
 
+def _can_start(held_s: float, spent_s: float, spoken_s: float, done: Sequence[str], left: Sequence[str]) -> bool:
+    """True when playback can begin now and, at the speed measured so far, never wait for a phrase.
+
+    ``held_s`` is the sound ready to play; ``spent_s`` and ``spoken_s`` are the time taken and the sound made for
+    ``done``. Each phrase in ``left`` must be finished before everything ahead of it has been heard."""
+    size = sum(len(u) + UNIT_OVERHEAD_CHARS for u in done)
+    if not left:
+        return True
+    if size == 0 or spoken_s <= 0:
+        return False
+    make, last = START_MARGIN * spent_s / size, spoken_s / size
+    ready, heard = 0.0, held_s
+    for unit in left:
+        weight = len(unit) + UNIT_OVERHEAD_CHARS
+        ready += make * weight
+        if ready > heard:
+            return False
+        heard += last * weight
+    return True
+
+
+def _quiet(rate: int, ms: int) -> bytes:
+    return bytes(2 * int(rate * max(0, ms) / 1000))
+
+
+def _stream(
+    plan: Sequence[tuple[str, float, int]],
+    create: Callable[[str, float], tuple[int, bytes]],
+    clock: Callable[[], float] = time.monotonic,
+) -> Iterator[tuple[int, bytes]]:
+    """``(rate, s16le PCM)`` pieces of one reply, as early as they can be played without a gap."""
+    held = _quiet(SAMPLE_RATE, LEAD_IN_MS)
+    units = [unit for unit, _, _ in plan]
+    started, spent, spoken = False, 0.0, 0.0
+    for i, (unit, speed, gap_ms) in enumerate(plan):
+        t0 = clock()
+        rate, pcm = create(unit, speed)
+        spent += clock() - t0
+        pcm += _quiet(rate, gap_ms)
+        held += pcm
+        spoken += len(pcm) / 2 / rate
+        started = started or _can_start(len(held) / 2 / rate, spent, spoken, units[: i + 1], units[i + 1 :])
+        if started and held:
+            yield rate, held
+            held = b""
+
+
 def _load_style(path: str) -> Any:
     import numpy as np
 
@@ -134,14 +187,6 @@ def _pcm16(samples: Any) -> bytes:
     clipped = np.clip(np.asarray(samples, dtype=np.float32), -1.0, 1.0)
     out: bytes = (clipped * 32767.0).astype("<i2").tobytes()
     return out
-
-
-def _silence(rate: int, ms: int) -> Any:
-    import numpy as np
-
-    if ms <= 0:
-        return np.zeros(0, dtype=np.float32)
-    return np.zeros(int(rate * ms / 1000), dtype=np.float32)
 
 
 def _trim(samples: Any, rate: int, threshold: float = 0.004, pad_ms: int = 12) -> Any:
@@ -183,11 +228,15 @@ def main(argv: list[str] | None = None) -> int:
         print("error: pass --style PATH or --voice NAME", file=sys.stderr)
         return 2
 
-    import numpy as np
     from kokoro_onnx import Kokoro
 
     selected: Any = _load_style(args.style) if args.style else str(args.voice)
     kokoro = Kokoro(args.model, args.voices)
+
+    def create(unit: str, speed: float) -> tuple[int, bytes]:
+        samples, rate = kokoro.create(unit, voice=selected, speed=speed, lang=DEFAULT_LANG)
+        return int(rate), _pcm16(_fade(_trim(samples, int(rate)), int(rate)))
+
     _out({"ready": True, "sample_rate": SAMPLE_RATE})
 
     for line in sys.stdin:
@@ -195,20 +244,8 @@ def main(argv: list[str] | None = None) -> int:
             text = json.loads(line)["text"]
             if not isinstance(text, str) or not text.strip():
                 raise TypeError("text")
-            parts = [_silence(SAMPLE_RATE, LEAD_IN_MS)]
-            rate = SAMPLE_RATE
-            for segment, speed, gap_ms in _plan(text, DEFAULT_SPEED):
-                samples, rate = kokoro.create(segment, voice=selected, speed=speed, lang=DEFAULT_LANG)
-                rate = int(rate)
-                audio = _fade(_trim(samples, rate), rate)
-                parts.append(audio)
-                if gap_ms:
-                    parts.append(_silence(rate, gap_ms))
-            present = [p for p in parts if getattr(p, "size", 0)]
-            joined = (
-                np.concatenate(present).astype(np.float32, copy=False) if present else np.zeros(0, dtype=np.float32)
-            )
-            _out({"sample_rate": rate, "pcm": b64encode(_pcm16(joined))})
+            for rate, pcm in _stream(_plan(text, DEFAULT_SPEED), create):
+                _out({"sample_rate": rate, "pcm": b64encode(pcm)})
             _out({"done": True})
         except Exception as exc:  # one bad request must not kill the worker
             _out({"error": type(exc).__name__})
